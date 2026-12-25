@@ -10,14 +10,10 @@ from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/xlibre_explainer.db")
 VEC_AVAILABLE = False
+_CONN = None
 
 
 class TimingAndPNAMiddleware:
-    """Pure ASGI middleware: replaces BaseHTTPMiddleware to avoid its
-    per-request anyio task-group and response buffering overhead.
-    Also records cumulative time spent in `await receive()` (body arrival)
-    into X-Receive-Ms for diagnosis."""
-
     def __init__(self, app):
         self.app = app
 
@@ -25,7 +21,6 @@ class TimingAndPNAMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-
         t_start = time.perf_counter()
         receive_total = 0.0
 
@@ -60,16 +55,14 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=[
         "X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms",
-        "X-Process-Time", "X-Receive-Ms",
+        "X-Process-Time", "X-Receive-Ms", "X-Close-Ms",
     ],
 )
 
-# Added AFTER CORS so it wraps CORS (outermost user middleware),
-# matching the previous BaseHTTPMiddleware ordering.
 app.add_middleware(TimingAndPNAMiddleware)
 
 
-def get_conn():
+def _open_conn():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -77,6 +70,17 @@ def get_conn():
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
     return conn
+
+
+def get_conn():
+    return _open_conn()
+
+
+def get_cached_conn():
+    global _CONN
+    if _CONN is None:
+        _CONN = _open_conn()
+    return _CONN
 
 
 def init_db():
@@ -91,32 +95,25 @@ def init_db():
             VEC_AVAILABLE = True
         except Exception:
             VEC_AVAILABLE = False
-
-        conn.execute(
-            """
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS checkpoints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 note TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
-            """
-        )
-        conn.execute(
-            """
+        """)
+        conn.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS checkpoints_fts
             USING fts5(note, content='checkpoints', content_rowid='id')
-            """
-        )
-        conn.execute(
-            """
+        """)
+        conn.execute("""
             CREATE TRIGGER IF NOT EXISTS checkpoints_ai
             AFTER INSERT ON checkpoints
             BEGIN
                 INSERT INTO checkpoints_fts(rowid, note)
                 VALUES (new.id, new.note);
             END;
-            """
-        )
+        """)
         conn.commit()
     finally:
         conn.close()
@@ -160,6 +157,9 @@ async def create_checkpoint(payload: CheckpointIn, response: Response):
     t1 = time.perf_counter()
     conn = get_conn()
     t2 = time.perf_counter()
+    t3 = t4 = t2
+    result = None
+    tc0 = tc1 = t2
     try:
         cur = conn.execute(
             "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",
@@ -168,25 +168,40 @@ async def create_checkpoint(payload: CheckpointIn, response: Response):
         t3 = time.perf_counter()
         conn.commit()
         t4 = time.perf_counter()
-        response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"
-        response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"
-        response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"
-        response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"
-        return {"id": cur.lastrowid, "note": note, "created_at": created_at}
+        result = {"id": cur.lastrowid, "note": note, "created_at": created_at}
     finally:
+        tc0 = time.perf_counter()
         conn.close()
+        tc1 = time.perf_counter()
+    t5 = time.perf_counter()
+    response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"
+    response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"
+    response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"
+    response.headers["X-Close-Ms"] = f"{(tc1 - tc0) * 1000:.1f}"
+    response.headers["X-Handler-Ms"] = f"{(t5 - t0) * 1000:.1f}"
+    return result
 
 
-@app.post("/api/echo")
-async def echo(response: Response):
-    response.headers["X-Handler-Ms"] = "0.0"
-    return {"ok": True}
-
-
-@app.post("/api/echo_pydantic")
-async def echo_pydantic(payload: CheckpointIn, response: Response):
-    response.headers["X-Handler-Ms"] = "0.0"
-    return {"ok": True, "len": len(payload.note)}
+@app.post("/api/checkpoints_cached")
+async def create_checkpoint_cached(payload: CheckpointIn, response: Response):
+    t0 = time.perf_counter()
+    note = payload.note.strip()
+    created_at = datetime.now(timezone.utc).isoformat()
+    t1 = time.perf_counter()
+    conn = get_cached_conn()
+    t2 = time.perf_counter()
+    cur = conn.execute(
+        "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",
+        (note, created_at),
+    )
+    t3 = time.perf_counter()
+    conn.commit()
+    t4 = time.perf_counter()
+    response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"
+    response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"
+    response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"
+    response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"
+    return {"id": cur.lastrowid, "note": note, "created_at": created_at}
 
 
 @app.get("/api/search")
@@ -196,31 +211,21 @@ def search_checkpoints(q: str = Query(min_length=1)):
     try:
         if tokens:
             try:
-                rows = conn.execute(
-                    """
+                rows = conn.execute("""
                     SELECT checkpoints.id, checkpoints.note, checkpoints.created_at
                     FROM checkpoints
                     JOIN checkpoints_fts ON checkpoints_fts.rowid = checkpoints.id
                     WHERE checkpoints_fts MATCH ?
                     ORDER BY checkpoints.id DESC
                     LIMIT 50
-                    """,
-                    (" AND ".join(tokens),),
-                ).fetchall()
+                """, (" AND ".join(tokens),)).fetchall()
                 return {"items": [dict(row) for row in rows], "mode": "fts5"}
             except sqlite3.OperationalError:
                 pass
-
-        rows = conn.execute(
-            """
-            SELECT id, note, created_at
-            FROM checkpoints
-            WHERE note LIKE ?
-            ORDER BY id DESC
-            LIMIT 50
-            """,
-            (f"%{q}%",),
-        ).fetchall()
+        rows = conn.execute("""
+            SELECT id, note, created_at FROM checkpoints
+            WHERE note LIKE ? ORDER BY id DESC LIMIT 50
+        """, (f"%{q}%",)).fetchall()
         return {"items": [dict(row) for row in rows], "mode": "like-fallback"}
     finally:
         conn.close()
