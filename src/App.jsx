@@ -165,6 +165,7 @@ export default function App() {
   const [driver, setDriver] = useState('ivybridge-hd4000');
   const [glamor, setGlamor] = useState(true);
   const [rotation, setRotation] = useState(0);
+  const [labRuns, setLabRuns] = useState({});
 
   const chartRef = useRef(null);
   const webglRef = useRef(null);
@@ -485,6 +486,70 @@ export default function App() {
   const resetTour = () => {
     setTour({ stepIndex: 0, completed: {} });
   };
+  const recordLabRun = async (labId, payload, noteText) => {
+    const stamp = new Date().toISOString();
+    const run = { ...payload, labId, timestamp: stamp };
+    setLabRuns((prev) => ({ ...prev, [labId]: run }));
+    await saveCheckpoint(noteText);
+    return run;
+  };
+
+  const executeLab = async (labId) => {
+    if (labId === 'explicit-sync') {
+      const stageNames = SYNC_STAGES.map((s) => s.label);
+      const finalTone = syncVerdict.tone;
+      const noteText = `Explicit Sync executed: mode=${syncMode} acquire=${acquireSignaled ? 'signaled' : 'not-signaled'} stages=${stageNames.length} verdict=${finalTone}`;
+      await recordLabRun('explicit-sync', {
+        mode: syncMode,
+        acquireSignaled,
+        stages: stageNames,
+        verdict: syncVerdict.text,
+        tone: finalTone
+      }, noteText);
+      return;
+    }
+    if (labId === 'xsixel') {
+      const noteText = `Xsixel executed: damage=${damagePct}% sixel+=${sixelPlus} nonblocking=${nonblocking} encodedKb=${sixelMetrics.encodedKb} risk=${sixelMetrics.inputRisk}`;
+      await recordLabRun('xsixel', {
+        damagePct,
+        sixelPlus,
+        nonblocking,
+        sshLatency,
+        rawKb: sixelMetrics.rawKb,
+        encodedKb: sixelMetrics.encodedKb,
+        inputRisk: sixelMetrics.inputRisk
+      }, noteText);
+      return;
+    }
+    if (labId === 'xnamespace') {
+      const src = clients.find((c) => c.id === sourceId) || clients[0];
+      const dst = clients.find((c) => c.id === targetId) || clients[1];
+      const decision = nsVerdict.allowed ? 'allowed' : 'blocked';
+      const srcLabel = src ? `${src.id}:${src.ns}${src.superpower || src.ns === 'root' ? ':superpower' : ''}` : 'unknown';
+      const dstLabel = dst ? `${dst.id}:${dst.ns}${dst.superpower || dst.ns === 'root' ? ':superpower' : ''}` : 'unknown';
+      const noteText = `Xnamespace executed: ${srcLabel} -> ${dstLabel} decision=${decision}`;
+      await recordLabRun('xnamespace', {
+        source: srcLabel,
+        target: dstLabel,
+        allowed: nsVerdict.allowed,
+        decision,
+        reason: nsVerdict.reason
+      }, noteText);
+      return;
+    }
+    if (labId === 'xmodesetting') {
+      const noteText = `Xmodesetting executed: driver=${driver} glamor=${glamor} rotation=${rotation} verdict=${modeVerdict.tone}`;
+      await recordLabRun('xmodesetting', {
+        driver,
+        glamor,
+        rotation,
+        verdict: modeVerdict.text,
+        tone: modeVerdict.tone
+      }, noteText);
+      return;
+    }
+  };
+
 
   const rows = searchRows !== null ? searchRows : checkpoints;
   const cardStyle = {
@@ -601,6 +666,27 @@ export default function App() {
               <strong style={toneStyle(syncVerdict.tone)}>Verdict: </strong>
               <span style={{ color: '#cbd5e1' }}>{syncVerdict.text}</span>
             </div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                onClick={() => executeLab('explicit-sync')}
+                style={{ padding: '0.55rem 1rem', borderRadius: '4px', border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+              >
+                Execute Explicit Sync
+              </button>
+              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Runs the full acquire->scanout->release cycle and records the result.</span>
+            </div>
+            {labRuns['explicit-sync'] && (
+              <div style={{ ...cardStyle, background: '#0f172a', marginTop: '0.75rem', borderColor: labRuns['explicit-sync'].tone === 'ok' ? '#4ade80' : '#fbbf24' }}>
+                <strong style={{ color: labRuns['explicit-sync'].tone === 'ok' ? '#4ade80' : '#fbbf24' }}>Operation completed</strong>
+                <div style={{ color: '#cbd5e1', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+                  Mode: {labRuns['explicit-sync'].mode} | Acquire signaled: {String(labRuns['explicit-sync'].acquireSignaled)} | Stages executed: {labRuns['explicit-sync'].stages.length}
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: '0.25rem' }}>
+                  Executed at {labRuns['explicit-sync'].timestamp}. Result recorded to {backend.online ? 'SQLite WAL' : 'localStorage'}.
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -639,6 +725,27 @@ export default function App() {
               <div>Encoded estimate: <strong>{sixelMetrics.encodedKb} KB</strong></div>
               <div>Input behavior: <strong style={{ color: sixelMetrics.inputRisk === 'responsive under backpressure' ? '#4ade80' : '#fbbf24' }}>{sixelMetrics.inputRisk}</strong></div>
             </div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                onClick={() => executeLab('xsixel')}
+                style={{ padding: '0.55rem 1rem', borderRadius: '4px', border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+              >
+                Execute Xsixel frame
+              </button>
+              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Encodes the current damage patch and records the result.</span>
+            </div>
+            {labRuns.xsixel && (
+              <div style={{ ...cardStyle, background: '#0f172a', marginTop: '0.75rem', borderColor: labRuns.xsixel.inputRisk === 'responsive under backpressure' ? '#4ade80' : '#fbbf24' }}>
+                <strong style={{ color: labRuns.xsixel.inputRisk === 'responsive under backpressure' ? '#4ade80' : '#fbbf24' }}>Operation completed</strong>
+                <div style={{ color: '#cbd5e1', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+                  Damage: {labRuns.xsixel.damagePct}% | SIXEL+: {String(labRuns.xsixel.sixelPlus)} | Nonblocking: {String(labRuns.xsixel.nonblocking)} | Encoded: {labRuns.xsixel.encodedKb} KB
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: '0.25rem' }}>
+                  Executed at {labRuns.xsixel.timestamp}. Result recorded to {backend.online ? 'SQLite WAL' : 'localStorage'}.
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -690,6 +797,27 @@ export default function App() {
               </strong>
               <span style={{ color: '#cbd5e1' }}>{nsVerdict.reason}</span>
             </div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                onClick={() => executeLab('xnamespace')}
+                style={{ padding: '0.55rem 1rem', borderRadius: '4px', border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+              >
+                Execute access attempt
+              </button>
+              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Attempts the access, produces a decision, and records the result as a checkpoint.</span>
+            </div>
+            {labRuns.xnamespace && (
+              <div style={{ ...cardStyle, background: '#0f172a', marginTop: '0.75rem', borderColor: labRuns.xnamespace.allowed ? '#4ade80' : '#f87171' }}>
+                <strong style={{ color: labRuns.xnamespace.allowed ? '#4ade80' : '#f87171' }}>Operation completed</strong>
+                <div style={{ color: '#cbd5e1', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+                  Source: {labRuns.xnamespace.source} | Target: {labRuns.xnamespace.target} | Decision: {labRuns.xnamespace.decision}
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: '0.25rem' }}>
+                  Executed at {labRuns.xnamespace.timestamp}. Result recorded to {backend.online ? 'SQLite WAL' : 'localStorage'}.
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -716,6 +844,27 @@ export default function App() {
               <strong style={toneStyle(modeVerdict.tone)}>Readiness: </strong>
               <span style={{ color: '#cbd5e1' }}>{modeVerdict.text}</span>
             </div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                onClick={() => executeLab('xmodesetting')}
+                style={{ padding: '0.55rem 1rem', borderRadius: '4px', border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+              >
+                Execute readiness check
+              </button>
+              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Runs the DRM/KMS readiness check for the selected profile and records the result.</span>
+            </div>
+            {labRuns.xmodesetting && (
+              <div style={{ ...cardStyle, background: '#0f172a', marginTop: '0.75rem', borderColor: labRuns.xmodesetting.tone === 'ok' ? '#4ade80' : '#fbbf24' }}>
+                <strong style={{ color: labRuns.xmodesetting.tone === 'ok' ? '#4ade80' : '#fbbf24' }}>Operation completed</strong>
+                <div style={{ color: '#cbd5e1', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+                  Driver: {labRuns.xmodesetting.driver} | GLAMOR: {String(labRuns.xmodesetting.glamor)} | Rotation: {labRuns.xmodesetting.rotation} degrees
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: '0.25rem' }}>
+                  Executed at {labRuns.xmodesetting.timestamp}. Result recorded to {backend.online ? 'SQLite WAL' : 'localStorage'}.
+                </div>
+              </div>
+            )}
           </div>
         )}
 

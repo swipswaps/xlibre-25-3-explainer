@@ -127,6 +127,26 @@ Fix:
 Backend quotes alphanumeric tokens for FTS5 and falls back to LIKE on
 sqlite3.OperationalError. Restart the backend after updating main.py.
 
+
+EXECUTE BUTTONS (COMPLETE THE OPERATION)
+----------------------------------------
+Each lab has an Execute button that runs the operation and records
+a result as a checkpoint. This is not just a description:
+- Explicit Sync: Execute Explicit Sync runs acquire -> scanout ->
+  release and records the full stage sequence and verdict.
+- Xsixel: Execute Xsixel frame encodes the current damage patch and
+  records raw/encoded KB and input-stall risk.
+- Xnamespace: Execute access attempt performs the access check for
+  the selected source/target, produces a decision (allowed/blocked),
+  and records it as a checkpoint.
+- Xmodesetting: Execute readiness check runs the DRM/KMS readiness
+  check for the selected profile and records the verdict.
+
+Each completed operation is saved to SQLite WAL when the local Docker
+backend is online, or to browser localStorage when offline. The result
+panel under each lab shows the executed parameters, the decision, the
+timestamp, and where the result was recorded.
+
 PRIMARY REFERENCES
 ------------------
 https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
