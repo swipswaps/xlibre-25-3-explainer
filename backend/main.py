@@ -118,7 +118,7 @@ def list_checkpoints(limit: int = Query(default=100, ge=1, le=500)):
 
 
 @app.post("/api/checkpoints")
-def create_checkpoint(payload: CheckpointIn, response: Response):
+async def create_checkpoint(payload: CheckpointIn, response: Response):
     t0 = time.perf_counter()
     note = payload.note.strip()
     created_at = datetime.now(timezone.utc).isoformat()
