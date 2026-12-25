@@ -1,13 +1,12 @@
 XLIBRE 25.3 EXPLAINER LATENCY REPORT (REMEASURED)
-Generated: 2026-12-25T21:18:23Z
+Generated: 2026-12-25T21:21:59Z
 Host: 20c9d0d9d851
 SAMPLES=5
 
 CONTAINER STATUS
 ----------------
-NAME                               IMAGE                                                                     COMMAND                  SERVICE    CREATED          STATUS                 PORTS
-xlibre-25-3-explainer-backend-1    sha256:adefadebdd702e88dc192d03bb80342a961a5bcf5abf3646335f795aeb20606b   "uvicorn main:app --…"   backend    2 hours ago      Up 2 hours (healthy)   127.0.0.1:8000->8000/tcp
-xlibre-25-3-explainer-frontend-1   xlibre-25-3-explainer-frontend                                            "/docker-entrypoint.…"   frontend   47 minutes ago   Up 32 seconds          
+NAME                              IMAGE                                                                     COMMAND                  SERVICE   CREATED       STATUS                 PORTS
+xlibre-25-3-explainer-backend-1   sha256:adefadebdd702e88dc192d03bb80342a961a5bcf5abf3646335f795aeb20606b   "uvicorn main:app --…"   backend   2 hours ago   Up 2 hours (healthy)   127.0.0.1:8000->8000/tcp
 
 LISTENERS
 ---------
@@ -16,29 +15,29 @@ tcp   LISTEN 0      4096       127.0.0.1:8000      0.0.0.0:*
 Netid State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
 
 backend /api/health GET:
-  samples=1 codes=2000.000023x1
-  ttfb_median=5.5ms min=5.5ms max=5.5ms jitter=0.0ms
-  total_median=5.6ms min=5.6ms max=5.6ms
+  samples=1 codes=2000.000039x1
+  ttfb_median=6.7ms min=6.7ms max=6.7ms jitter=0.0ms
+  total_median=6.9ms min=6.9ms max=6.9ms
 
 backend /api/checkpoints GET:
-  samples=1 codes=2000.000020x1
-  ttfb_median=4.3ms min=4.3ms max=4.3ms jitter=0.0ms
-  total_median=4.6ms min=4.6ms max=4.6ms
+  samples=1 codes=2000.000027x1
+  ttfb_median=4.1ms min=4.1ms max=4.1ms jitter=0.0ms
+  total_median=4.3ms min=4.3ms max=4.3ms
 
 backend /api/checkpoints POST:
-  samples=1 codes=2000.000026x1
-  ttfb_median=305.6ms min=305.6ms max=305.6ms jitter=0.0ms
-  total_median=305.7ms min=305.7ms max=305.7ms
+  samples=1 codes=2000.000023x1
+  ttfb_median=423.7ms min=423.7ms max=423.7ms jitter=0.0ms
+  total_median=424.1ms min=424.1ms max=424.1ms
 
 frontend nginx GET:
   samples=5 codes=0000x5
   ttfb_median=0.0ms min=0.0ms max=0.0ms jitter=0.0ms
-  total_median=0.2ms min=0.2ms max=0.4ms
+  total_median=0.2ms min=0.2ms max=0.2ms
 
 github pages GET:
-  samples=1 codes=2000.003170x1
-  ttfb_median=140.8ms min=140.8ms max=140.8ms jitter=0.0ms
-  total_median=141.0ms min=141.0ms max=141.0ms
+  samples=1 codes=2000.003088x1
+  ttfb_median=105.1ms min=105.1ms max=105.1ms jitter=0.0ms
+  total_median=105.2ms min=105.2ms max=105.2ms
 
 CONTAINER-TO-BACKEND PROBE
 --------------------------
