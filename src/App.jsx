@@ -166,6 +166,7 @@ export default function App() {
   const [glamor, setGlamor] = useState(true);
   const [rotation, setRotation] = useState(0);
   const [labRuns, setLabRuns] = useState({});
+  const [selfCheck, setSelfCheck] = useState({ running: false, results: [] });
 
   const chartRef = useRef(null);
   const webglRef = useRef(null);
@@ -466,6 +467,104 @@ export default function App() {
     setSearchMode('local-filter');
   };
 
+  const runSelfCheck = async () => {
+    setSelfCheck({ running: true, results: [] });
+    const results = [];
+    const add = (name, ok, detail) => {
+      results.push({ name, ok, detail });
+      setSelfCheck({ running: true, results: [...results] });
+    };
+
+    // DOM checks
+    try {
+      const h1 = document.querySelector('h1');
+      add(
+        'Heading rendered',
+        Boolean(h1 && h1.textContent && h1.textContent.includes('XLibre 25.3 Guided Explainer')),
+        h1 ? h1.textContent : 'missing'
+      );
+    } catch (e) {
+      add('Heading rendered', false, String(e));
+    }
+
+    try {
+      const stepperButtons = document.querySelectorAll('ol button');
+      add('Tour stepper rendered', stepperButtons.length >= STEPS.length, `${stepperButtons.length} buttons`);
+    } catch (e) {
+      add('Tour stepper rendered', false, String(e));
+    }
+
+    // State/handler checks (the app can see its own state)
+    try {
+      add(
+        'Superpower field in clients state',
+        clients.some((c) => 'superpower' in c),
+        'checks clients[] superpower property'
+      );
+    } catch (e) {
+      add('Superpower field in clients state', false, String(e));
+    }
+
+    try {
+      add('labRuns state present', typeof labRuns === 'object' && labRuns !== null, 'per-lab run results');
+    } catch (e) {
+      add('labRuns state present', false, String(e));
+    }
+
+    try {
+      add('executeLab handler present', typeof executeLab === 'function', 'executes lab operations');
+    } catch (e) {
+      add('executeLab handler present', false, String(e));
+    }
+
+    // Backend checks
+    try {
+      const h = await fetch(`${API_BASE}/api/health`);
+      if (!h.ok) throw new Error(`HTTP ${h.status}`);
+      const hd = await h.json();
+      add('Backend /api/health', hd.status === 'ok', `status=${hd.status} vec=${hd.vec_available}`);
+    } catch (e) {
+      add('Backend /api/health', false, String(e));
+    }
+
+    try {
+      const g = await fetch(`${API_BASE}/api/checkpoints`);
+      if (!g.ok) throw new Error(`HTTP ${g.status}`);
+      const gd = await g.json();
+      add('Backend GET /api/checkpoints', Array.isArray(gd.items), `${(gd.items || []).length} items`);
+    } catch (e) {
+      add('Backend GET /api/checkpoints', false, String(e));
+    }
+
+    try {
+      const marker = `selfcheck-${Date.now()}`;
+      const p = await fetch(`${API_BASE}/api/checkpoints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: marker })
+      });
+      if (!p.ok) throw new Error(`POST HTTP ${p.status}`);
+      const saved = await p.json();
+      const g2 = await fetch(`${API_BASE}/api/checkpoints`);
+      if (!g2.ok) throw new Error(`GET2 HTTP ${g2.status}`);
+      const gd2 = await g2.json();
+      const found = (gd2.items || []).some((it) => it.id === saved.id);
+      add('Backend POST then GET round-trip', found, `id=${saved.id} found=${found}`);
+    } catch (e) {
+      add('Backend POST then GET round-trip', false, String(e));
+    }
+
+    // Pages check (cross-origin from localhost may be blocked; report, do not throw)
+    try {
+      const r = await fetch(PAGES_URL, { method: 'GET', cache: 'no-store' });
+      add('GitHub Pages reachable', r.ok, `status=${r.status}`);
+    } catch (e) {
+      add('GitHub Pages reachable', false, `blocked or offline: ${String(e)}`);
+    }
+
+    setSelfCheck({ running: false, results });
+  };
+
   const currentStep = STEPS[tour.stepIndex] || STEPS[0];
   const completedCount = Object.keys(tour.completed).length;
 
@@ -569,6 +668,48 @@ export default function App() {
           {backend.online ? ` (sqlite-vec: ${backend.vec ? 'on' : 'fallback'})` : ''} | Tour progress: {completedCount}/{STEPS.length}
         </p>
       </header>
+      <section style={{ ...cardStyle, marginBottom: '1rem', borderColor: '#334155' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <strong style={{ color: '#e2e8f0' }}>Self-check</strong>
+          <button
+            type="button"
+            onClick={runSelfCheck}
+            disabled={selfCheck.running}
+            style={{
+              padding: '0.45rem 0.9rem',
+              borderRadius: '4px',
+              border: 'none',
+              background: selfCheck.running ? '#475569' : '#0284c7',
+              color: '#fff',
+              cursor: selfCheck.running ? 'not-allowed' : 'pointer',
+              fontWeight: 600
+            }}
+          >
+            {selfCheck.running ? 'Running...' : 'Run self-check'}
+          </button>
+        </div>
+        {selfCheck.results.length > 0 && (
+          <ul style={{ listStyle: 'none', padding: 0, margin: '0.75rem 0 0 0', fontSize: '0.85rem' }}>
+            {selfCheck.results.map((r, i) => (
+              <li
+                key={i}
+                style={{
+                  borderTop: '1px solid #1e293b',
+                  padding: '0.4rem 0',
+                  display: 'flex',
+                  gap: '0.5rem',
+                  alignItems: 'baseline'
+                }}
+              >
+                <span style={{ color: r.ok ? '#4ade80' : '#f87171', fontWeight: 600 }}>{r.ok ? 'OK' : 'FAIL'}</span>
+                <span style={{ color: '#e2e8f0', minWidth: '260px' }}>{r.name}</span>
+                <span style={{ color: '#94a3b8' }}>{r.detail}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
 
       <section style={{ ...cardStyle, marginBottom: '1rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>

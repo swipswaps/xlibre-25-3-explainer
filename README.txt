@@ -147,6 +147,24 @@ backend is online, or to browser localStorage when offline. The result
 panel under each lab shows the executed parameters, the decision, the
 timestamp, and where the result was recorded.
 
+
+SELF-CHECK PANEL
+----------------
+The app has a Self-check panel at the top with a Run self-check
+button. It verifies the app and its dual-plane environment from
+inside the browser:
+- DOM: guided-tour heading and stepper buttons rendered.
+- State: clients[] has a superpower field, labRuns state exists,
+  executeLab handler is present.
+- Backend: GET /api/health returns status=ok, GET /api/checkpoints
+  returns an array, POST then GET /api/checkpoints round-trips a
+  marker checkpoint.
+- Pages: fetch of the GitHub Pages URL reports its status. From
+  localhost this may be reported as blocked by CORS or mixed
+  content; that is expected and is not a failure of the app.
+Each result shows OK or FAIL with detail. Failures are reported,
+not thrown, so the app keeps working.
+
 PRIMARY REFERENCES
 ------------------
 https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
