@@ -155,9 +155,9 @@ export default function App() {
   const [sshLatency, setSshLatency] = useState(45);
 
   const [clients, setClients] = useState([
-    { id: 'xfce-panel', ns: 'root', role: 'privileged-wm' },
-    { id: 'browser-a', ns: 'ns-work', role: 'client' },
-    { id: 'term-b', ns: 'ns-ssh', role: 'client' }
+    { id: 'xfce-panel', ns: 'root', role: 'privileged-wm', superpower: true },
+    { id: 'browser-a', ns: 'ns-work', role: 'client', superpower: false },
+    { id: 'term-b', ns: 'ns-ssh', role: 'client', superpower: false }
   ]);
   const [sourceId, setSourceId] = useState('browser-a');
   const [targetId, setTargetId] = useState('term-b');
@@ -325,21 +325,49 @@ export default function App() {
     if (!src || !dst) {
       return { allowed: false, reason: 'Select a source and target client.' };
     }
-    if (src.ns === 'root') {
+
+    // Xnamespace v1.0:
+    //   - root is unrestricted and is the privileged management namespace.
+    //   - clients in different namespaces cannot directly interact or access
+    //     each other's resources.
+    //   - the runtime management extension is visible only to superPower
+    //     namespaces (today root, plus any namespace explicitly granted
+    //     superpower). Other clients cannot discover the extension.
+    //   - the protocol is DESIGN DRAFT (opcodes/encodings not frozen).
+    //   - Xnamespace is X11-level logical isolation, not a kernel/OS sandbox;
+    //     it is opt-in and is a no-op by default.
+    // https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace.md
+    // https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace-protocol.md
+    // https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
+    // https://fedoraproject.org/wiki/Changes/X11Libre
+
+    const srcSuper = src.ns === 'root' || Boolean(src.superpower);
+    const dstSuper = dst.ns === 'root' || Boolean(dst.superpower);
+
+    if (srcSuper) {
       return {
         allowed: true,
-        reason: 'The root namespace remains unrestricted by design; this is the privileged management namespace.'
+        reason: `Source is a superPower namespace (${src.ns}). It is unrestricted and can access resources in every namespace, including the management extension.`
       };
     }
+
     if (src.ns === dst.ns) {
       return {
         allowed: true,
-        reason: `Both clients are in the same logical Xnamespace (${src.ns}); selections and resources share that boundary.`
+        reason: `Both clients are in the same logical Xnamespace (${src.ns}); selections and resources are shared within that boundary.`
       };
     }
+
+    if (dstSuper) {
+      return {
+        allowed: false,
+        reason: `Blocked: ${src.ns} is not a superPower namespace and cannot access the superPower namespace ${dst.ns}. Only a superPower client can call the management extension; other clients cannot discover it.`
+      };
+    }
+
     return {
       allowed: false,
-      reason: `Blocked across Xnamespace boundary (${src.ns} to ${dst.ns}). The management protocol is draft-stage and is not a kernel/OS sandbox.`
+      reason: `Cross-namespace access is blocked (${src.ns} to ${dst.ns}): clients in different namespaces cannot directly interact or access each other's resources. Runtime namespace management is visible only to superPower namespaces (today root, or a namespace explicitly granted superpower). The protocol is still DESIGN DRAFT, and Xnamespace is X11-level logical isolation, not a kernel/OS sandbox; it is opt-in and does nothing by default.`
     };
   }, [clients, sourceId, targetId]);
 
@@ -366,6 +394,14 @@ export default function App() {
 
   const updateClientNs = (id, ns) => {
     setClients((prev) => prev.map((c) => (c.id === id ? { ...c, ns } : c)));
+  };
+
+  const updateClientSuperpower = (id, flag) => {
+    setClients((prev) => prev.map((c) => {
+      if (c.id !== id) return c;
+      if (c.ns === 'root') return { ...c, superpower: true };
+      return { ...c, superpower: Boolean(flag) };
+    }));
   };
 
   const saveCheckpoint = async (text) => {
@@ -635,6 +671,15 @@ export default function App() {
                       <option value="ns-ssh">ns-ssh</option>
                       <option value="ns-untrusted">ns-untrusted</option>
                     </select>
+                  </label>
+                  <label style={{ display: 'block', marginTop: '0.35rem', color: '#94a3b8', fontSize: '0.8rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(c.superpower)}
+                      disabled={c.ns === 'root'}
+                      onChange={(e) => updateClientSuperpower(c.id, e.target.checked)}
+                    />{' '}
+                    superpower (management extension visible)
                   </label>
                 </div>
               ))}

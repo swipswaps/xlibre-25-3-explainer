@@ -51,6 +51,28 @@ HOW TO USE
 
 TROUBLESHOOTING
 ---------------
+Problem: Pages site returns 404 after deploy.
+Fix:
+1. Confirm remote default branch is main:
+   gh repo edit swipswaps/xlibre-25-3-explainer --default-branch main
+2. Confirm Pages build_type is workflow:
+   gh api repos/swipswaps/xlibre-25-3-explainer/pages
+3. If Pages is missing, create it:
+   gh api --method POST repos/swipswaps/xlibre-25-3-explainer/pages -f build_type=workflow
+4. If Pages is legacy, switch it:
+   gh api --method PUT repos/swipswaps/xlibre-25-3-explainer/pages -f build_type=workflow
+5. Confirm pages.yml uses configure-pages@v5 with enablement: true,
+   upload-pages-artifact@v4, and deploy-pages@v4. Do not mix
+   upload-pages-artifact@v3 with deploy-pages@v4.
+6. Re-run the workflow:
+   gh workflow run pages.yml -R swipswaps/xlibre-25-3-explainer
+7. If configure-pages still 404s with only GITHUB_TOKEN, enable Pages
+   once in Settings, Pages, Source: GitHub Actions, then re-run.
+8. Poll the run:
+   gh run list -R swipswaps/xlibre-25-3-explainer --limit 1
+9. Probe the live URL:
+   curl -I -sS https://swipswaps.github.io/xlibre-25-3-explainer/
+
 Problem: GitHub Pages returns 404.
 Fix:
 gh api repos/swipswaps/xlibre-25-3-explainer/pages
