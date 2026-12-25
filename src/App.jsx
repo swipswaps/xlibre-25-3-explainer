@@ -3,80 +3,229 @@ import * as d3 from 'd3';
 import * as THREE from 'three';
 
 const API_BASE = 'http://127.0.0.1:8000';
-const STORAGE_KEY = 'xlibre_25_3_checkpoints_v1';
+const CHECKPOINT_KEY = 'xlibre_25_3_checkpoints_v1';
+const TOUR_KEY = 'xlibre_25_3_tour_v1';
+const PAGES_URL = 'https://swipswaps.github.io/xlibre-25-3-explainer/';
 
-const PILLARS = [
-  { id: 'explicit-sync', name: 'Explicit Sync', maturity: 85 },
-  { id: 'xsixel', name: 'Xsixel', maturity: 75 },
-  { id: 'xnamespace', name: 'Xnamespace', maturity: 45 },
-  { id: 'xmodesetting', name: 'Xmodesetting', maturity: 55 }
+const STEPS = [
+  {
+    id: 'explicit-sync',
+    title: '1. Explicit Sync lab',
+    goal: 'Step through acquire point, scanout, and release point. Compare implicit synchronization against PresentPixmapSynced.'
+  },
+  {
+    id: 'xsixel',
+    title: '2. Xsixel lab',
+    goal: 'Adjust damage percentage, SIXEL+ negotiation, nonblocking terminal writes, and SSH latency. Inspect encoded bandwidth and input-stall risk.'
+  },
+  {
+    id: 'xnamespace',
+    title: '3. Xnamespace lab',
+    goal: 'Assign clients to root or logical namespaces. Probe cross-namespace access. Inspect why the draft protocol is not an OS sandbox.'
+  },
+  {
+    id: 'xmodesetting',
+    title: '4. Xmodesetting lab',
+    goal: 'Compare AMD amdgpu, Intel Ivy Bridge HD 4000, and generic DRM/KMS profiles. Toggle GLAMOR and rotation. Inspect readiness and caveats.'
+  },
+  {
+    id: 'backend',
+    title: '5. Start or verify local backend',
+    goal: 'Run the commands below, then probe http://127.0.0.1:8000/api/health. SQLite WAL and FTS5 live in the local Docker backend.'
+  },
+  {
+    id: 'record',
+    title: '6. Record a validation checkpoint',
+    goal: 'Save a note. It persists to SQLite WAL when the backend is online and to browser localStorage when offline.'
+  },
+  {
+    id: 'search',
+    title: '7. Search checkpoints',
+    goal: 'Search through SQLite FTS5 when online. The backend falls back to LIKE for punctuation-heavy queries.'
+  },
+  {
+    id: 'done',
+    title: '8. Done: summary and links',
+    goal: 'Review completed steps, open the GitHub Pages site, and confirm backend health.'
+  }
 ];
 
 const SYNC_STAGES = [
-  { key: 'submit', label: '1. Submit GPU Frame', desc: 'Client queues rendering commands; timeline acquire point is armed.' },
-  { key: 'acquire', label: '2. Wait Acquire Point', desc: 'PresentPixmapSynced defers scanout flip until drmSyncobjEventfd signals.' },
-  { key: 'scanout', label: '3. Display Scanout', desc: 'Buffer is locked for display; concurrent client writes are blocked.' },
-  { key: 'release', label: '4. Signal Release Point', desc: 'Replacement flip retires prior buffer; client may safely recycle.' }
+  {
+    key: 'submit',
+    label: '1. Submit GPU frame',
+    detail: 'A client queues rendering commands and arms a timeline acquire point.'
+  },
+  {
+    key: 'acquire',
+    label: '2. Wait acquire point',
+    detail: 'PresentPixmapSynced defers the scanout flip until the acquire point signals.'
+  },
+  {
+    key: 'scanout',
+    label: '3. Display scanout',
+    detail: 'The buffer is locked for display; concurrent client writes are blocked.'
+  },
+  {
+    key: 'release',
+    label: '4. Signal release point',
+    detail: 'A replacement flip retires the prior buffer; the client may recycle it.'
+  }
 ];
 
-function readLocal() {
+const SOURCES = [
+  {
+    label: 'XLibre 25.3 changes wiki',
+    url: 'https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes',
+    quote: 'We released 25.3.0 on 2026-12-21 as the first beta of the 25.3 series.'
+  },
+  {
+    label: 'Xsixel PR #4256',
+    url: 'https://github.com/X11Libre/xserver/pull/4256',
+    quote: 'Xsixel runs an X11 desktop inside a SIXEL-capable terminal, locally or over SSH.'
+  },
+  {
+    label: 'Xnamespace protocol draft',
+    url: 'https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace-protocol.md',
+    quote: 'Status: DESIGN DRAFT. Opcodes, encodings and the capability bit layout are not yet frozen.'
+  },
+  {
+    label: 'Xmodesetting PR #3695',
+    url: 'https://github.com/X11Libre/xserver/pull/3695',
+    quote: 'We added a lightweight alternative to Xorg based on Kdrive that makes use of the kernel modesetting facilities (DRM/KMS) and supports hardware acceleration via Glamor.'
+  },
+  {
+    label: 'Linuxiac coverage',
+    url: 'https://linuxiac.com/xlibre-25-3-released-with-explicit-sync-x11-desktops-inside-terminals/',
+    quote: 'Actual HDR output, however, is still unsupported.'
+  },
+  {
+    label: 'Security summary',
+    url: 'https://mallory.ai/stories/01a29cff-923a-7e26-b0cb-cd419cde92a7',
+    quote: 'the release fixes 21 vulnerabilities in X server components'
+  }
+];
+
+function readJson(key, fallback) {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function writeLocal(items) {
+function writeJson(key, value) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  } catch {}
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private browsing or storage quota errors are intentionally ignored.
+  }
+}
+
+function toneStyle(tone) {
+  if (tone === 'ok') return { color: '#4ade80' };
+  if (tone === 'warn') return { color: '#fbbf24' };
+  return { color: '#94a3b8' };
 }
 
 export default function App() {
-  const [activeLab, setActiveLab] = useState('explicit-sync');
   const [backend, setBackend] = useState({ online: false, vec: false, label: 'probing' });
-  const [checkpoints, setCheckpoints] = useState(() => readLocal());
+  const [checkpoints, setCheckpoints] = useState(() => readJson(CHECKPOINT_KEY, []));
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
   const [searchRows, setSearchRows] = useState(null);
+  const [searchMode, setSearchMode] = useState('');
 
-  // Explicit Sync lab state
+  const [tour, setTour] = useState(() => {
+    const saved = readJson(TOUR_KEY, null);
+    if (saved && typeof saved.stepIndex === 'number') {
+      return { stepIndex: saved.stepIndex, completed: saved.completed || {} };
+    }
+    return { stepIndex: 0, completed: {} };
+  });
+
   const [syncMode, setSyncMode] = useState('explicit');
   const [syncStep, setSyncStep] = useState(0);
-  const [syncobjReady, setSyncobjReady] = useState(true);
+  const [acquireSignaled, setAcquireSignaled] = useState(true);
 
-  // Xsixel lab state
   const [sixelPlus, setSixelPlus] = useState(true);
-  const [nonblockingIo, setNonblockingIo] = useState(true);
+  const [nonblocking, setNonblocking] = useState(true);
   const [damagePct, setDamagePct] = useState(18);
-  const [sshLatencyMs, setSshLatencyMs] = useState(45);
+  const [sshLatency, setSshLatency] = useState(45);
 
-  // Xnamespace lab state
   const [clients, setClients] = useState([
-    { id: 'xfce-panel', ns: 'root', role: 'privileged-wm', selection: 'SYS_CLIP_0' },
-    { id: 'browser-a', ns: 'ns-work', role: 'client', selection: 'WORK_SEL_1' },
-    { id: 'term-b', ns: 'ns-ssh', role: 'client', selection: 'SSH_SEL_2' }
+    { id: 'xfce-panel', ns: 'root', role: 'privileged-wm' },
+    { id: 'browser-a', ns: 'ns-work', role: 'client' },
+    { id: 'term-b', ns: 'ns-ssh', role: 'client' }
   ]);
-  const [selectedClientId, setSelectedClientId] = useState('browser-a');
-  const [probeTargetId, setProbeTargetId] = useState('term-b');
+  const [sourceId, setSourceId] = useState('browser-a');
+  const [targetId, setTargetId] = useState('term-b');
 
-  // Xmodesetting lab state
-  const [driverStack, setDriverStack] = useState('ivybridge-hd4000');
-  const [glamorEnabled, setGlamorEnabled] = useState(true);
-  const [rotationDeg, setRotationDeg] = useState(0);
+  const [driver, setDriver] = useState('ivybridge-hd4000');
+  const [glamor, setGlamor] = useState(true);
+  const [rotation, setRotation] = useState(0);
 
   const chartRef = useRef(null);
   const webglRef = useRef(null);
 
   useEffect(() => {
+    writeJson(TOUR_KEY, tour);
+  }, [tour]);
+
+  const probeBackend = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/health`);
+      if (!res.ok) throw new Error(`health HTTP ${res.status}`);
+      const data = await res.json();
+      setBackend({
+        online: true,
+        vec: Boolean(data.vec_available),
+        label: 'docker-backend-detected'
+      });
+      return data;
+    } catch {
+      setBackend({ online: false, vec: false, label: 'offline-localStorage' });
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const health = await probeBackend();
+      if (!alive || !health) return;
+      try {
+        const cpRes = await fetch(`${API_BASE}/api/checkpoints`);
+        if (cpRes.ok) {
+          const cpData = await cpRes.json();
+          if (alive && Array.isArray(cpData.items)) {
+            setCheckpoints(cpData.items);
+            writeJson(CHECKPOINT_KEY, cpData.items);
+          }
+        }
+      } catch {
+        // Keep localStorage copy.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const el = chartRef.current;
     if (!el) return;
     el.innerHTML = '';
+    const data = [
+      { id: 'explicit-sync', name: 'Explicit Sync', maturity: 85 },
+      { id: 'xsixel', name: 'Xsixel', maturity: 75 },
+      { id: 'xnamespace', name: 'Xnamespace', maturity: 45 },
+      { id: 'xmodesetting', name: 'Xmodesetting', maturity: 55 }
+    ];
     const svg = d3.select(el).append('svg').attr('width', 540).attr('height', 155);
     svg.selectAll('rect')
-      .data(PILLARS)
+      .data(data)
       .enter()
       .append('rect')
       .attr('x', (_, i) => i * 132 + 12)
@@ -84,9 +233,9 @@ export default function App() {
       .attr('width', 100)
       .attr('height', (d) => d.maturity)
       .attr('rx', 4)
-      .attr('fill', (d) => (d.id === activeLab ? '#38bdf8' : '#1d4ed8'));
+      .attr('fill', (d) => (d.id === 'explicit-sync' ? '#38bdf8' : '#1d4ed8'));
     svg.selectAll('text.lbl')
-      .data(PILLARS)
+      .data(data)
       .enter()
       .append('text')
       .attr('class', 'lbl')
@@ -96,7 +245,7 @@ export default function App() {
       .attr('font-size', '11px')
       .text((d) => d.name);
     svg.selectAll('text.val')
-      .data(PILLARS)
+      .data(data)
       .enter()
       .append('text')
       .attr('class', 'val')
@@ -105,7 +254,7 @@ export default function App() {
       .attr('fill', '#e2e8f0')
       .attr('font-size', '11px')
       .text((d) => `${d.maturity}%`);
-  }, [activeLab]);
+  }, [tour.stepIndex]);
 
   useEffect(() => {
     const mount = webglRef.current;
@@ -118,101 +267,114 @@ export default function App() {
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setSize(320, 155);
       mount.appendChild(renderer.domElement);
-      const bufA = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05, 0.7, 0.25),
-        new THREE.MeshBasicMaterial({ color: syncStep === 1 || syncStep === 2 ? 0xfbbf24 : 0x38bdf8, wireframe: true })
-      );
-      bufA.position.x = -0.82;
-      const bufB = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05, 0.7, 0.25),
-        new THREE.MeshBasicMaterial({ color: syncStep === 3 ? 0x4ade80 : 0x64748b, wireframe: true })
-      );
-      bufB.position.x = 0.82;
-      scene.add(bufA, bufB);
-      renderer.render(scene, camera);
-      return () => renderer.dispose();
-    } catch {
-      mount.textContent = 'WebGL unavailable; D3 & lab controls remain active.';
-    }
-  }, [syncStep]);
 
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const h = await fetch(`${API_BASE}/api/health`);
-        if (!h.ok) throw new Error('health');
-        const hd = await h.json();
-        if (!alive) return;
-        setBackend({ online: true, vec: Boolean(hd.vec_available), label: 'docker-backend-detected' });
-        const cp = await fetch(`${API_BASE}/api/checkpoints`);
-        if (cp.ok) {
-          const cd = await cp.json();
-          if (alive && Array.isArray(cd.items)) {
-            setCheckpoints(cd.items);
-            writeLocal(cd.items);
-          }
-        }
-      } catch {
-        if (alive) setBackend({ online: false, vec: false, label: 'offline-localStorage' });
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
+      const acquireColor = syncStep === 1 ? 0xfbbf24 : 0x38bdf8;
+      const scanoutColor = syncStep === 2 ? 0x4ade80 : 0x64748b;
+      const acquireFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.7, 0.25),
+        new THREE.MeshBasicMaterial({ color: acquireColor, wireframe: true })
+      );
+      acquireFrame.position.x = -0.82;
+      const scanoutFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.7, 0.25),
+        new THREE.MeshBasicMaterial({ color: scanoutColor, wireframe: true })
+      );
+      scanoutFrame.position.x = 0.82;
+      scene.add(acquireFrame, scanoutFrame);
+      renderer.render(scene, camera);
+
+      return () => {
+        renderer.dispose();
+      };
+    } catch {
+      mount.textContent = 'WebGL unavailable; D3 and text labs remain active.';
+      return undefined;
+    }
+  }, [tour.stepIndex, syncStep]);
 
   const syncVerdict = useMemo(() => {
     if (syncMode === 'implicit') {
-      return { level: 'warn', text: 'Implicit sync: relies on driver buffer heuristics; race/tearing possible under heavy GPU load.' };
+      return {
+        tone: 'warn',
+        text: 'Implicit sync relies on driver buffer heuristics; heavy GPU load can expose races or tearing.'
+      };
     }
-    if (!syncobjReady) {
-      return { level: 'warn', text: 'Acquire point unsignalled: PresentPixmapSynced holds flip (prevents scanout of incomplete buffer).' };
+    if (!acquireSignaled) {
+      return {
+        tone: 'warn',
+        text: 'Acquire point is not signaled. PresentPixmapSynced holds the flip so an incomplete buffer is not scanned out.'
+      };
     }
-    return { level: 'ok', text: 'Explicit sync armed: flip waits for acquire point and signals release point on buffer retirement.' };
-  }, [syncMode, syncobjReady]);
+    const stage = SYNC_STAGES[syncStep] || SYNC_STAGES[0];
+    return {
+      tone: 'ok',
+      text: `Explicit path armed: ${stage.label}. ${stage.detail}`
+    };
+  }, [syncMode, acquireSignaled, syncStep]);
 
   const sixelMetrics = useMemo(() => {
     const rawKb = Math.round((1920 * 1080 * 3 * (damagePct / 100)) / 1024);
-    const encodedKb = sixelPlus ? Math.round(rawKb * 0.55) : Math.round(rawKb * 0.92);
-    const inputRisk = !nonblockingIo && sshLatencyMs > 60 ? 'BLOCKING INPUT STALL' : 'RESPONSIVE';
+    const encodedKb = Math.round(rawKb * (sixelPlus ? 0.55 : 0.92));
+    const inputRisk = !nonblocking && sshLatency > 60 ? 'blocking input stall risk' : 'responsive under backpressure';
     return { rawKb, encodedKb, inputRisk };
-  }, [damagePct, sixelPlus, nonblockingIo, sshLatencyMs]);
+  }, [damagePct, sixelPlus, nonblocking, sshLatency]);
 
   const nsVerdict = useMemo(() => {
-    const src = clients.find((c) => c.id === selectedClientId) || clients[0];
-    const dst = clients.find((c) => c.id === probeTargetId) || clients[1];
+    const src = clients.find((c) => c.id === sourceId) || clients[0];
+    const dst = clients.find((c) => c.id === targetId) || clients[1];
+    if (!src || !dst) {
+      return { allowed: false, reason: 'Select a source and target client.' };
+    }
     if (src.ns === 'root') {
-      return { allowed: true, reason: 'Root namespace remains unrestricted by design (privileged).' };
+      return {
+        allowed: true,
+        reason: 'The root namespace remains unrestricted by design; this is the privileged management namespace.'
+      };
     }
     if (src.ns === dst.ns) {
-      return { allowed: true, reason: `Same logical Xnamespace (${src.ns}); selections/resources share boundary.` };
+      return {
+        allowed: true,
+        reason: `Both clients are in the same logical Xnamespace (${src.ns}); selections and resources share that boundary.`
+      };
     }
     return {
       allowed: false,
-      reason: `Blocked across Xnamespace boundary (${src.ns} -> ${dst.ns}). Note: draft protocol only; NOT a kernel/PID/mount sandbox.`
+      reason: `Blocked across Xnamespace boundary (${src.ns} to ${dst.ns}). The management protocol is draft-stage and is not a kernel/OS sandbox.`
     };
-  }, [clients, selectedClientId, probeTargetId]);
+  }, [clients, sourceId, targetId]);
 
-  const modesettingVerdict = useMemo(() => {
-    if (driverStack === 'amdgpu-rx9060') {
-      return 'Primary test profile matches upstream notes; validate KDrive rotation/page-flip separately.';
+  const modeVerdict = useMemo(() => {
+    if (driver === 'amdgpu-rx9060') {
+      return {
+        tone: 'ok',
+        text: 'AMD amdgpu RX 9060 XT is the closest upstream explicit-sync test profile. Still validate KDrive rotation and Present page-flip behavior separately.'
+      };
     }
-    if (rotationDeg !== 0) {
-      return `Caution: ${rotationDeg} deg rotation + KDrive Xmodesetting needs hardware validation (historical flip/rotation caveats).`;
+    if (driver === 'ivybridge-hd4000') {
+      return {
+        tone: 'warn',
+        text: `Intel HD 4000 (Ivy Bridge): keep the existing X11/Xfce baseline unless testing DRM/KMS atomic, GLAMOR=${glamor ? 'on' : 'off'}, and rotation=${rotation} degrees in a disposable VT.`
+      };
     }
-    return `Intel HD 4000 (Ivy Bridge): keep current X11/Xfce baseline unless testing drmSyncobjEventfd + GLAMOR=${glamorEnabled} in a disposable VT.`;
-  }, [driverStack, rotationDeg, glamorEnabled]);
+    return {
+      tone: 'warn',
+      text: `Generic DRM/KMS profile: validate atomic modesetting, GLAMOR=${glamor ? 'on' : 'off'}, and rotation=${rotation} degrees before replacing a working session.`
+    };
+  }, [driver, glamor, rotation]);
+
+  const damagedCells = Math.round(72 * (damagePct / 100));
 
   const updateClientNs = (id, ns) => {
     setClients((prev) => prev.map((c) => (c.id === id ? { ...c, ns } : c)));
   };
 
-  const saveLabCheckpoint = async (text) => {
+  const saveCheckpoint = async (text) => {
     const clean = text.trim();
     if (!clean) return;
     const optimistic = { id: Date.now(), note: clean, created_at: new Date().toISOString() };
     setCheckpoints((prev) => {
       const next = [optimistic, ...prev];
-      writeLocal(next);
+      writeJson(CHECKPOINT_KEY, next);
       return next;
     });
     if (backend.online) {
@@ -226,17 +388,19 @@ export default function App() {
           const saved = await res.json();
           setCheckpoints((prev) => {
             const next = [saved, ...prev.filter((x) => x.id !== optimistic.id)];
-            writeLocal(next);
+            writeJson(CHECKPOINT_KEY, next);
             return next;
           });
         }
-      } catch {}
+      } catch {
+        // Keep localStorage copy.
+      }
     }
   };
 
   const onAdd = async (e) => {
     e.preventDefault();
-    await saveLabCheckpoint(note);
+    await saveCheckpoint(note);
     setNote('');
   };
 
@@ -245,6 +409,7 @@ export default function App() {
     const q = query.trim();
     if (!q) {
       setSearchRows(null);
+      setSearchMode('');
       return;
     }
     if (backend.online) {
@@ -253,221 +418,397 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           setSearchRows(data.items || []);
+          setSearchMode(data.mode || 'fts5');
           return;
         }
-      } catch {}
+      } catch {
+        // Fall through to local filtering.
+      }
     }
     setSearchRows(checkpoints.filter((c) => c.note.toLowerCase().includes(q.toLowerCase())));
+    setSearchMode('local-filter');
+  };
+
+  const currentStep = STEPS[tour.stepIndex] || STEPS[0];
+  const completedCount = Object.keys(tour.completed).length;
+
+  const goTo = (index) => {
+    const clamped = Math.max(0, Math.min(STEPS.length - 1, index));
+    setTour((t) => ({ ...t, stepIndex: clamped }));
+  };
+
+  const markComplete = () => {
+    setTour((t) => {
+      const id = STEPS[t.stepIndex]?.id;
+      const nextCompleted = id ? { ...t.completed, [id]: true } : t.completed;
+      const nextIndex = Math.min(STEPS.length - 1, t.stepIndex + 1);
+      return { stepIndex: nextIndex, completed: nextCompleted };
+    });
+  };
+
+  const resetTour = () => {
+    setTour({ stepIndex: 0, completed: {} });
   };
 
   const rows = searchRows !== null ? searchRows : checkpoints;
+  const cardStyle = {
+    background: '#111827',
+    border: '1px solid #1f2937',
+    borderRadius: '8px',
+    padding: '1rem'
+  };
 
   return (
-    <main style={{ maxWidth: '1020px', margin: '0 auto', padding: '2rem 1.25rem', lineHeight: 1.55 }}>
+    <main style={{ maxWidth: '1040px', margin: '0 auto', padding: '2rem 1.25rem', lineHeight: 1.55 }}>
       <header style={{ borderBottom: '1px solid #1e293b', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-        <h1 style={{ margin: '0 0 0.35rem 0' }}>XLibre 25.3 Interactive Explainer Lab</h1>
-        <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.92rem' }}>
-          Beta 25.3.0 (2026-12-21) | 21 CVEs fixed since 25.2.0 | CTA-861-G EDID metadata only | Backend:{' '}
+        <h1 style={{ margin: '0 0 0.4rem 0' }}>XLibre 25.3 Guided Explainer</h1>
+        <p style={{ margin: 0, color: '#94a3b8' }}>
+          Beta pre-release (2026-12-21) | Backend:{' '}
           <strong style={{ color: backend.online ? '#4ade80' : '#fbbf24' }}>{backend.label}</strong>
-          {backend.online ? ` (sqlite-vec: ${backend.vec ? 'on' : 'fallback'})` : ''}
+          {backend.online ? ` (sqlite-vec: ${backend.vec ? 'on' : 'fallback'})` : ''} | Tour progress: {completedCount}/{STEPS.length}
         </p>
       </header>
 
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem', marginBottom: '1.25rem' }}>
-        <div style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '0.9rem' }}>
-          <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1rem' }}>How We Got Here</h2>
-          <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.88rem' }}>
-            Built on your dual-plane GitHub Pages + local Docker SQLite WAL/FTS5 repos; resolved gh auth, lockfile, Pages workflow provisioning, and port-8080 collision.
-          </p>
+      <section style={{ ...cardStyle, marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <strong style={{ color: '#e2e8f0' }}>Guided tour stepper</strong>
+          <button type="button" onClick={resetTour} style={{ padding: '0.35rem 0.7rem', borderRadius: '4px', border: '1px solid #334155', background: '#0f172a', color: '#cbd5e1', cursor: 'pointer' }}>
+            Reset tour
+          </button>
         </div>
-        <div style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '0.9rem' }}>
-          <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1rem' }}>Where We Are</h2>
-          <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.88rem' }}>
-            Pages deploys automatically from <code>main</code>; Docker backend is healthy at <code>127.0.0.1:8000</code>. XLibre 25.3 remains experimental pre-release.
-          </p>
-        </div>
-        <div style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '0.9rem' }}>
-          <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1rem' }}>How to Use</h2>
-          <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.88rem' }}>
-            Switch labs below to test flip gating, SIXEL+ backpressure, namespace isolation, and KDrive DRM/KMS caveats, then log findings to SQLite WAL.
-          </p>
-        </div>
+        <ol style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', listStyle: 'none', padding: 0, margin: '0.75rem 0 0 0' }}>
+          {STEPS.map((s, i) => {
+            const isCurrent = i === tour.stepIndex;
+            const isDone = Boolean(tour.completed[s.id]);
+            return (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  onClick={() => goTo(i)}
+                  style={{
+                    padding: '0.45rem 0.7rem',
+                    borderRadius: '6px',
+                    border: '1px solid #334155',
+                    background: isCurrent ? '#0284c7' : isDone ? '#14532d' : '#0f172a',
+                    color: '#e2e8f0',
+                    cursor: 'pointer',
+                    fontSize: '0.82rem'
+                  }}
+                >
+                  {isDone ? '✓ ' : ''}{s.title}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       </section>
 
-      <nav style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-        {PILLARS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => setActiveLab(p.id)}
-            style={{
-              padding: '0.55rem 0.95rem',
-              borderRadius: '6px',
-              border: '1px solid #334155',
-              background: activeLab === p.id ? '#0284c7' : '#111827',
-              color: '#f8fafc',
-              cursor: 'pointer',
-              fontWeight: activeLab === p.id ? 600 : 400
-            }}
-          >
-            {p.name} Lab
-          </button>
-        ))}
-      </nav>
+      <section style={{ ...cardStyle, marginBottom: '1.5rem', borderColor: '#0ea5e9' }}>
+        <div style={{ fontSize: '0.8rem', color: '#38bdf8', marginBottom: '0.25rem' }}>
+          Step {tour.stepIndex + 1} of {STEPS.length}
+        </div>
+        <h2 style={{ margin: '0 0 0.35rem 0', color: '#e2e8f0' }}>{currentStep.title}</h2>
+        <p style={{ margin: '0 0 1rem 0', color: '#cbd5e1', fontSize: '0.95rem' }}>{currentStep.goal}</p>
 
-      {activeLab === 'explicit-sync' && (
-        <section style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '1rem', marginBottom: '1.25rem' }}>
-          <h2 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8' }}>Explicit Sync Lab (DRI3 1.4 / Present 1.4)</h2>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
-            <label><input type="radio" checked={syncMode === 'explicit'} onChange={() => setSyncMode('explicit')} /> PresentPixmapSynced (explicit)</label>
-            <label><input type="radio" checked={syncMode === 'implicit'} onChange={() => setSyncMode('implicit')} /> Legacy implicit fence</label>
-            <label><input type="checkbox" checked={syncobjReady} onChange={(e) => setSyncobjReady(e.target.checked)} /> Acquire point signalled</label>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.75rem' }}>
-            {SYNC_STAGES.map((s, idx) => (
-              <button
-                key={s.key}
-                type="button"
-                onClick={() => setSyncStep(idx)}
-                style={{ padding: '0.4rem 0.7rem', borderRadius: '5px', border: '1px solid #334155', background: syncStep === idx ? '#1e3a8a' : '#0f172a', color: '#e2e8f0', cursor: 'pointer' }}
-              >
-                {s.label}
+        {currentStep.id === 'explicit-sync' && (
+          <div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '0.75rem', alignItems: 'center' }}>
+              <div ref={chartRef} />
+              <div ref={webglRef} />
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '0.75rem' }}>
+              <label style={{ color: '#e2e8f0' }}>
+                Mode:{' '}
+                <select value={syncMode} onChange={(e) => setSyncMode(e.target.value)}>
+                  <option value="implicit">Implicit</option>
+                  <option value="explicit">Explicit (PresentPixmapSynced)</option>
+                </select>
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                Acquire point:{' '}
+                <select value={acquireSignaled ? 'yes' : 'no'} onChange={(e) => setAcquireSignaled(e.target.value === 'yes')}>
+                  <option value="yes">Signaled</option>
+                  <option value="no">Not signaled</option>
+                </select>
+              </label>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              <button type="button" onClick={() => setSyncStep((s) => (s + 1) % SYNC_STAGES.length)} style={{ padding: '0.5rem 0.9rem' }}>
+                Advance stage
               </button>
-            ))}
+              <button type="button" onClick={() => setSyncStep(0)} style={{ padding: '0.5rem 0.9rem' }}>
+                Reset stage
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              {SYNC_STAGES.map((stage, idx) => (
+                <button
+                  key={stage.key}
+                  type="button"
+                  onClick={() => setSyncStep(idx)}
+                  style={{
+                    textAlign: 'left',
+                    padding: '0.6rem',
+                    borderRadius: '6px',
+                    border: '1px solid #334155',
+                    background: idx === syncStep ? '#0c4a6e' : '#0f172a',
+                    color: '#e2e8f0',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <strong>{stage.label}</strong>
+                  <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>{stage.detail}</div>
+                </button>
+              ))}
+            </div>
+            <div style={{ ...cardStyle, background: '#0f172a' }}>
+              <strong style={toneStyle(syncVerdict.tone)}>Verdict: </strong>
+              <span style={{ color: '#cbd5e1' }}>{syncVerdict.text}</span>
+            </div>
           </div>
-          <p style={{ margin: '0 0 0.4rem 0', color: '#e2e8f0' }}>{SYNC_STAGES[syncStep].desc}</p>
-          <p style={{ margin: '0 0 0.75rem 0', color: syncVerdict.level === 'ok' ? '#4ade80' : '#fbbf24' }}>{syncVerdict.text}</p>
-          <button type="button" onClick={() => saveLabCheckpoint(`[Explicit Sync] mode=${syncMode} step=${SYNC_STAGES[syncStep].key} ready=${syncobjReady}`)}>
-            Log Sync State to Checkpoints
-          </button>
-        </section>
-      )}
+        )}
 
-      {activeLab === 'xsixel' && (
-        <section style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '1rem', marginBottom: '1.25rem' }}>
-          <h2 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8' }}>Xsixel Transport & Backpressure Lab</h2>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '0.75rem' }}>
-            <label><input type="checkbox" checked={sixelPlus} onChange={(e) => setSixelPlus(e.target.checked)} /> SIXEL+ (RGB24 / adaptive pacing)</label>
-            <label><input type="checkbox" checked={nonblockingIo} onChange={(e) => setNonblockingIo(e.target.checked)} /> Nonblocking terminal writes</label>
+        {currentStep.id === 'xsixel' && (
+          <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <label style={{ color: '#e2e8f0' }}>
+                Damage percentage: {damagePct}%
+                <input type="range" min="0" max="100" value={damagePct} onChange={(e) => setDamagePct(Number(e.target.value))} style={{ width: '100%' }} />
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                SSH latency: {sshLatency} ms
+                <input type="range" min="0" max="300" value={sshLatency} onChange={(e) => setSshLatency(Number(e.target.value))} style={{ width: '100%' }} />
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                <input type="checkbox" checked={sixelPlus} onChange={(e) => setSixelPlus(e.target.checked)} /> SIXEL+ negotiated
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                <input type="checkbox" checked={nonblocking} onChange={(e) => setNonblocking(e.target.checked)} /> Nonblocking terminal writes
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '3px', marginBottom: '0.75rem' }}>
+              {Array.from({ length: 72 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    height: '18px',
+                    borderRadius: '2px',
+                    background: idx < damagedCells ? (sixelPlus ? '#38bdf8' : '#fbbf24') : '#1e293b'
+                  }}
+                />
+              ))}
+            </div>
+            <div style={{ ...cardStyle, background: '#0f172a' }}>
+              <div>Raw damaged framebuffer estimate: <strong>{sixelMetrics.rawKb} KB</strong></div>
+              <div>Encoded estimate: <strong>{sixelMetrics.encodedKb} KB</strong></div>
+              <div>Input behavior: <strong style={{ color: sixelMetrics.inputRisk === 'responsive under backpressure' ? '#4ade80' : '#fbbf24' }}>{sixelMetrics.inputRisk}</strong></div>
+            </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
-            <label>
-              Damage region: {damagePct}%
-              <input type="range" min="1" max="100" value={damagePct} onChange={(e) => setDamagePct(Number(e.target.value))} style={{ width: '100%' }} />
-            </label>
-            <label>
-              SSH/Tailscale RTT: {sshLatencyMs} ms
-              <input type="range" min="5" max="250" value={sshLatencyMs} onChange={(e) => setSshLatencyMs(Number(e.target.value))} style={{ width: '100%' }} />
-            </label>
-          </div>
-          <p style={{ margin: '0 0 0.75rem 0', color: '#cbd5e1' }}>
-            Raw FB delta: <strong>{sixelMetrics.rawKb} KB</strong> | Encoded patch: <strong>{sixelMetrics.encodedKb} KB</strong> | Input health:{' '}
-            <strong style={{ color: sixelMetrics.inputRisk === 'RESPONSIVE' ? '#4ade80' : '#f87171' }}>{sixelMetrics.inputRisk}</strong>
-          </p>
-          <button type="button" onClick={() => saveLabCheckpoint(`[Xsixel] plus=${sixelPlus} nonblock=${nonblockingIo} dmg=${damagePct}% rtt=${sshLatencyMs}ms`)}>
-            Log Xsixel Profile to Checkpoints
-          </button>
-        </section>
-      )}
+        )}
 
-      {activeLab === 'xnamespace' && (
-        <section style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '1rem', marginBottom: '1.25rem' }}>
-          <h2 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8' }}>Xnamespace Boundary Simulator (Draft Protocol)</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.6rem', marginBottom: '0.75rem' }}>
-            {clients.map((c) => (
-              <div key={c.id} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '6px', padding: '0.65rem' }}>
-                <strong>{c.id}</strong> <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>({c.role})</span>
-                <div style={{ marginTop: '0.35rem' }}>
-                  <select value={c.ns} onChange={(e) => updateClientNs(c.id, e.target.value)} style={{ width: '100%', padding: '0.3rem' }}>
-                    <option value="root">root (unrestricted)</option>
-                    <option value="ns-work">ns-work</option>
-                    <option value="ns-ssh">ns-ssh</option>
-                  </select>
+        {currentStep.id === 'xnamespace' && (
+          <div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '0.75rem' }}>
+              <label style={{ color: '#e2e8f0' }}>
+                Source client:{' '}
+                <select value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+                  {clients.map((c) => <option key={c.id} value={c.id}>{c.id}</option>)}
+                </select>
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                Target client:{' '}
+                <select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+                  {clients.map((c) => <option key={c.id} value={c.id}>{c.id}</option>)}
+                </select>
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              {clients.map((c) => (
+                <div key={c.id} style={{ ...cardStyle, background: '#0f172a', padding: '0.75rem' }}>
+                  <strong>{c.id}</strong>
+                  <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{c.role}</div>
+                  <label style={{ display: 'block', marginTop: '0.4rem', color: '#e2e8f0' }}>
+                    Namespace:{' '}
+                    <select value={c.ns} onChange={(e) => updateClientNs(c.id, e.target.value)}>
+                      <option value="root">root</option>
+                      <option value="ns-work">ns-work</option>
+                      <option value="ns-ssh">ns-ssh</option>
+                      <option value="ns-untrusted">ns-untrusted</option>
+                    </select>
+                  </label>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <div style={{ ...cardStyle, background: '#0f172a' }}>
+              <strong style={{ color: nsVerdict.allowed ? '#4ade80' : '#f87171' }}>
+                {nsVerdict.allowed ? 'Access allowed: ' : 'Access blocked: '}
+              </strong>
+              <span style={{ color: '#cbd5e1' }}>{nsVerdict.reason}</span>
+            </div>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginBottom: '0.65rem' }}>
-            <label>
-              Probe from:{' '}
-              <select value={selectedClientId} onChange={(e) => setSelectedClientId(e.target.value)}>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.id}</option>)}
-              </select>
-            </label>
-            <label>
-              Target:{' '}
-              <select value={probeTargetId} onChange={(e) => setProbeTargetId(e.target.value)}>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.id}</option>)}
-              </select>
-            </label>
-          </div>
-          <p style={{ margin: '0 0 0.75rem 0', color: nsVerdict.allowed ? '#fbbf24' : '#4ade80' }}>{nsVerdict.reason}</p>
-          <button type="button" onClick={() => saveLabCheckpoint(`[Xnamespace] ${selectedClientId}->${probeTargetId} allowed=${nsVerdict.allowed}`)}>
-            Log Namespace Probe to Checkpoints
-          </button>
-        </section>
-      )}
+        )}
 
-      {activeLab === 'xmodesetting' && (
-        <section style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '1rem', marginBottom: '1.25rem' }}>
-          <h2 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8' }}>Xmodesetting Readiness Matrix (KDrive DRM/KMS)</h2>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <label>
-              Target stack:{' '}
-              <select value={driverStack} onChange={(e) => setDriverStack(e.target.value)}>
-                <option value="ivybridge-hd4000">Intel HD 4000 (Ivy Bridge / Xfce X11)</option>
-                <option value="amdgpu-rx9060">AMD Radeon RX 9060 XT (amdgpu)</option>
-              </select>
-            </label>
-            <label>
-              Rotation:{' '}
-              <select value={rotationDeg} onChange={(e) => setRotationDeg(Number(e.target.value))}>
-                <option value={0}>0 deg</option>
-                <option value={90}>90 deg</option>
-                <option value={270}>270 deg</option>
-              </select>
-            </label>
-            <label><input type="checkbox" checked={glamorEnabled} onChange={(e) => setGlamorEnabled(e.target.checked)} /> GLAMOR enabled</label>
+        {currentStep.id === 'xmodesetting' && (
+          <div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '0.75rem' }}>
+              <label style={{ color: '#e2e8f0' }}>
+                Driver profile:{' '}
+                <select value={driver} onChange={(e) => setDriver(e.target.value)}>
+                  <option value="amdgpu-rx9060">AMD amdgpu RX 9060 XT</option>
+                  <option value="ivybridge-hd4000">Intel HD 4000 (Ivy Bridge)</option>
+                  <option value="generic-kms">Generic DRM/KMS</option>
+                </select>
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                Rotation: {rotation} degrees
+                <input type="range" min="0" max="270" step="90" value={rotation} onChange={(e) => setRotation(Number(e.target.value))} style={{ width: '100%' }} />
+              </label>
+              <label style={{ color: '#e2e8f0' }}>
+                <input type="checkbox" checked={glamor} onChange={(e) => setGlamor(e.target.checked)} /> GLAMOR enabled
+              </label>
+            </div>
+            <div style={{ ...cardStyle, background: '#0f172a' }}>
+              <strong style={toneStyle(modeVerdict.tone)}>Readiness: </strong>
+              <span style={{ color: '#cbd5e1' }}>{modeVerdict.text}</span>
+            </div>
           </div>
-          <p style={{ margin: '0 0 0.75rem 0', color: '#cbd5e1' }}>{modesettingVerdict}</p>
-          <button type="button" onClick={() => saveLabCheckpoint(`[Xmodesetting] stack=${driverStack} rot=${rotationDeg} glamor=${glamorEnabled}`)}>
-            Log Modesetting Check to Checkpoints
-          </button>
-        </section>
-      )}
+        )}
 
-      <section style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem', alignItems: 'center' }}>
-        <div ref={chartRef} />
-        <div ref={webglRef} />
+        {currentStep.id === 'backend' && (
+          <div>
+            <p style={{ color: '#cbd5e1', fontSize: '0.92rem', marginTop: 0 }}>
+              Copy and run these commands on the host, then press Probe now. The app does not run Docker for you.
+            </p>
+            <pre style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '6px', padding: '0.75rem', overflowX: 'auto', color: '#e2e8f0' }}>
+{`docker compose up -d --build
+curl -fsS http://127.0.0.1:8000/api/health`}
+            </pre>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={probeBackend}
+                style={{ padding: '0.5rem 1rem', borderRadius: '4px', border: 'none', background: '#2563eb', color: '#fff', cursor: 'pointer' }}
+              >
+                Probe now
+              </button>
+              <span style={{ color: backend.online ? '#4ade80' : '#fbbf24' }}>
+                Current status: {backend.label}{backend.online ? `, sqlite-vec: ${backend.vec ? 'on' : 'fallback'}` : ''}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {currentStep.id === 'record' && (
+          <div>
+            <form onSubmit={onAdd} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Record a driver or XLibre 25.3 validation note..."
+                style={{ flex: 1, padding: '0.5rem', borderRadius: '4px', border: '1px solid #334155', background: '#0f172a', color: '#e2e8f0' }}
+              />
+              <button type="submit" style={{ padding: '0.5rem 1rem', borderRadius: '4px', border: 'none', background: '#2563eb', color: '#fff', cursor: 'pointer' }}>
+                Save
+              </button>
+            </form>
+            <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: 0 }}>
+              Persistence target: <strong>{backend.online ? 'SQLite WAL via /api/checkpoints' : 'browser localStorage fallback'}</strong>
+            </p>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {checkpoints.length === 0 ? (
+                <li style={{ color: '#64748b', fontSize: '0.9rem' }}>No checkpoints recorded yet.</li>
+              ) : (
+                checkpoints.slice(0, 5).map((r) => (
+                  <li key={r.id} style={{ borderTop: '1px solid #1e293b', padding: '0.5rem 0' }}>
+                    <div>{r.note}</div>
+                    <small style={{ color: '#64748b' }}>{r.created_at}</small>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+        )}
+
+        {currentStep.id === 'search' && (
+          <div>
+            <form onSubmit={onSearch} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search checkpoints (FTS5 online, LIKE fallback)..."
+                style={{ flex: 1, padding: '0.5rem', borderRadius: '4px', border: '1px solid #334155', background: '#0f172a', color: '#e2e8f0' }}
+              />
+              <button type="submit" style={{ padding: '0.5rem 1rem', borderRadius: '4px', border: '1px solid #334155', background: '#1e293b', color: '#e2e8f0', cursor: 'pointer' }}>
+                Search
+              </button>
+            </form>
+            <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: 0 }}>
+              Search mode: <strong>{searchMode || 'not run yet'}</strong>
+            </p>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {rows.length === 0 ? (
+                <li style={{ color: '#64748b', fontSize: '0.9rem' }}>No matching checkpoints.</li>
+              ) : (
+                rows.map((r) => (
+                  <li key={r.id} style={{ borderTop: '1px solid #1e293b', padding: '0.5rem 0' }}>
+                    <div>{r.note}</div>
+                    <small style={{ color: '#64748b' }}>{r.created_at}</small>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+        )}
+
+        {currentStep.id === 'done' && (
+          <div>
+            <p style={{ color: '#cbd5e1', marginTop: 0 }}>
+              Completed {completedCount} of {STEPS.length} steps.
+            </p>
+            <ul style={{ color: '#cbd5e1', fontSize: '0.9rem' }}>
+              {STEPS.map((s) => (
+                <li key={s.id}>
+                  {tour.completed[s.id] ? '✓ ' : '· '}{s.title}
+                </li>
+              ))}
+            </ul>
+            <p style={{ marginBottom: '0.5rem' }}>
+              <a href={PAGES_URL} target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>Open GitHub Pages site</a>
+            </p>
+            <p style={{ color: '#94a3b8', fontSize: '0.88rem', margin: 0 }}>
+              Backend status: {backend.label}{backend.online ? `, sqlite-vec: ${backend.vec ? 'on' : 'fallback'}` : ''}.
+              Remember the labs are browser-side simulations. A live XLibre validation requires running XLibre on the host.
+            </p>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => goTo(tour.stepIndex - 1)}
+            disabled={tour.stepIndex === 0}
+            style={{ padding: '0.5rem 1rem', borderRadius: '4px', border: '1px solid #334155', background: '#0f172a', color: tour.stepIndex === 0 ? '#475569' : '#e2e8f0', cursor: tour.stepIndex === 0 ? 'not-allowed' : 'pointer' }}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={markComplete}
+            style={{ padding: '0.5rem 1rem', borderRadius: '4px', border: 'none', background: '#16a34a', color: '#fff', cursor: 'pointer' }}
+          >
+            {tour.stepIndex === STEPS.length - 1 ? 'Mark complete' : 'Mark complete and continue'}
+          </button>
+        </div>
       </section>
 
-      <section style={{ background: '#111827', border: '1px solid #1f2937', borderRadius: '8px', padding: '1rem', marginBottom: '1.25rem' }}>
-        <h2 style={{ margin: '0 0 0.65rem 0', fontSize: '1.1rem' }}>Validation Checkpoints (SQLite WAL/FTS5 + localStorage)</h2>
-        <form onSubmit={onAdd} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add validation checkpoint..." style={{ flex: 1, padding: '0.5rem' }} />
-          <button type="submit" style={{ padding: '0.5rem 1rem' }}>Save</button>
-        </form>
-        <form onSubmit={onSearch} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem' }}>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search FTS5 checkpoints..." style={{ flex: 1, padding: '0.5rem' }} />
-          <button type="submit" style={{ padding: '0.5rem 1rem' }}>Search</button>
-        </form>
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-          {rows.map((r) => (
-            <li key={r.id} style={{ borderTop: '1px solid #1e293b', padding: '0.5rem 0' }}>
-              <div>{r.note}</div>
-              <small style={{ color: '#64748b' }}>{r.created_at}</small>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <footer style={{ borderTop: '1px solid #1e293b', paddingTop: '0.9rem', fontSize: '0.88rem', color: '#94a3b8' }}>
+      <footer style={{ borderTop: '1px solid #1e293b', paddingTop: '1rem', fontSize: '0.88rem', color: '#94a3b8' }}>
         References:{' '}
-        <a href="https://linuxiac.com/xlibre-25-3-released-with-explicit-sync-x11-desktops-inside-terminals/" target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>Linuxiac XLibre 25.3</a>
-        {' | '}
-        <a href="https://github.com/X11Libre/xserver" target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>XLibre xserver</a>
-        {' | '}
-        <a href="https://github.com/swipswaps/proxmox-orchestrator" target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>proxmox-orchestrator</a>
+        {SOURCES.map((s, i) => (
+          <React.Fragment key={s.url}>
+            {i > 0 ? ' | ' : ''}
+            <a href={s.url} target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }} title={s.quote}>{s.label}</a>
+          </React.Fragment>
+        ))}
       </footer>
     </main>
   );
