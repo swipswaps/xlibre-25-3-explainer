@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Option C: instrument the POST handler to separate FastAPI/uvicorn/pydantic
-# overhead from the SQLite fsync cost.
+# Option C: rewrite backend/main.py wholesale with timing instrumentation.
+# Rewriting avoids anchor mismatches when the file has changed across edits.
 set -u
 
 if [ -z "${REPO_DIR:-}" ]; then
@@ -21,118 +21,188 @@ err()  { printf '[ERROR] %s\n' "$*" >&2; }
 
 [ -d "$REPO_DIR/.git" ] || { err "no repo at $REPO_DIR"; exit 0; }
 
-log "Patching backend/main.py"
-python3 - "$REPO_DIR/backend/main.py" <<'PY_PATCH'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
+log "Rewriting backend/main.py with timing instrumentation"
+cat > "$REPO_DIR/backend/main.py" <<'PY_EOF'
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timezone
 
-if "X-Handler-Ms" in text:
-    print("[INFO] already patched; skipping")
-    sys.exit(0)
+from fastapi import FastAPI, Query, Response
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
-old_imports = (
-    "import os\n"
-    "import re\n"
-    "import sqlite3\n"
-    "from datetime import datetime, timezone\n"
-    "from fastapi import FastAPI, Query\n"
-    "from fastapi.middleware.cors import CORSMiddleware\n"
-    "from pydantic import BaseModel, Field\n"
-)
-new_imports = (
-    "import os\n"
-    "import re\n"
-    "import sqlite3\n"
-    "import time\n"
-    "from datetime import datetime, timezone\n"
-    "from fastapi import FastAPI, Query, Response\n"
-    "from fastapi.middleware.cors import CORSMiddleware\n"
-    "from pydantic import BaseModel, Field\n"
-)
-if old_imports not in text:
-    print("[ERROR] imports anchor not found"); sys.exit(0)
-text = text.replace(old_imports, new_imports, 1)
+DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/xlibre_explainer.db")
+VEC_AVAILABLE = False
 
-old_cors = '    allow_headers=["*"],\n)'
-new_cors = (
-    '    allow_headers=["*"],\n'
-    '    expose_headers=["X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms", "X-Process-Time"],\n'
-    ')'
-)
-if old_cors not in text:
-    print("[ERROR] cors anchor not found"); sys.exit(0)
-text = text.replace(old_cors, new_cors, 1)
+app = FastAPI(title="XLibre 25.3 Explainer Backend", version="1.0.0")
 
-old_mw = (
-    '@app.middleware("http")\n'
-    'async def add_private_network_header(request, call_next):\n'
-    '    response = await call_next(request)\n'
-    '    response.headers["Access-Control-Allow-Private-Network"] = "true"\n'
-    '    return response\n'
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://swipswaps.github.io"],
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms", "X-Process-Time"],
 )
-new_mw = (
-    '@app.middleware("http")\n'
-    'async def add_timing_and_pna_header(request, call_next):\n'
-    '    start = time.perf_counter()\n'
-    '    response = await call_next(request)\n'
-    '    elapsed = (time.perf_counter() - start) * 1000\n'
-    '    response.headers["Access-Control-Allow-Private-Network"] = "true"\n'
-    '    response.headers["X-Process-Time"] = f"{elapsed:.1f}"\n'
-    '    return response\n'
-)
-if old_mw not in text:
-    print("[ERROR] middleware anchor not found"); sys.exit(0)
-text = text.replace(old_mw, new_mw, 1)
 
-old_fn = (
-    '@app.post("/api/checkpoints")\n'
-    'def create_checkpoint(payload: CheckpointIn):\n'
-    '    note = payload.note.strip()\n'
-    '    created_at = datetime.now(timezone.utc).isoformat()\n'
-    '    conn = get_conn()\n'
-    '    try:\n'
-    '        cur = conn.execute(\n'
-    '            "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",\n'
-    '            (note, created_at),\n'
-    '        )\n'
-    '        conn.commit()\n'
-    '        return {"id": cur.lastrowid, "note": note, "created_at": created_at}\n'
-    '    finally:\n'
-    '        conn.close()\n'
-)
-new_fn = (
-    '@app.post("/api/checkpoints")\n'
-    'def create_checkpoint(payload: CheckpointIn, response: Response):\n'
-    '    t0 = time.perf_counter()\n'
-    '    note = payload.note.strip()\n'
-    '    created_at = datetime.now(timezone.utc).isoformat()\n'
-    '    t1 = time.perf_counter()\n'
-    '    conn = get_conn()\n'
-    '    t2 = time.perf_counter()\n'
-    '    try:\n'
-    '        cur = conn.execute(\n'
-    '            "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",\n'
-    '            (note, created_at),\n'
-    '        )\n'
-    '        t3 = time.perf_counter()\n'
-    '        conn.commit()\n'
-    '        t4 = time.perf_counter()\n'
-    '        response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"\n'
-    '        response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"\n'
-    '        response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"\n'
-    '        response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"\n'
-    '        return {"id": cur.lastrowid, "note": note, "created_at": created_at}\n'
-    '    finally:\n'
-    '        conn.close()\n'
-)
-if old_fn not in text:
-    print("[ERROR] handler anchor not found"); sys.exit(0)
-text = text.replace(old_fn, new_fn, 1)
 
-path.write_text(text, encoding="utf-8")
-print("[INFO] backend/main.py patched")
-PY_PATCH
+@app.middleware("http")
+async def add_timing_and_pna_header(request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - start) * 1000
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    response.headers["X-Process-Time"] = f"{elapsed:.1f}"
+    return response
+
+
+def get_conn():
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    return conn
+
+
+def init_db():
+    global VEC_AVAILABLE
+    conn = get_conn()
+    try:
+        try:
+            import sqlite_vec
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
+            VEC_AVAILABLE = True
+        except Exception:
+            VEC_AVAILABLE = False
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                note TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS checkpoints_fts
+            USING fts5(note, content='checkpoints', content_rowid='id')
+            """
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER IF NOT EXISTS checkpoints_ai
+            AFTER INSERT ON checkpoints
+            BEGIN
+                INSERT INTO checkpoints_fts(rowid, note)
+                VALUES (new.id, new.note);
+            END;
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+init_db()
+
+
+class CheckpointIn(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "db_path": DB_PATH,
+        "wal_enabled": True,
+        "vec_available": VEC_AVAILABLE,
+    }
+
+
+@app.get("/api/checkpoints")
+def list_checkpoints(limit: int = Query(default=100, ge=1, le=500)):
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, note, created_at FROM checkpoints ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/checkpoints")
+def create_checkpoint(payload: CheckpointIn, response: Response):
+    t0 = time.perf_counter()
+    note = payload.note.strip()
+    created_at = datetime.now(timezone.utc).isoformat()
+    t1 = time.perf_counter()
+    conn = get_conn()
+    t2 = time.perf_counter()
+    try:
+        cur = conn.execute(
+            "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",
+            (note, created_at),
+        )
+        t3 = time.perf_counter()
+        conn.commit()
+        t4 = time.perf_counter()
+        response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"
+        response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"
+        response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"
+        response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"
+        return {"id": cur.lastrowid, "note": note, "created_at": created_at}
+    finally:
+        conn.close()
+
+
+@app.get("/api/search")
+def search_checkpoints(q: str = Query(min_length=1)):
+    tokens = [f'"{token}"' for token in re.findall(r"[A-Za-z0-9_]+", q)]
+    conn = get_conn()
+    try:
+        if tokens:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT checkpoints.id, checkpoints.note, checkpoints.created_at
+                    FROM checkpoints
+                    JOIN checkpoints_fts ON checkpoints_fts.rowid = checkpoints.id
+                    WHERE checkpoints_fts MATCH ?
+                    ORDER BY checkpoints.id DESC
+                    LIMIT 50
+                    """,
+                    (" AND ".join(tokens),),
+                ).fetchall()
+                return {"items": [dict(row) for row in rows], "mode": "fts5"}
+            except sqlite3.OperationalError:
+                pass
+
+        rows = conn.execute(
+            """
+            SELECT id, note, created_at
+            FROM checkpoints
+            WHERE note LIKE ?
+            ORDER BY id DESC
+            LIMIT 50
+            """,
+            (f"%{q}%",),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows], "mode": "like-fallback"}
+    finally:
+        conn.close()
+PY_EOF
 
 log "py_compile check"
 python3 -m py_compile "$REPO_DIR/backend/main.py" || { err "py_compile failed"; exit 0; }
@@ -146,6 +216,10 @@ while [ "$i" -le 20 ]; do
   curl -fsS -m 2 "$HEALTH" >/dev/null && { log "healthy"; break; }
   sleep 2; i=$((i + 1))
 done
+
+log "Warm-up POST (first request after rebuild is cold)"
+curl -sS -o /dev/null -m 10 -X POST -H 'Content-Type: application/json' \
+  -d '{"note":"warmup-profile"}' "$CPS" || warn "warmup failed"
 
 log "Measuring POST 5x with headers"
 TMP="$(mktemp -d)"
@@ -222,7 +296,9 @@ print(f"      X-Exec-Ms           : {exec_:.1f}ms  (INSERT + FTS5 trigger)")
 print(f"      X-Commit-Ms         : {commit:.1f}ms  (WAL fsync - the floor)")
 print(f"      other               : {other:.1f}ms  (strip + isoformat)")
 print(f"")
-if commit > 100:
+if proc == 0:
+    print("VERDICT: headers missing - backend/main.py may not have been rewritten.")
+elif commit > 100:
     print(f"VERDICT: X-Commit-Ms is {commit:.0f}ms - WAL fsync is the dominant cost.")
     print("        Options: accept fsync, tmpfs data/, or move off btrfs.")
 elif fastapi_overhead > 50:
@@ -241,7 +317,7 @@ log "Committing"
   [ -n "$(git config user.email || true)" ] || git config user.email "swipswaps@users.noreply.github.com"
   git add -A
   if ! git diff --cached --quiet; then
-    git commit -m "feat: instrument POST handler with X-Process-Time and per-stage timings" || warn "commit failed"
+    git commit -m "feat: rewrite backend/main.py with X-Process-Time and per-stage timings" || warn "commit failed"
   fi
   git push -u origin main || warn "push failed"
 )

@@ -1,9 +1,10 @@
 import os
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -12,8 +13,6 @@ VEC_AVAILABLE = False
 
 app = FastAPI(title="XLibre 25.3 Explainer Backend", version="1.0.0")
 
-# FastAPI CORSMiddleware: allow_origins is exact-match. allow_origin_regex
-# covers loopback with any port, including a dynamically chosen frontend port.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://swipswaps.github.io"],
@@ -21,13 +20,17 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms", "X-Process-Time"],
 )
 
 
 @app.middleware("http")
-async def add_private_network_header(request, call_next):
+async def add_timing_and_pna_header(request, call_next):
+    start = time.perf_counter()
     response = await call_next(request)
+    elapsed = (time.perf_counter() - start) * 1000
     response.headers["Access-Control-Allow-Private-Network"] = "true"
+    response.headers["X-Process-Time"] = f"{elapsed:.1f}"
     return response
 
 
@@ -47,7 +50,6 @@ def init_db():
     try:
         try:
             import sqlite_vec
-
             conn.enable_load_extension(True)
             sqlite_vec.load(conn)
             conn.enable_load_extension(False)
@@ -116,16 +118,25 @@ def list_checkpoints(limit: int = Query(default=100, ge=1, le=500)):
 
 
 @app.post("/api/checkpoints")
-def create_checkpoint(payload: CheckpointIn):
+def create_checkpoint(payload: CheckpointIn, response: Response):
+    t0 = time.perf_counter()
     note = payload.note.strip()
     created_at = datetime.now(timezone.utc).isoformat()
+    t1 = time.perf_counter()
     conn = get_conn()
+    t2 = time.perf_counter()
     try:
         cur = conn.execute(
             "INSERT INTO checkpoints (note, created_at) VALUES (?, ?)",
             (note, created_at),
         )
+        t3 = time.perf_counter()
         conn.commit()
+        t4 = time.perf_counter()
+        response.headers["X-Conn-Ms"] = f"{(t2 - t1) * 1000:.1f}"
+        response.headers["X-Exec-Ms"] = f"{(t3 - t2) * 1000:.1f}"
+        response.headers["X-Commit-Ms"] = f"{(t4 - t3) * 1000:.1f}"
+        response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"
         return {"id": cur.lastrowid, "note": note, "created_at": created_at}
     finally:
         conn.close()
