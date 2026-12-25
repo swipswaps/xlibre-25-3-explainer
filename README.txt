@@ -152,6 +152,27 @@ SELF-CHECK PANEL
 ----------------
 The app has a Self-check panel at the top with a Run self-check
 button. It verifies the app and its dual-plane environment from
+inside the browser, including latency and connectivity:
+- DOM: guided-tour heading and stepper buttons rendered.
+- State: clients[] has a superpower field, labRuns state exists,
+  executeLab handler is present.
+- Backend latency: /api/health is sampled 5 times. The panel reports
+  min, median, max, and jitter (max minus min) in milliseconds.
+  Median above 500ms is marked SLOW.
+- Backend TTFB: /api/health total round-trip is reported.
+- Backend GET /api/checkpoints latency in milliseconds.
+- Backend POST then GET /api/checkpoints round-trip latency.
+- Every backend fetch uses AbortSignal.timeout(3000). A hung backend
+  is reported as TIMEOUT after 3 seconds instead of freezing the panel.
+- GitHub Pages reachability uses a 3-stage path: normal CORS fetch,
+  then no-cors retry, then genuine unreachable. From HTTPS GitHub Pages,
+  fetching http://127.0.0.1:8000 is blocked as mixed content before CORS
+  runs; that is reported as blocked, not as a backend failure. Run the
+  frontend locally or from the Docker Nginx UI for a readable response.
+Each result shows OK, FAIL, or TIMEOUT with detail. Failures are
+reported, not thrown, so the app keeps working.
+The app has a Self-check panel at the top with a Run self-check
+button. It verifies the app and its dual-plane environment from
 inside the browser:
 - DOM: guided-tour heading and stepper buttons rendered.
 - State: clients[] has a superpower field, labRuns state exists,

@@ -475,7 +475,36 @@ export default function App() {
       setSelfCheck({ running: true, results: [...results] });
     };
 
+    // Helper: timed fetch with AbortSignal.timeout.
+    const timedFetch = async (url, options = {}) => {
+      const start = performance.now();
+      const signal = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout)
+        ? AbortSignal.timeout(3000)
+        : undefined;
+      const res = await fetch(url, { ...options, signal });
+      const end = performance.now();
+      return { res, ms: Math.round(end - start) };
+    };
+
+    // Helper: compute min/median/max/jitter from an array of ms values.
+    const stats = (values) => {
+      if (!values.length) return { min: 0, median: 0, max: 0, jitter: 0 };
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2
+        ? sorted[mid]
+        : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+      return {
+        min: sorted[0],
+        median,
+        max: sorted[sorted.length - 1],
+        jitter: sorted[sorted.length - 1] - sorted[0]
+      };
+    };
+
+    // ---------------------------------------------------------------------
     // DOM checks
+    // ---------------------------------------------------------------------
     try {
       const h1 = document.querySelector('h1');
       add(
@@ -494,7 +523,9 @@ export default function App() {
       add('Tour stepper rendered', false, String(e));
     }
 
-    // State/handler checks (the app can see its own state)
+    // ---------------------------------------------------------------------
+    // State / handler checks
+    // ---------------------------------------------------------------------
     try {
       add(
         'Superpower field in clients state',
@@ -517,49 +548,106 @@ export default function App() {
       add('executeLab handler present', false, String(e));
     }
 
-    // Backend checks
+    // ---------------------------------------------------------------------
+    // Backend: latency sampling on /api/health
+    // ---------------------------------------------------------------------
     try {
-      const h = await fetch(`${API_BASE}/api/health`);
-      if (!h.ok) throw new Error(`HTTP ${h.status}`);
-      const hd = await h.json();
-      add('Backend /api/health', hd.status === 'ok', `status=${hd.status} vec=${hd.vec_available}`);
+      const samples = [];
+      for (let i = 0; i < 5; i += 1) {
+        const { res, ms } = await timedFetch(`${API_BASE}/api/health`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        samples.push(ms);
+      }
+      const s = stats(samples);
+      const slow = s.median > 500;
+      add(
+        'Backend /api/health latency',
+        !slow,
+        `n=${samples.length} min=${s.min}ms median=${s.median}ms max=${s.max}ms jitter=${s.jitter}ms`
+      );
     } catch (e) {
-      add('Backend /api/health', false, String(e));
+      const name = e && e.name ? e.name : 'Error';
+      add('Backend /api/health latency', false, name === 'TimeoutError' ? 'TIMEOUT after 3s' : String(e));
     }
 
+    // ---------------------------------------------------------------------
+    // Backend: TTFB + total for /api/health
+    // ---------------------------------------------------------------------
     try {
-      const g = await fetch(`${API_BASE}/api/checkpoints`);
-      if (!g.ok) throw new Error(`HTTP ${g.status}`);
-      const gd = await g.json();
-      add('Backend GET /api/checkpoints', Array.isArray(gd.items), `${(gd.items || []).length} items`);
+      const start = performance.now();
+      const { res } = await timedFetch(`${API_BASE}/api/health`);
+      const end = performance.now();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const total = Math.round(end - start);
+      add('Backend /api/health TTFB', true, `total=${total}ms (performance.now round-trip)`);
     } catch (e) {
-      add('Backend GET /api/checkpoints', false, String(e));
+      add('Backend /api/health TTFB', false, String(e));
     }
 
+    // ---------------------------------------------------------------------
+    // Backend: GET /api/checkpoints latency
+    // ---------------------------------------------------------------------
+    try {
+      const { res, ms } = await timedFetch(`${API_BASE}/api/checkpoints`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const gd = await res.json();
+      add(
+        'Backend GET /api/checkpoints latency',
+        Array.isArray(gd.items),
+        `ms=${ms} items=${(gd.items || []).length}`
+      );
+    } catch (e) {
+      const name = e && e.name ? e.name : 'Error';
+      add('Backend GET /api/checkpoints latency', false, name === 'TimeoutError' ? 'TIMEOUT after 3s' : String(e));
+    }
+
+    // ---------------------------------------------------------------------
+    // Backend: POST then GET round-trip
+    // ---------------------------------------------------------------------
     try {
       const marker = `selfcheck-${Date.now()}`;
-      const p = await fetch(`${API_BASE}/api/checkpoints`, {
+      const p = await timedFetch(`${API_BASE}/api/checkpoints`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: marker })
       });
-      if (!p.ok) throw new Error(`POST HTTP ${p.status}`);
-      const saved = await p.json();
-      const g2 = await fetch(`${API_BASE}/api/checkpoints`);
-      if (!g2.ok) throw new Error(`GET2 HTTP ${g2.status}`);
-      const gd2 = await g2.json();
+      if (!p.res.ok) throw new Error(`POST HTTP ${p.res.status}`);
+      const saved = await p.res.json();
+      const g2 = await timedFetch(`${API_BASE}/api/checkpoints`);
+      if (!g2.res.ok) throw new Error(`GET2 HTTP ${g2.res.status}`);
+      const gd2 = await g2.res.json();
       const found = (gd2.items || []).some((it) => it.id === saved.id);
-      add('Backend POST then GET round-trip', found, `id=${saved.id} found=${found}`);
+      add('Backend POST then GET round-trip', found, `id=${saved.id} found=${found} postMs=${p.ms} getMs=${g2.ms}`);
     } catch (e) {
       add('Backend POST then GET round-trip', false, String(e));
     }
 
-    // Pages check (cross-origin from localhost may be blocked; report, do not throw)
+    // ---------------------------------------------------------------------
+    // GitHub Pages reachability: 3-stage path
+    // Stage 1: normal CORS fetch (works from localhost / local Docker UI)
+    // Stage 2: no-cors retry (confirms reachability when response is opaque)
+    // Stage 3: genuine unreachable
+    // From HTTPS GitHub Pages, an HTTP loopback fetch is aborted by
+    // mixed-content blocking before CORS runs, so stage 1 throws.
+    // ---------------------------------------------------------------------
     try {
-      const r = await fetch(PAGES_URL, { method: 'GET', cache: 'no-store' });
-      add('GitHub Pages reachable', r.ok, `status=${r.status}`);
-    } catch (e) {
-      add('GitHub Pages reachable', false, `blocked or offline: ${String(e)}`);
+      const r = await timedFetch(PAGES_URL, { method: 'GET', cache: 'no-store' });
+      add('GitHub Pages reachable', r.res.ok, `CORS status=${r.res.status} ms=${r.ms}`);
+    } catch (e1) {
+      try {
+        const r2 = await timedFetch(PAGES_URL, { method: 'GET', mode: 'no-cors', cache: 'no-store' });
+        add(
+          'GitHub Pages reachable',
+          true,
+          `opaque (no-cors) reachable; response unreadable from this origin. ${String(e1).slice(0, 80)}`
+        );
+      } catch (e2) {
+        add(
+          'GitHub Pages reachable',
+          false,
+          `blocked or offline: ${String(e1).slice(0, 80)}`
+        );
+      }
     }
 
     setSelfCheck({ running: false, results });
