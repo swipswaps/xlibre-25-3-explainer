@@ -2,30 +2,36 @@ XLIBRE 25.3 ARCHITECTURAL EXPLAINER
 ===================================
 
 HOW WE GOT HERE
-Built on the dual-plane pattern from swipswaps/receipts-ocr,
+---------------
+This repository follows the dual-plane pattern from swipswaps/receipts-ocr,
 receipts-ocr-rag, receipts-ocr-rag-v2, proxmox-orchestrator, and
-pulumi-homelab-explainer. Initial scaffolding hit npm lockfile, git
-identity, gh auth, Pages site creation, and port-8080 collision issues
-before Pages (workflow mode) went live at:
-https://swipswaps.github.io/xlibre-25-3-explainer/
+pulumi-homelab-explainer: static React/Vite on GitHub Pages plus optional
+local Docker FastAPI + SQLite WAL/FTS5.
 
 WHERE WE ARE
-- GitHub Pages workflow deploy: active (build_type=workflow)
-- Local Docker backend: http://127.0.0.1:8000/api/health (SQLite WAL + FTS5 + sqlite-vec)
-- XLibre 25.3.0 (2026-12-21): beta pre-release; treat explicit sync,
-  Xsixel, draft Xnamespace, and KDrive Xmodesetting as experimental.
+------------
+GitHub Pages:
+https://swipswaps.github.io/xlibre-25-3-explainer/
+
+Local Docker backend:
+http://127.0.0.1:8000/api/health
+
+Local Docker frontend:
+http://127.0.0.1:8081/
 
 HOW TO USE
-1. Browse the explainer, D3 maturity chart, and Three.js buffer view
-   on GitHub Pages or locally.
-2. Start or verify the local backend:
+----------
+1. Open the GitHub Pages URL or the local Docker frontend URL.
+2. Use the Explicit Sync, Xsixel, Xnamespace, and Xmodesetting labs.
+3. Record validation checkpoints. They persist to SQLite WAL when online
+   and to browser localStorage when the backend is unreachable.
+4. Start the stack:
    docker compose up -d --build
    curl -fsS http://127.0.0.1:8000/api/health
-3. Record validation checkpoints (persists to SQLite WAL when online,
-   localStorage when offline) and search via FTS5.
-4. Check port 8080 before binding Nginx:
-   ss -tulpn 'sport = :8080'
 
 PRIMARY REFERENCES
-- https://linuxiac.com/xlibre-25-3-released-with-explicit-sync-x11-desktops-inside-terminals/
-- https://github.com/X11Libre/xserver
+------------------
+https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
+https://github.com/X11Libre/xserver/pull/4256
+https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace-protocol.md
+https://linuxiac.com/xlibre-25-3-released-with-explicit-sync-x11-desktops-inside-terminals/
