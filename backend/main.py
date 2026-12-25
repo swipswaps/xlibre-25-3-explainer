@@ -12,8 +12,8 @@ VEC_AVAILABLE = False
 
 app = FastAPI(title="XLibre 25.3 Explainer Backend", version="1.0.0")
 
-# FastAPI CORSMiddleware: allow_origins is exact-match; allow_origin_regex
-# covers loopback with any port, including the dynamically chosen frontend port.
+# FastAPI CORSMiddleware: allow_origins is exact-match. allow_origin_regex
+# covers loopback with any port, including a dynamically chosen frontend port.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://swipswaps.github.io"],
