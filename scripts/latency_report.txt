@@ -1,0 +1,52 @@
+XLIBRE 25.3 EXPLAINER LATENCY REPORT
+Generated: 2026-12-25T21:15:51Z
+Host: 20c9d0d9d851
+SAMPLES=5
+
+CONNECTIVITY
+------------
+loopback ping: OK
+github.com ping: OK
+gh auth: OK
+
+LISTENERS
+---------
+Netid State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+tcp   LISTEN 0      4096       127.0.0.1:8000      0.0.0.0:*          
+Netid State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+
+backend /api/health:
+  samples=5 codes=200
+  dns_median=0.0ms connect_median=0.3ms tls_median=0.0ms
+  ttfb_median=3.5ms ttfb_min=2.7ms ttfb_max=6.1ms jitter=3.4ms
+  total_median=4.3ms total_min=2.8ms total_max=6.2ms
+
+backend /api/checkpoints:
+  samples=5 codes=200
+  dns_median=0.0ms connect_median=0.6ms tls_median=0.0ms
+  ttfb_median=5.2ms ttfb_min=3.6ms ttfb_max=7.9ms jitter=4.2ms
+  total_median=5.5ms total_min=3.9ms total_max=7.9ms
+
+frontend nginx:
+  samples=5 codes=0000
+  dns_median=0.0ms connect_median=0.0ms tls_median=0.0ms
+  ttfb_median=0.0ms ttfb_min=0.0ms ttfb_max=0.0ms jitter=0.0ms
+  total_median=0.2ms total_min=0.2ms total_max=0.6ms
+
+github pages:
+  samples=5 codes=200
+  dns_median=3.1ms connect_median=13.4ms tls_median=34.1ms
+  ttfb_median=45.4ms ttfb_min=41.0ms ttfb_max=203.1ms jitter=162.1ms
+  total_median=45.5ms total_min=41.1ms total_max=203.2ms
+
+ROUND-TRIP POST+GET
+-------------------
+post_total=0.229668s get_total=0.005475s
+
+DOCKER NETWORK
+--------------
+NAME                              IMAGE                                                                     COMMAND                  SERVICE   CREATED             STATUS                       PORTS
+xlibre-25-3-explainer-backend-1   sha256:adefadebdd702e88dc192d03bb80342a961a5bcf5abf3646335f795aeb20606b   "uvicorn main:app --…"   backend   About an hour ago   Up About an hour (healthy)   127.0.0.1:8000->8000/tcp
+
+container->backend:
+
