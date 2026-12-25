@@ -674,7 +674,7 @@ export default function App() {
               >
                 Execute Explicit Sync
               </button>
-              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Runs the full acquire->scanout->release cycle and records the result.</span>
+              <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>Runs the full acquire→scanout→release cycle and records the result.</span>
             </div>
             {labRuns['explicit-sync'] && (
               <div style={{ ...cardStyle, background: '#0f172a', marginTop: '0.75rem', borderColor: labRuns['explicit-sync'].tone === 'ok' ? '#4ade80' : '#fbbf24' }}>
