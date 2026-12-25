@@ -11,6 +11,44 @@ from pydantic import BaseModel, Field
 DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/xlibre_explainer.db")
 VEC_AVAILABLE = False
 
+
+class TimingAndPNAMiddleware:
+    """Pure ASGI middleware: replaces BaseHTTPMiddleware to avoid its
+    per-request anyio task-group and response buffering overhead.
+    Also records cumulative time spent in `await receive()` (body arrival)
+    into X-Receive-Ms for diagnosis."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        t_start = time.perf_counter()
+        receive_total = 0.0
+
+        async def timed_receive():
+            nonlocal receive_total
+            t = time.perf_counter()
+            msg = await receive()
+            receive_total += time.perf_counter() - t
+            return msg
+
+        async def timed_send(message):
+            if message["type"] == "http.response.start":
+                elapsed_ms = (time.perf_counter() - t_start) * 1000
+                headers = list(message.get("headers", []))
+                headers.append((b"x-process-time", f"{elapsed_ms:.1f}".encode()))
+                headers.append((b"x-receive-ms", f"{receive_total * 1000:.1f}".encode()))
+                headers.append((b"access-control-allow-private-network", b"true"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, timed_receive, timed_send)
+
+
 app = FastAPI(title="XLibre 25.3 Explainer Backend", version="1.0.0")
 
 app.add_middleware(
@@ -20,18 +58,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms", "X-Process-Time"],
+    expose_headers=[
+        "X-Conn-Ms", "X-Exec-Ms", "X-Commit-Ms", "X-Handler-Ms",
+        "X-Process-Time", "X-Receive-Ms",
+    ],
 )
 
-
-@app.middleware("http")
-async def add_timing_and_pna_header(request, call_next):
-    start = time.perf_counter()
-    response = await call_next(request)
-    elapsed = (time.perf_counter() - start) * 1000
-    response.headers["Access-Control-Allow-Private-Network"] = "true"
-    response.headers["X-Process-Time"] = f"{elapsed:.1f}"
-    return response
+# Added AFTER CORS so it wraps CORS (outermost user middleware),
+# matching the previous BaseHTTPMiddleware ordering.
+app.add_middleware(TimingAndPNAMiddleware)
 
 
 def get_conn():
