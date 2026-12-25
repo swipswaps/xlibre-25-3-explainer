@@ -177,6 +177,18 @@ async def create_checkpoint(payload: CheckpointIn, response: Response):
         conn.close()
 
 
+@app.post("/api/echo")
+async def echo(response: Response):
+    response.headers["X-Handler-Ms"] = "0.0"
+    return {"ok": True}
+
+
+@app.post("/api/echo_pydantic")
+async def echo_pydantic(payload: CheckpointIn, response: Response):
+    response.headers["X-Handler-Ms"] = "0.0"
+    return {"ok": True, "len": len(payload.note)}
+
+
 @app.get("/api/search")
 def search_checkpoints(q: str = Query(min_length=1)):
     tokens = [f'"{token}"' for token in re.findall(r"[A-Za-z0-9_]+", q)]
