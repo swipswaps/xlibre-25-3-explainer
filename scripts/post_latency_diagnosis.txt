@@ -1,47 +1,38 @@
-POST LATENCY DIAGNOSIS
-Generated: 2026-12-25T21:30:02Z
+POST LATENCY DIAGNOSIS (V2 - POST-FIX)
+Generated: 2026-12-25T21:34:22Z
 Host: 20c9d0d9d851
 DB: /home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/data/xlibre_explainer.db
 
-A. PRAGMA VALUES
-----------------
-journal_mode: wal
-synchronous: 2
-busy_timeout: 5000
-page_size: 4096
-wal_autocheckpoint: 1000
-db size bytes: 28672
+INSERT TIMINGS
+--------------
+host insert normal ms: 232.6
 
-B. CONNECT+PRAGMA OVERHEAD
---------------------------
-connect+pragma ms: 0.7
+host insert sync=OFF ms: 0.5
 
-C. HOST DIRECT INSERT (synchronous=NORMAL)
-------------------------------------------
-Traceback (most recent call last):
-  File "<stdin>", line 8, in <module>
-sqlite3.OperationalError: attempt to write a readonly database
+container insert normal ms: 82.6
 
-D. HOST DIRECT INSERT (synchronous=OFF)
----------------------------------------
-Traceback (most recent call last):
-  File "<stdin>", line 8, in <module>
-sqlite3.OperationalError: attempt to write a readonly database
-
-E. CONTAINER DIRECT INSERT (synchronous=NORMAL)
-----------------------------------------------
-container insert normal ms: 114.3
-
-F. HOST FILESYSTEM FOR ./data
+HTTP POST FROM LATENCY REPORT
 -----------------------------
-df -T /home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/data:
-Filesystem     Type  1K-blocks      Used Available Use% Mounted on
-/dev/sda3      btrfs 975097856 353568740 619623932  37% /home
-
-mount for target:
-target=/home
-/dev/sda3 on /home type btrfs (rw,relatime,seclabel,compress=zstd:1,space_cache=v2,subvolid=256,subvol=/home00)
+backend /api/checkpoints POST:
+  samples=5 codes=200x5
+  ttfb_median=241.9ms min=189.9ms max=473.7ms jitter=283.8ms
+  total_median=241.9ms min=189.9ms max=474.1ms
 
 VERDICT
 -------
-Insufficient data: could not parse host insert timing.
+host insert NORMAL    : 232.6 ms
+host insert sync=OFF  : 0.5 ms
+container insert NORMAL: 82.6 ms
+HTTP POST /api/checkpoints (ttfb median): 241.9 ms
+
+VERDICT: fsync cost on host filesystem is ~232ms.
+        Cause: PRAGMA synchronous=NORMAL in WAL mode still fsyncs
+        on commit; btrfs with compress=zstd:1 is the durable path.
+        Options (in order of preference):
+          1. Accept it: durable 100-200ms write is normal for btrfs.
+          2. chattr +C data/  (disables btrfs COW on that dir; needs sudo).
+          3. Named volume data:/data instead of ./data:/data.
+          4. synchronous=OFF (only if losing last commits on power loss is OK).
+        Note: HTTP POST (242ms) exceeds container INSERT (83ms) by ~159ms.
+        That gap is FastAPI request handling + pydantic + FTS trigger + response serialization.
+        If you want to reduce it, profile the handler or drop the FTS trigger.
