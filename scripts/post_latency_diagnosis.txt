@@ -1,0 +1,47 @@
+POST LATENCY DIAGNOSIS
+Generated: 2026-12-25T21:30:02Z
+Host: 20c9d0d9d851
+DB: /home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/data/xlibre_explainer.db
+
+A. PRAGMA VALUES
+----------------
+journal_mode: wal
+synchronous: 2
+busy_timeout: 5000
+page_size: 4096
+wal_autocheckpoint: 1000
+db size bytes: 28672
+
+B. CONNECT+PRAGMA OVERHEAD
+--------------------------
+connect+pragma ms: 0.7
+
+C. HOST DIRECT INSERT (synchronous=NORMAL)
+------------------------------------------
+Traceback (most recent call last):
+  File "<stdin>", line 8, in <module>
+sqlite3.OperationalError: attempt to write a readonly database
+
+D. HOST DIRECT INSERT (synchronous=OFF)
+---------------------------------------
+Traceback (most recent call last):
+  File "<stdin>", line 8, in <module>
+sqlite3.OperationalError: attempt to write a readonly database
+
+E. CONTAINER DIRECT INSERT (synchronous=NORMAL)
+----------------------------------------------
+container insert normal ms: 114.3
+
+F. HOST FILESYSTEM FOR ./data
+-----------------------------
+df -T /home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/data:
+Filesystem     Type  1K-blocks      Used Available Use% Mounted on
+/dev/sda3      btrfs 975097856 353568740 619623932  37% /home
+
+mount for target:
+target=/home
+/dev/sda3 on /home type btrfs (rw,relatime,seclabel,compress=zstd:1,space_cache=v2,subvolid=256,subvol=/home00)
+
+VERDICT
+-------
+Insufficient data: could not parse host insert timing.
