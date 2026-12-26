@@ -166,6 +166,7 @@ def programs():
         except (OSError, KeyError, ValueError, configparser.Error):
             continue
         hidden = any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden", "Terminal"))
+        # Large programs start slowly and often hand over to an open copy, so they are not the first choice.
         # Flatpak and env wrappers are left out: they have not been tested with xlab.sh.
         if hidden or entry.get("Type") != "Application" or not words or words[0] in ("env", "flatpak", "sh", "bash"):
             continue
@@ -173,6 +174,8 @@ def programs():
             continue
         kinds = entry.get("Categories", "").split(";")
         rank = next((i for i, k in enumerate(KINDS) if k in kinds), len(KINDS))
+        if {"Development", "IDE", "Office"} & set(kinds):
+            rank += 10
         if "Settings" in kinds or "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
@@ -194,9 +197,11 @@ def in_use(number):
 def probe_xlab():
     """What scripts/xlab.sh has open, so the page can show it and tick its tasks."""
     base = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
-    windows = [{"name": p.stem, "display": read(p), "title": read(p.with_suffix(".title"))}
+    windows = [{"name": p.stem, "display": read(p), "title": read(p.with_suffix(".title")),
+                "program": read(p.with_suffix(".program"))}
                for p in sorted(base.glob("*.display")) if in_use(read(p))]
-    return {"windows": windows, "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
+    log = [line.split("\t", 2) for line in read(base / "xlab.log").splitlines()[-12:]]
+    return {"windows": windows, "log": [e for e in log if len(e) == 3], "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
 
 
 def address():
@@ -208,11 +213,31 @@ def address():
             return os.uname().nodename
 
 
+def save(target, result):
+    """Replace the file in one step, so the backend never reads half of it."""
+    body = json.dumps(result, indent=2) + "\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f"{target.name}.{os.getpid()}")
+    part.write_text(body)
+    if part.read_text() != body:
+        raise SystemExit("read-after-write mismatch: " + str(part))
+    os.replace(part, target)
+    return body
+
+
 def main():
     if sys.argv[1:] == ["--programs"]:
         for p in programs():
             print(p["command"], p["name"], sep="\t")
         return
+    if sys.argv[1:2] == ["--xlab"]:  # only refresh what xlab.sh has open; the rest has not changed
+        target = pathlib.Path(sys.argv[2])
+        try:
+            save(target, {**json.loads(target.read_text()), "xlab": probe_xlab()})
+            return
+        except (OSError, ValueError) as exc:
+            print("no earlier probe, so checking everything:", exc, file=sys.stderr)
+        del sys.argv[1]
     target = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "data/host_probe.json")
     cards = [c for c in sorted(pathlib.Path("/sys/class/drm").glob("card*")) if c.name[4:].isdigit()]
     result = {"probed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -224,12 +249,7 @@ def main():
             result["x"] = json.loads(target.read_text())["x"]
         except (ValueError, KeyError) as exc:
             print("previous probe not usable:", exc, file=sys.stderr)
-    body = json.dumps(result, indent=2) + "\n"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(body)
-    if target.read_text() != body:
-        raise SystemExit("read-after-write mismatch: " + str(target))
-    print(body, end="")
+    print(save(target, result), end="")
 
 
 if __name__ == "__main__":

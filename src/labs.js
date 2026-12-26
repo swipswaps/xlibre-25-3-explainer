@@ -291,6 +291,16 @@ export function useCommands(use, program, { repo = '', login = 'you@this-compute
     ssh: `ssh -t ${login} ${quote(`${tool} sixel ${run}`)}`
   }[use].trimEnd();
 }
+// Your verdicts are notes in this fixed form. Notes come newest first, so the first one per program counts.
+export const verdictNote = (name, text) => `On XLibre 25.3.0: ${name} ${text}`;
+export function verdicts(notes) {
+  const seen = new Map();
+  for (const n of notes) {
+    const m = /^On XLibre 25\.3\.0: (.+?) (works$|has a problem.*$)/s.exec(n.note);
+    if (m && !seen.has(m[1])) seen.set(m[1], { name: m[1], text: m[2], works: m[2] === 'works', when: n.created_at });
+  }
+  return [...seen.values()];
+}
 export function namespaceCommands(table, cookies, where = 'host') {
   const names = Object.keys(table);
   const body = [

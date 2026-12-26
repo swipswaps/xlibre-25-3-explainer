@@ -5,6 +5,7 @@
 #                                      Each NAME you choose is its own X server and clipboard.
 #                                      Without PROGRAM it picks one that you have
 #   xlab.sh apps                       list the programs you have
+#   xlab.sh log                        what happened, with times; the page shows it too
 #   xlab.sh sixel PROGRAM [ARGS]       run a program inside this terminal (works over ssh)
 #   xlab.sh list                       show the open windows
 #   xlab.sh check NAME OTHER           show that OTHER cannot reach NAME
@@ -42,7 +43,13 @@ with os.fdopen(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
 PY
 }
 # The page reads this file through the backend: open windows, finished tasks, your programs.
-report() { python3 "$HERE/scripts/host_probe.py" "$HERE/data/host_probe.json" >/dev/null || say "the page was not updated"; }
+report() { python3 "$HERE/scripts/host_probe.py" --xlab "$HERE/data/host_probe.json" >/dev/null || say "the page was not updated"; }
+# Every step leaves one line: UTC time, INFO|SUCCESS|FAILURE, what happened.
+event() { printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" >> "$DIR/xlab.log"; say "[$1] $2"; }
+forget() { # name: remove the small state files of one window
+  local n="${1:?}" d="${DIR:?}"
+  rm -f -- "${d:?}/${n:?}.display" "${d:?}/${n:?}.xauth" "${d:?}/${n:?}.title" "${d:?}/${n:?}.program" "${d:?}/${n:?}.bus"
+}
 program() { command -v "$1" >/dev/null || { say "no such program: $1"; exit 2; }; }
 
 build() { # rebuilt only when lab/ changed
@@ -51,8 +58,10 @@ build() { # rebuilt only when lab/ changed
   want="$(cat "$HERE/lab/Dockerfile" "$HERE/lab/xsixel-demo" | sha256sum | cut -c1-16)"
   have="$(docker image ls -q --filter "label=xlab=${want}" "$IMAGE")"
   [ -n "$have" ] && return 0
-  say "Building XLibre 25.3.0 once. This takes a few minutes."
-  docker build --label "xlab=${want}" -t "$IMAGE" "$HERE/lab" >&2
+  event INFO "building the 25.3.0 servers, once; 2 to 20 minutes, mostly downloads"; report
+  SECONDS=0
+  if docker build --label "xlab=${want}" -t "$IMAGE" "$HERE/lab" >&2; then event SUCCESS "servers built in ${SECONDS} s"
+  else event FAILURE "the servers were not built; the reason is above"; report; return 2; fi
 }
 
 free_display() { # first number from 90 up that no X server uses; removes sockets left by a crash
@@ -102,77 +111,169 @@ inside() { # name, command: run an X tool on that window's display
   local n="$1"; shift
   docker exec -e "DISPLAY=:$(cat "$DIR/$n.display")" -e "XAUTHORITY=$DIR/$n.xauth" "xlab-$n" "$@"
 }
-titles() { inside "$1" bash -c '
-  for id in $(xprop -root _NET_CLIENT_LIST | grep -oE "0x[0-9a-f]+"); do xprop -id "$id" WM_NAME | cut -d\" -f2; done' 2>>"$DIR/tools.log"; }
+# One line per open window: id, then title.
+windows_on() { # docker exec options..., container
+  docker exec "$@" bash -c '
+    for id in $(xprop -root _NET_CLIENT_LIST | grep -oE "0x[0-9a-f]+"); do
+      printf "%s %s\n" "$id" "$(xprop -id "$id" WM_NAME | cut -d\" -f2)"; done' 2>>"$DIR/tools.log"; }
+windows_in() { windows_on -e "DISPLAY=:$(cat "$DIR/$1.display")" -e "XAUTHORITY=$DIR/$1.xauth" "xlab-$1"; }
+titles() { windows_in "$1" | cut -d' ' -f2-; }
+
+# One message bus per window, shared by its programs. Without it a program finds the copy on your
+# desktop and opens there. It must outlive launchers such as "code", which exit at once.
+# Ref: https://dbus.freedesktop.org/doc/dbus-daemon.1.html
+bus_start() { # name, display, key file
+  : > "$DIR/$1.bus"
+  command -v dbus-daemon >/dev/null || { event INFO "no dbus-daemon here; a program that is open on your desktop may open there"; return 0; }
+  program_env "$1" "$2" "$3"
+  "${ENV[@]}" dbus-daemon --session --fork --print-address=1 --print-pid=1 > "$DIR/$1.bus" 2>>"$DIR/tools.log"
+}
+bus_stop() { # name
+  local pid=""
+  [ -s "$DIR/$1.bus" ] && pid="$(awk 'NR == 2' "$DIR/$1.bus")"
+  if [ -n "$pid" ] && grep -qs dbus-daemon "/proc/$pid/comm"; then kill "$pid"; fi
+}
+# Wayland would bypass the window, so toolkits are told to use X11. The accessibility helper is off:
+# a screen reader on your desktop cannot reach it, and it would keep the terminal version open.
+program_env() { # name, display, key file; sets ENV
+  ENV=(env -u WAYLAND_DISPLAY -u SESSION_MANAGER XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb
+    ELECTRON_OZONE_PLATFORM_HINT=x11 NO_AT_BRIDGE=1 GTK_A11Y=none "DISPLAY=:$2" "XAUTHORITY=$3")
+  if [ -s "$DIR/$1.bus" ]; then ENV+=("DBUS_SESSION_BUS_ADDRESS=$(head -n 1 "$DIR/$1.bus")"); fi
+}
+# VS Code and browsers allow one copy per profile, whatever the display. If one is open, use a
+# second profile; otherwise use yours. Sets EXTRA. "process" is the name to look for (15 letters at most).
+# Ref: https://code.visualstudio.com/docs/configure/command-line
+own_profile() { # name, program
+  local base="${2##*/}" process dir; EXTRA=()
+  case "$base" in
+    code|code-insiders|codium) process="$base" ;;
+    firefox) process='firefox|firefox-bin' ;;
+    chromium*) process='chromium|chromium-browse' ;;
+    google-chrome*) process=chrome ;;
+    brave*) process=brave ;;
+    vivaldi*) process='vivaldi|vivaldi-bin' ;;
+    microsoft-edge*) process=msedge ;;
+    *) return 0 ;;
+  esac
+  command -v pgrep >/dev/null && ! pgrep -u "$(id -u)" -x "$process" >/dev/null && return 0
+  dir="${XDG_DATA_HOME:-$HOME/.local/share}/xlab/$1-$base"
+  mkdir -p "$dir" || return 0
+  if [ "$base" = firefox ]; then EXTRA=(--profile "$dir"); else EXTRA=("--user-data-dir=$dir"); fi
+  event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"
+}
+
+# Runs for the life of a window and reports what is in it. The X server announces each change, so
+# this waits instead of asking again and again.
+watch() { # name
+  local t old=""
+  inside "$1" xprop -root -spy _NET_CLIENT_LIST _NET_ACTIVE_WINDOW | while read -r _; do
+    sleep 0.3
+    t="$(titles "$1" | paste -sd'|' | cut -c1-200)"
+    [ "$t" = "$old" ] && continue
+    old="$t"; printf '%s\n' "$t" > "$DIR/$1.title"
+    [ -z "$t" ] || : > "$DIR/used-window"
+    report
+  done
+  bus_stop "$1"; forget "$1"
+  event INFO "window $1 closed"; report
+}
+
+attend() { # name: give a window its message bus and its watcher
+  bus_start "$1" "$(cat "$DIR/$1.display")" "$DIR/$1.xauth"
+  setsid bash "$HERE/scripts/xlab.sh" _watch "$1" >>"$DIR/tools.log" 2>&1 </dev/null &
+}
 
 start_window() { # name
-  running "$1" && return 0
+  if running "$1"; then
+    [ -e "$DIR/$1.bus" ] || attend "$1"  # opened by an earlier version of this script
+    return 0
+  fi
   need docker docker-cli
   [ -n "${DISPLAY:-}" ] || { say "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
   build || return 2
   local n i auth="$DIR/$1.xauth"
   n="$(free_display)" && new_key "$auth" "$n" || return 2
-  : > "$DIR/tools.log"
+  : > "$DIR/tools.log"; SECONDS=0
   desktop -d --name "xlab-$1" "$IMAGE" \
     Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth" >/dev/null || return 2
   echo "$n" > "$DIR/$1.display"
   for i in $(seq 1 60); do inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break; sleep 0.25; done
-  if [ "$i" -eq 60 ]; then say "the 25.3.0 window did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
+  if [ "$i" -eq 60 ]; then event FAILURE "the 25.3.0 window $1 did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
   docker exec -d -e "DISPLAY=:$n" -e "XAUTHORITY=$auth" "xlab-$1" openbox || return 2
   # A program that opens while the window manager is starting can stay invisible (seen with GTK).
   for i in $(seq 1 40); do inside "$1" xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | grep -q 'window id' && break; sleep 0.1; done
   sleep 1
-  # When you close the window, tidy up and tell the page.
-  ( docker wait "xlab-$1"; rm -f "$DIR/$1.display" "$DIR/$1.xauth" "$DIR/$1.title"; report ) >>"$DIR/tools.log" 2>&1 </dev/null &
-  say "window $1 is open on :$n"
+  attend "$1"
+  event SUCCESS "window $1 is open on display :$n, XLibre 25.3.0, after ${SECONDS} s"
 }
 
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
 
+belongs() { # program, command that prints a WM_CLASS: is that window the program's?
+  local base="${1##*/}" class; shift
+  class="$("$@" 2>>"$DIR/tools.log" </dev/null | cut -d'"' -f2)"
+  base="${base,,}"; class="${class,,}"
+  [ -n "$class" ] && [[ "$class" == *"$base"* || "$base" == *"$class"* ]]
+}
+
 run() { # name, program
   valid "${1:-}" || return 2
-  local name="$1" pick i t before pid; shift
+  local name="$1" i id t before desk code=""; shift
   if [ "$#" -eq 0 ]; then
-    pick="$(first_program)"
+    local pick; pick="$(first_program)"
     if [ -n "$pick" ]; then read -r -a pick <<< "$pick"; set -- "${pick[@]}"; say "picked $1; see xlab.sh apps for others"; fi
   fi
   [ "$#" -eq 0 ] || program "$1"
   start_window "$name" || return 2
-  before="$(titles "$name" | wc -l)"
+  before="$(windows_in "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
+  : > "$DIR/$name.exit"; SECONDS=0
   if [ "$#" -eq 0 ]; then
-    say "no graphical programs found in your menus, so this opens a terminal from the container"
-    docker exec -d -e "DISPLAY=:$(cat "$DIR/$name.display")" -e "XAUTHORITY=$DIR/$name.xauth" "xlab-$name" xterm; pid=self
+    event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
+    docker exec -d -e "DISPLAY=:$(cat "$DIR/$name.display")" -e "XAUTHORITY=$DIR/$name.xauth" "xlab-$name" xterm
   else
-    with_display "$(cat "$DIR/$name.display")" "$DIR/$name.xauth" setsid "$@" >"$DIR/$name.log" 2>&1 </dev/null &
-    pid=$!
+    own_profile "$name" "$1"
+    program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
+    event INFO "starting in $name: $* ${EXTRA[*]}"
+    ( "${ENV[@]}" setsid "$@" "${EXTRA[@]}" >"$DIR/$name.log" 2>&1 </dev/null; echo $? > "$DIR/$name.exit" ) &
   fi
-  # Success means that a window appeared there, not that a process exists.
-  for i in $(seq 1 40); do
-    sleep 0.5
+  # Success means that a window appeared, not that a process exists: launchers such as "code" exit at once.
+  for i in $(seq 1 60); do
+    sleep 0.7
     # Any event makes the window manager look again at windows it has not framed yet.
-    inside "$name" xprop -root -f XLAB 32c -set XLAB "$i" || break
+    inside "$name" xprop -root -f XLAB 32c -set XLAB "$i" || { event FAILURE "window $name was closed"; return 1; }
     t="$(titles "$name")"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
-      printf '%s\n' "$t" | tail -n 1 > "$DIR/$name.title"; : > "$DIR/used-window"; report
-      say "visible in $name: $(cat "$DIR/$name.title")"
+      set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
+      event SUCCESS "${1##*/} is visible in $name after ${SECONDS} s: $(printf '%s\n' "$t" | tail -n 1)"; report
       return 0
     fi
-    [ -d "/proc/$pid" ] || [ "$i" -lt 8 ] || break
+    # Did it open on your desktop instead?
+    while read -r id t; do
+      case "$desk" in *"$id"*) continue ;; esac
+      if belongs "$1" docker exec "xlab-$name" xprop -id "$id" WM_CLASS; then
+        event FAILURE "${1##*/} opened on your desktop, not in $name: $t. Close the copy on your desktop, then run this again"; report
+        return 1
+      fi
+    done < <(windows_on "xlab-$name")
+    if [ -s "$DIR/$name.exit" ]; then code="$(cat "$DIR/$name.exit")"; fi
+    if [ -n "$code" ] && [ "$code" != 0 ] && [ "$i" -gt 3 ]; then break; fi
+    # Many programs keep one copy: started again, they hand over to it and end without a new window.
+    if [ "$code" = 0 ] && [ "$i" -ge 6 ] && [ "$before" -gt 0 ]; then
+      while read -r id t; do
+        if belongs "$1" inside "$name" xprop -id "$id" WM_CLASS; then
+          echo "${1##*/}" > "$DIR/$name.program"
+          event SUCCESS "${1##*/} is already open in $name: $t"; report; return 0
+        fi
+      done < <(windows_in "$name")
+    fi
+    [ $((i % 12)) -ne 0 ] || say "still waiting for ${1:-xterm}: ${SECONDS} s"
   done
+  if [ -n "$code" ] && [ "$code" != 0 ]; then event FAILURE "${1##*/} stopped with code $code before it showed a window"
+  else event FAILURE "${1:-xterm} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
   report
-  say "${1:-xterm} did not show a window in $name. Its last messages:"
-  tail -n 5 "$DIR/$name.log" >&2
-  say "If it is already open on your desktop, close it there and try again. For another program: xlab.sh apps"
+  say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2
+  say "To try another program: xlab.sh apps"
   return 1
-}
-
-# Wayland would bypass the window, so toolkits are told to use X11. A private message bus stops a
-# program from handing over to the copy that is already open on your desktop.
-# Ref: https://dbus.freedesktop.org/doc/dbus-run-session.1.html
-with_display() {
-  local n="$1" a="$2" bus=(); shift 2
-  command -v dbus-run-session >/dev/null && bus=(dbus-run-session --)
-  exec env -u WAYLAND_DISPLAY -u SESSION_MANAGER GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb DISPLAY=":$n" XAUTHORITY="$a" "${bus[@]}" "$@"
 }
 
 names() { docker ps --filter "name=^xlab-" --format '{{.Names}}' | cut -c6-; }
@@ -182,10 +283,10 @@ list() { local n; for n in $(names); do printf '%s\t:%s\t%s\n' "$n" "$(cat "$DIR
 stop() { # name, or everything
   local n
   for n in ${1:-$(names)}; do
-    docker stop -t 3 "xlab-$n" >/dev/null && say "closed $n"
-    rm -f "$DIR/$n.display" "$DIR/$n.xauth" "$DIR/$n.title"
+    docker stop -t 3 "xlab-$n" >/dev/null || continue
+    for _ in $(seq 1 30); do [ -e "$DIR/$n.display" ] || break; sleep 0.1; done  # the watcher tidies up
+    if [ -e "$DIR/$n.display" ]; then bus_stop "$n"; forget "$n"; event INFO "window $n closed"; report; else say "closed $n"; fi
   done
-  report
 }
 
 check() { # the same request, with the right key and with the other window's key
@@ -224,7 +325,7 @@ sixel() {
   [ "$#" -gt 0 ] || { say "usage: xlab.sh sixel PROGRAM (see xlab.sh apps)"; return 2; }
   program "$1"
   build || return 2
-  local n auth rc x=() where=here
+  local n auth rc pid code shown x=() where=here
   if ! has_sixel; then
     [ -n "${DISPLAY:-}" ] || { say "this terminal does not support SIXEL. Use one that does, such as foot, WezTerm, Konsole or xterm -ti vt340."; return 2; }
     where=new
@@ -235,20 +336,31 @@ sixel() {
   new_key "$auth" "$n" || return 2
   # Only look at the socket file: a test connection would be the first program to leave, and end the server.
   ( for _ in $(seq 1 80); do [ -S "/tmp/.X11-unix/X$n" ] && break; sleep 0.25; done
-    sleep 0.5
-    with_display "$n" "$auth" "$@" &
-    sleep 3; if [ -S "/tmp/.X11-unix/X$n" ]; then : > "$DIR/used-terminal"; report; fi
-    wait ) >"$DIR/sixel.log" 2>&1 </dev/null &
+    sleep 0.5; bus_start "sixel-$n" "$n" "$auth"
+    own_profile "sixel" "$1"; program_env "sixel-$n" "$n" "$auth"
+    SECONDS=0; "${ENV[@]}" "$@" "${EXTRA[@]}" & pid=$!
+    ( sleep 5; if [ -S "/tmp/.X11-unix/X$n" ]; then : > "$DIR/used-terminal"; event SUCCESS "${1##*/} is running inside a terminal"; report; fi ) & shown=$!
+    wait "$pid"; code=$?
+    if [ "$code" -ne 0 ] && [ "$SECONDS" -lt 5 ]; then
+      kill "$shown"; event FAILURE "${1##*/} stopped with code $code; its messages are in $DIR/sixel.log"; report
+    fi
+    # A launcher such as "code" ends at once while its window stays. Otherwise the program is gone, so
+    # end the helpers on its bus. If it never connected, one visitor makes the server notice that it is empty.
+    if [ "$code" -ne 0 ] || [ "$SECONDS" -ge 5 ]; then
+      bus_stop "sixel-$n"; sleep 1
+      if [ -S "/tmp/.X11-unix/X$n" ]; then docker exec -e "DISPLAY=:$n" -e "XAUTHORITY=$auth" "xsixel-$n" xdpyinfo | head -n 1; fi
+    fi
+    while [ -S "/tmp/.X11-unix/X$n" ]; do sleep 2; done
+    bus_stop "sixel-$n"; forget "sixel-$n" ) >"$DIR/sixel.log" 2>&1 </dev/null &
   # -terminate: the server ends when your program does, and your terminal comes back.
   x=(Xsixel ":$n" -nolisten tcp -auth "$auth" -terminate)
   if [ "$where" = new ]; then
     # xterm silently drops pictures above maxGraphicSize, which is small by default.
-    desktop -d "$IMAGE" xterm -T "$1 in a terminal (Xsixel 25.3.0)" -ti vt340 -xrm '*numColorRegisters: 256' \
+    desktop -d --name "xsixel-$n" "$IMAGE" xterm -T "$1 in a terminal (Xsixel 25.3.0)" -ti vt340 -xrm '*numColorRegisters: 256' \
       -xrm '*maxGraphicSize: 4000x4000' -geometry 130x45 -e "${x[@]}" >/dev/null
     return
   fi
-  server -it "$IMAGE" "${x[@]}"; rc=$?
-  rm -f "$auth"
+  server -it --name "xsixel-$n" "$IMAGE" "${x[@]}"; rc=$?
   [ "$rc" -eq 0 ] || say "Xsixel ended with code $rc; messages: $DIR/sixel.log"
   return "$rc"
 }
@@ -263,6 +375,8 @@ case "$cmd" in
   check) check "$@" ;;
   list) list ;;
   apps) apps ;;
+  log) cat "$DIR/xlab.log" ;;
+  _watch) watch "$1" ;;
   stop) stop "$@" ;;
   *) awk 'NR > 1 && /^#/ { print substr($0, 3); next } NR > 1 { exit }' "$0" ;;
 esac

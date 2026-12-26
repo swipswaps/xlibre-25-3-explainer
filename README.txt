@@ -23,7 +23,9 @@ Show me to see which control to use.
 
 1. Use it
    Choose what you want to do and one of your own programs. The page gives
-   you the command, says what you should see, and shows what is running.
+   you the command, says what you should see, and shows what is running and
+   what happened. Press "It works" or "It has a problem" to keep a list of
+   the programs you have tried.
 2. Explicit Sync
    Remove the fence and watch an unfinished frame reach the screen. Then
    switch to PresentPixmapSynced at the same GPU load.
@@ -48,7 +50,7 @@ Show me to see which control to use.
 USE XLIBRE 25.3 WITH YOUR OWN PROGRAMS
 
 Your desktop keeps its own X server. The first command builds the 25.3.0
-servers in a container, which takes a few minutes.
+servers in a container, once. That takes 2 to 20 minutes.
 
   scripts/xlab.sh apps                  programs you have
   scripts/xlab.sh run work PROGRAM      a separate window named work
@@ -56,6 +58,7 @@ servers in a container, which takes a few minutes.
   scripts/xlab.sh sixel PROGRAM         inside a terminal
   ssh -t YOU@COMPUTER 'FOLDER/scripts/xlab.sh sixel PROGRAM'
   scripts/xlab.sh list
+  scripts/xlab.sh log                   what happened, with times (UTC)
   scripts/xlab.sh stop                  close them all
 
 Each name is its own X server, with its own clipboard and keyboard. Use one
@@ -106,8 +109,14 @@ Xmodesetting step says "No card detected"
   "Permission denied" means your user cannot open /dev/dri.
 
 A program does not appear in its xlab window
-  xlab.sh prints its last messages. If it is already open on your desktop,
-  close it there and try again.
+  xlab.sh waits about a minute, then prints the program's last messages.
+  scripts/xlab.sh log  shows every step. If it says that the program opened
+  on your desktop, close it there and try again.
+
+VS Code or a browser opens without your settings
+  A copy was already open on your desktop, so the window got a profile of
+  its own, in ~/.local/share/xlab. To use your settings, close the desktop
+  copy first.
 
 xlab.sh sixel opens another terminal
   Yours cannot show pictures, so it opens one from the container. Over ssh,

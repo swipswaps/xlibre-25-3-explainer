@@ -17,7 +17,7 @@ test.afterEach(async ({ request }) => {
   if (!LOCAL_URL) return;
   const res = await request.get('http://127.0.0.1:8000/api/checkpoints');
   for (const n of (await res.json()).items) {
-    if (/^(e2e|offline) \d{13}$/.test(n.note)) await request.delete(`http://127.0.0.1:8000/api/checkpoints/${n.id}`);
+    if (/^(On XLibre 25\.3\.0: )?(e2e|offline) \d{13}( |$)/.test(n.note)) await request.delete(`http://127.0.0.1:8000/api/checkpoints/${n.id}`);
   }
 });
 const step = (page: Page, name: string) => page.locator('nav').getByRole('button', { name }).click();
@@ -96,13 +96,19 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByTestId('notes-status')).toHaveText('1 found, searched with fts5.');
   await page.getByRole('button', { name: 'Go back to: Use it' }).click();
+  const program = `e2e ${Date.now()}`;
   // Stand in for scripts/xlab.sh reporting that a program is open.
   await page.route('**/api/host/probe', async (r) => {
     const body = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt' }], used: ['window', 'terminal'] } }, headers: { 'access-control-allow-origin': '*' } });
+    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt', program }], used: ['window', 'terminal'], log: [['2026-01-01T00:00:00Z', 'FAILURE', 'kate opened on your desktop']] } }, headers: { 'access-control-allow-origin': '*' } });
   });
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh run try kate -b');
   await expect(page.getByTestId('use-status')).toContainText('notes.txt');
+  await expect(page.getByTestId('use-log')).toContainText('Failed kate opened on your desktop');
+  await page.getByRole('button', { name: 'It has a problem' }).click();
+  await page.getByLabel(`What is wrong with ${program}?`).fill('menus stay blank');
+  await page.getByRole('button', { name: 'Save problem' }).click();
+  await expect(page.getByTestId('use-verdicts')).toContainText(`${program} has a problem: menus stay blank`);
   await page.getByRole('button', { name: 'Next: Explicit Sync' }).click();
   await (await showMe('Synchronization')).selectOption('unfenced');
   await page.getByLabel('Synchronization').selectOption('explicit');

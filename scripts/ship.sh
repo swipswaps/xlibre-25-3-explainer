@@ -27,9 +27,10 @@ log_result() { # name PASS|FAIL|SKIP detail
 
 gate() { # name command...
   local name="$1"; shift
+  local began="$SECONDS"
   printf '\n--- %s\n' "$name"
   "$@"; local rc=$?
-  if [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0"; else log_result "$name" FAIL "exit $rc: $*"; fi
+  if [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0, $((SECONDS - began)) s"; else log_result "$name" FAIL "exit $rc, $((SECONDS - began)) s: $*"; fi
   return "$rc"
 }
 
@@ -285,7 +286,7 @@ cd "$(dirname "$0")/.." || exit 2
 [ -d .git ] || { echo "not a git repository: $PWD" >&2; exit 2; }
 [ -s "$PATCH" ] || { echo "patch not found: $PATCH" >&2; exit 2; }
 mkdir -p "$BACKUP" && : > "$RESULTS"
-{ work; finish; } 2>&1 | tee "$LOG"
+{ work; printf '\nTotal time: %s s\n' "$SECONDS"; finish; } 2>&1 | tee "$LOG"
 RC="${PIPESTATUS[0]}"
 if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
   if command -v xdg-open >/dev/null; then xdg-open "$(page_url)"; fi

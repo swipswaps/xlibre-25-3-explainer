@@ -326,7 +326,7 @@ function NamespaceLab({ done, record }) {
       <p className="warn" data-testid="ns-real">For everyday use, not yet. On a real 25.3.0 server xterm works, but GTK 3 programs stop with BadAccess (<a href={`${L.TAG}Xext/namespace/hook-device.c`} target="_blank" rel="noreferrer">hook-device.c</a>) and a window manager cannot see windows of other namespaces (<a href={`${L.TAG}Xext/namespace/hook-receive.c`} target="_blank" rel="noreferrer">hook-receive.c</a>). To keep programs apart today, give each its own server: see “Keep two things apart” in step 1.</p>
       <details open><summary>Test it on a real 25.3.0 server</summary>
         <Choice label="Run it in" value={where} onChange={setWhere} options={{ docker: 'Docker (works with any X server)', host: 'This computer (needs XLibre 25.3 Xvfb)' }} />
-        {where === 'docker' && <p>Run this in the repository folder. The first build takes a few minutes.</p>}
+        {where === 'docker' && <p>Run this in the repository folder. The first build takes 2 to 20 minutes.</p>}
         <pre data-testid="ns-commands">{commands}</pre>
       </details>
       <p className="dim">It prints how many restricted extensions each namespace sees: 3 for root, 0 for the others unless you grant superpower. The keys were made in your browser just now.</p>
@@ -368,17 +368,36 @@ function KmsLab({ done, record, cards, x }) {
   );
 }
 
-function UseLab({ done, probe, online, refresh, goTo }) {
+// Your verdict on one program, saved as an ordinary note so that you can search for it later.
+function Verdict({ name, record }) {
+  const [asking, setAsking] = useState(false);
+  const [detail, setDetail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (text) => { setBusy(true); await record(L.verdictNote(name, text)); setBusy(false); setAsking(false); setDetail(''); };
+  if (asking) {
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); save(`has a problem${detail.trim() ? `: ${detail.trim()}` : ''}`); }}>
+        <input autoFocus aria-label={`What is wrong with ${name}?`} placeholder="What went wrong? For example: menus stay blank" value={detail} onChange={(e) => setDetail(e.target.value)} />
+        <button disabled={busy}>Save problem</button><button type="button" onClick={() => setAsking(false)}>Cancel</button>
+      </form>
+    );
+  }
+  return <span className="row">Does {name} work? <button type="button" className="small" disabled={busy} onClick={() => save('works')}>It works</button> <button type="button" className="small" disabled={busy} onClick={() => setAsking(true)}>It has a problem</button></span>;
+}
+
+function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const programs = probe?.programs || [];
   const [use, setUse] = useState('window');
   const [picked, setPicked] = useState(null);
   const [typed, setTyped] = useState('');
-  const { windows = [], used = [] } = probe?.xlab || {};
+  const { windows = [], used = [], log = [] } = probe?.xlab || {};
+  const verdicts = L.verdicts(notes);
+  const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
   // scripts/xlab.sh reports what it opened; look every 3 s while this step is on screen.
   useEffect(() => {
     if (!online) return undefined;
     refresh();
-    const id = setInterval(refresh, 3000);
+    const id = setInterval(() => { if (!document.hidden) refresh(); }, 3000);
     return () => clearInterval(id);
   }, [online, refresh]);
   useEffect(() => { used.forEach((k) => done(k)); }, [used.join(), done]);
@@ -402,16 +421,20 @@ function UseLab({ done, probe, online, refresh, goTo }) {
         <li>{use === 'ssh' ? 'Paste this into a terminal on the other computer:' : `Paste this into a terminal${probe?.repo ? '' : ', in the repository folder'}:`}
           <pre data-testid="use-command">{needs && !program.trim() ? 'Choose or type a program first.' : command}</pre>
           <Copy text={command} label="Copy command to run" /></li>
-        <li>The first time, wait while it builds the 25.3.0 servers. That takes a few minutes and happens once.</li>
+        {!built && <li>The first time, wait while it builds the 25.3.0 servers. That happens once and takes 2 to 20 minutes, depending on your connection.</li>}
         <li>What you should see: {L.USES[use].see}</li>
       </ol>
       <div data-testid="use-status" role="status">
         {windows.length > 0 ? <>
           <p className="ok">Running now on XLibre 25.3.0:</p>
-          <ul>{windows.map((w) => <li key={w.name}><strong>{w.name}</strong>: {w.title || 'no program open'} <span className="dim">(display :{w.display})</span></li>)}</ul>
+          <ul>{windows.map((w) => <li key={w.name}><strong>{w.name}</strong>: {w.title.replaceAll('|', ', ') || 'no program open'} <span className="dim">(display :{w.display})</span>{(w.program || w.title) && <Verdict key={w.program || w.title} name={w.program || w.title} record={record} />}</li>)}</ul>
           <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /></p>
         </> : <p className="dim">{online ? 'Nothing is running yet. This page notices within a few seconds when a window opens.' : 'With the backend connected, this page shows what is running.'}</p>}
       </div>
+      {verdicts.length > 0 && <div data-testid="use-verdicts"><p>Your results so far:</p>
+        <ul>{verdicts.map((v) => <li key={v.name}><strong>{v.name}</strong> <span className={v.works ? 'ok' : 'bad'}>{v.text}</span> <span className="dim">{new Date(v.when).toLocaleDateString()}</span></li>)}</ul></div>}
+      {log.length > 0 && <details open={log[log.length - 1][1] === 'FAILURE' || undefined}><summary>What happened, newest first</summary>
+        <ul className="log" data-testid="use-log">{[...log].reverse().map(([when, status, text], i) => <li key={`${when}${i}`}><time dateTime={when}>{new Date(when).toLocaleTimeString()}</time> <span className={{ SUCCESS: 'ok', FAILURE: 'bad' }[status]}>{{ SUCCESS: 'Done', FAILURE: 'Failed' }[status] || 'Info'}</span> {text}</li>)}</ul></details>}
       <details><summary>What this does and does not do</summary>
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
@@ -570,7 +593,8 @@ export default function App() {
   }, [connect]);
 
   const refresh = useCallback(async () => {
-    try { const host = await api('/api/host/probe'); if (host.probed_at) setProbe(host); } catch { /* the header shows a lost backend */ }
+    // Same answer, same object: React then has nothing to redraw.
+    try { const host = await api('/api/host/probe'); if (host.probed_at) setProbe((old) => (JSON.stringify(old) === JSON.stringify(host) ? old : host)); } catch { /* the header shows a lost backend */ }
   }, []);
   const saveNote = async (note) => {
     let item = { id: `local-${Date.now()}`, note, created_at: new Date().toISOString(), pending: true };
@@ -646,7 +670,7 @@ export default function App() {
         <h2>{step.title}</h2>
         <p>{step.goal}</p>
         <ul className="tasks">{Object.entries(step.tasks).map(([t, label]) => <li key={t} className={taskDone(step, t) ? 'ok' : ''}>{taskDone(step, t) ? '✓' : '○'} {label}{t === todo && <> <button type="button" className="small" onClick={() => show(`${step.id}.${t}`)}>Show me</button></>}</li>)}</ul>
-        {step.id === 'use' && <UseLab done={done} probe={probe} online={backend.online} refresh={refresh} goTo={() => goTo(STEPS.findIndex((s) => s.id === 'backend'))} />}
+        {step.id === 'use' && <UseLab done={done} probe={probe} online={backend.online} refresh={refresh} notes={notes} record={record} goTo={() => goTo(STEPS.findIndex((s) => s.id === 'backend'))} />}
         {step.id === 'sync' && <SyncLab done={done} record={record} card={cards[0]} x={probe?.x} />}
         {step.id === 'sixel' && <SixelLab done={done} record={record} />}
         {step.id === 'ns' && <NamespaceLab done={done} record={record} />}
@@ -689,5 +713,5 @@ th,td{text-align:left;padding:.4rem .6rem .4rem 0;border-bottom:1px solid #33415
 svg{width:100%;height:auto;color:#cbd5e1}svg text{fill:#cbd5e1;font-size:12px}
 canvas{max-width:100%;border-radius:4px;image-rendering:pixelated}figure{margin:0}figcaption,.dim,small{color:#a3b1c6;font-size:.88rem}
 .tasks,.notes{list-style:none;padding:0}.notes li{padding:.4rem 0;border-bottom:1px solid #334155}.notes small{display:block}
-.how li{margin:.6rem 0}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
+.log{list-style:none;padding:0;font-size:.88rem;overflow-wrap:anywhere}.log time{color:#a3b1c6}.how li{margin:.6rem 0}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
 `;
