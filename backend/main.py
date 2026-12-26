@@ -213,17 +213,17 @@ def xlibre_status():
         "x_server_detected": False,
         "vendor": "unknown",
         "pids": [],
+        "exe_paths": {},
+        "cmdlines": {},
         "version_string": None,
         "socket_present": False,
     }
-    # X11 socket check
     try:
         if Path("/tmp/.X11-unix/X0").exists():
             result["socket_present"] = True
     except Exception:
         pass
 
-    # scan /proc for Xorg/XLibre processes (requires pid: host)
     proc_root = Path("/proc")
     try:
         entries = list(proc_root.iterdir())
@@ -233,34 +233,29 @@ def xlibre_status():
         if not entry.name.isdigit():
             continue
         try:
-            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
         except Exception:
             continue
-        if "Xorg" in cmdline or "XLibre" in cmdline:
+        if "Xorg" in cmdline or "XLibre" in cmdline or "Xlibre" in cmdline:
             pid = int(entry.name)
             result["pids"].append(pid)
+            result["cmdlines"][str(pid)] = cmdline[:200]
+            exe = None
             try:
                 exe = os.readlink(entry / "exe")
-                if "xlibre" in exe.lower():
-                    result["vendor"] = "xlibre"
-                elif "xorg" in exe.lower() and result["vendor"] != "xlibre":
-                    result["vendor"] = "xorg"
+                result["exe_paths"][str(pid)] = exe
             except Exception:
                 pass
+            cmd_lower = cmdline.lower()
+            exe_lower = (exe or "").lower()
+            if "xlibre" in cmd_lower or "xlibre" in exe_lower:
+                result["vendor"] = "xlibre"
+            elif ("xorg" in cmd_lower or "xorg" in exe_lower or "x.org" in cmd_lower) and result["vendor"] != "xlibre":
+                result["vendor"] = "xorg"
 
     if result["pids"]:
         result["x_server_detected"] = True
-        if result["vendor"] == "unknown":
-            for pid in result["pids"]:
-                try:
-                    cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
-                    if "xlibre" in cmd.lower():
-                        result["vendor"] = "xlibre"
-                        break
-                except Exception:
-                    pass
 
-    # try to obtain version string via X -version if binary is reachable
     for candidate in ("X", "Xorg", "Xlibre"):
         try:
             out = subprocess.check_output(
@@ -277,6 +272,7 @@ def xlibre_status():
             continue
 
     return result
+
 
 @app.get("/api/search")
 def search_checkpoints(q: str = Query(min_length=1)):

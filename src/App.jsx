@@ -795,7 +795,7 @@ export default function App() {
         <p style={{ margin: 0, color: '#94a3b8' }}>
           Beta pre-release (2026-12-21) | Backend:{' '}
           <strong style={{ color: backend.online ? '#4ade80' : '#fbbf24' }}>{backend.label}</strong>
-          {backend.online ? ` (sqlite-vec: ${backend.vec ? 'on' : 'fallback'})` : ''} | Tour progress: {completedCount}/{STEPS.length}
+          {backend.online ? ` (sqlite-vec: ${backend.vec ? 'on' : 'fallback'})` : ''} | Tour progress: {completedCount}/{STEPS.length} | Host X: <strong style={{ color: xlibreHost && xlibreHost.x_server_detected ? '#4ade80' : '#fbbf24' }}>{xlibreHost ? `${xlibreHost.vendor}${xlibreHost.x_server_detected ? ' (detected)' : ' (not detected)'}` : 'checking...'}</strong>
         </p>
       </header>
       <section style={{ ...cardStyle, marginBottom: '1rem', borderColor: '#334155' }}>
