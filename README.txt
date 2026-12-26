@@ -105,6 +105,8 @@ Site says "not connected" on GitHub Pages
     Firefox  Settings, Privacy & Security, Permissions,
              Device apps and services
     Chrome   the icon left of the address, Site settings
+  uBlock Origin can block it too: its filter list "Block Outsider Intrusion
+  into LAN". Turn uBlock off for this site.
   Or use your local copy, which never needs to ask. Its address:
     docker compose port frontend 80
 
@@ -141,7 +143,8 @@ xlab.sh sixel opens another terminal
   use a terminal that can, such as Konsole, foot or WezTerm.
 
 3D is slow in these windows
-  They are drawn by the processor, not your graphics card.
+  OpenGL 4.5 works, but the processor draws it, not your graphics card. A
+  window that was open before this was added needs a restart.
 
 "port is already allocated"
   See which program has it:   ss -ltnp 'sport = :8080'
@@ -168,6 +171,7 @@ OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
   scripts/xlab.sh             use 25.3.0 with your own programs
+  scripts/program_tests.py    keeps the results of xlab.sh test
   scripts/ship.sh             apply a patch, test it, publish it
   scripts/xlibre_deps.sh      install or remove XLibre on Fedora. This
                               replaces your X server. Read it first.

@@ -114,6 +114,9 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await page.getByLabel(`What is wrong with ${program}?`).fill('menus stay blank');
   await verdict.getByRole('button', { name: 'Save problem' }).click();
   await expect(page.getByTestId('use-verdicts')).toContainText(`${program} has a problem: menus stay blank`);
+  await expect(verdict).toContainText('You said: has a problem');
+  await page.getByRole('button', { name: 'Copy command for the failed ones' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/r/scripts/xlab.sh test okular');
   await page.getByRole('button', { name: 'Next: Explicit Sync' }).click();
   await (await showMe('Synchronization')).selectOption('unfenced');
   await page.getByLabel('Synchronization').selectOption('explicit');
@@ -164,6 +167,15 @@ test('GitHub Pages: a slow answer to the permission prompt still connects', asyn
   await open(page, PAGES_URL);
   await expect(page.getByTestId('status')).toContainText('choose Allow');
   await expect(page.getByTestId('status')).toContainText('Backend: connected', { timeout: 15000 });
+});
+
+test('GitHub Pages: when blocked, says why and offers the other address', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('xlibre_25_3_local_page', '"http://127.0.0.1:8081/"'));
+  await page.route('http://127.0.0.1:8000/**', (r) => r.abort());
+  await open(page, PAGES_URL);
+  await step(page, 'Backend');
+  await expect(page.getByTestId('blocked')).toContainText('uBlock');
+  await expect(page.getByRole('link', { name: 'http://127.0.0.1:8081/' })).toBeVisible();
 });
 
 test('GitHub Pages: connects to the real backend once allowed', async ({ page, context }) => {

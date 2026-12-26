@@ -117,20 +117,25 @@ for port in range(8080, 8180):
 PY
 }
 
-stack() {
+page_port() { # keep the port that the page already has
   local current
   current="$(docker compose port frontend 80)"
   FRONTEND_PORT="${current##*:}"
   case "$FRONTEND_PORT" in ''|0|*[!0-9]*) FRONTEND_PORT="$(free_port)" ;; esac
   export FRONTEND_PORT
-  mkdir -p data
-  # Build only what changed, and serve the bundle that was tested above instead of building it again.
-  local source; source="$(cat backend/* | sha256sum | cut -c1-16)"
-  if [ -z "$(docker compose images -q backend)" ] || ! grep -qxs "$source" data/backend.built; then
-    docker compose build backend && printf '%s\n' "$source" > data/backend.built || return 2
-  else echo "backend: not changed, so not built"; fi
-  FRONTEND_TARGET=prebuilt docker compose build frontend || return 2
-  FRONTEND_TARGET=prebuilt docker compose up -d --no-build || return 2
+  mkdir -p data && printf '%s\n' "$FRONTEND_PORT" > data/page.port
+}
+
+image() { # service, files: build its image only when one of the files changed
+  local source; source="$(cat "${@:2}" | sha256sum | cut -c1-16)"
+  if [ -n "$(docker compose images -q "$1")" ] && grep -qxs "$source" "data/$1.built"; then echo "$1 image: not changed, so not built"; return 0; fi
+  FRONTEND_TARGET=prebuilt docker compose build "$1" && printf '%s\n' "$source" > "data/$1.built"
+}
+
+stack() {
+  image backend backend/Dockerfile backend/requirements.txt backend/main.py && image frontend Dockerfile.frontend nginx.conf || return 2
+  chmod -R a+rX dist  # the web server in the container runs as another user
+  COMPOSE_FILE=docker-compose.yml:docker-compose.dist.yml docker compose up -d --no-build || return 2
   local got want; want="$(asset dist/index.html)"
   got="$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://127.0.0.1:${FRONTEND_PORT}/" | asset)"
   [ "$got" = "$want" ] || { printf 'local page has %s, this build is %s\n' "$got" "$want"; return 2; }
@@ -263,6 +268,7 @@ work() {
   if ! gate patch apply_patch || ! gate dependencies npm ci --no-fund \
     || ! gate "unit tests" node scripts/test_xnamespace_logic.mjs \
     || ! gate syntax syntax || ! gate build bundle; then restore; return 2; fi
+  page_port
   printf '\n--- host probe\n'
   if python3 scripts/host_probe.py data/host_probe.json >/dev/null; then log_result "host probe" PASS "data/host_probe.json"
   else log_result "host probe" FAIL "see the error above; the site still works"; fi

@@ -176,6 +176,9 @@ own_profile() { # name, program
   dir="${XDG_DATA_HOME:-$HOME/.local/share}/xlab/$1-$base"
   mkdir -p "$dir" || return 0
   if [ "$base" = firefox ]; then EXTRA=(--profile "$dir"); else EXTRA=("--user-data-dir=$dir"); fi
+  # Chromium can stop without a word. In a test, have it say why.
+  # Ref: https://www.chromium.org/for-testers/enable-logging/
+  case "${TESTING:-}$base" in 1chromium*|1google-chrome*|1brave*|1vivaldi*|1microsoft-edge*) EXTRA+=(--enable-logging=stderr --no-first-run) ;; esac
   if [ -n "${TESTING:-}" ]; then event INFO "$base is tested with an empty profile, so yours is not touched: $dir"
   else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
@@ -227,6 +230,15 @@ start_window() { # name
 
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
 
+ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
+  local how="stopped with code $1" why
+  if [ "$1" -gt 128 ]; then how="crashed (signal $(kill -l $(($1 - 128))))"; fi
+  why="$(grep -iE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$2" | tail -n 1 | cut -c1-200)"
+  if [ -n "$why" ]; then printf '%s: %s' "$how" "$why"
+  elif [ -s "$2" ]; then printf '%s before it showed a window' "$how"
+  else printf '%s before it showed a window, without a message' "$how"; fi
+}
+
 belongs() { # program, command that prints a WM_CLASS: is that window the program's?
   local base="${1##*/}" class; shift
   class="$("$@" 2>>"$DIR/tools.log" </dev/null | cut -d'"' -f2)"
@@ -245,6 +257,7 @@ run() { # name, program
   start_window "$name" || return 2
   before="$(windows_in "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   : > "$DIR/$name.exit"; SECONDS=0
+  local limit="${LIMIT:-60}" tell=15
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
@@ -253,11 +266,13 @@ run() { # name, program
     own_profile "$name" "$1"
     program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
     event INFO "starting in $name: $* ${EXTRA[*]}"
-    ( "${ENV[@]}" setsid "$@" "${EXTRA[@]}" >"$DIR/$name.log" 2>&1 </dev/null; echo $? > "$DIR/$name.exit" ) &
+    # All output goes to the file, so "xlab.sh ... | tee" ends when this script does, not with the program.
+    ( "${ENV[@]}" setsid "$@" "${EXTRA[@]}"; echo $? > "$DIR/$name.exit" ) >"$DIR/$name.log" 2>&1 </dev/null &
   fi
   # Success means that a window appeared, not that a process exists: launchers such as "code" exit at once.
-  for i in $(seq 1 60); do
-    sleep 0.7
+  for i in $(seq 1 999); do
+    [ "$SECONDS" -lt "$limit" ] || break
+    if [ "$SECONDS" -lt 10 ]; then sleep 0.7; else sleep 2; fi  # each look costs time that a slow program needs
     # Any event makes the window manager look again at windows it has not framed yet.
     inside "$name" xprop -root -f XLAB 32c -set XLAB "$i" || { event FAILURE "window $name was closed"; return 1; }
     t="$(titles "$name")"
@@ -286,20 +301,35 @@ run() { # name, program
         fi
       done < <(windows_in "$name")
     fi
-    [ $((i % 12)) -ne 0 ] || say "still waiting for ${label}: ${SECONDS} s"
+    if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for ${label}: ${SECONDS} s of ${limit}"; tell=$((SECONDS + 15)); fi
   done
-  if [ -n "$code" ] && [ "$code" != 0 ]; then event FAILURE "${1##*/} stopped with code $code before it showed a window"
+  if [ -n "$code" ] && [ "$code" != 0 ]; then sleep 0.5; event FAILURE "${1##*/} $(ending "$code" "$DIR/$name.log")"
   else event FAILURE "${label} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
   report
-  say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2
+  if [ -s "$DIR/$name.log" ]; then say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2; fi
   say "To try another program: xlab.sh apps"
   return 1
+}
+
+# Wait until the newest window looks the same three times in a row and no start-up picture is left,
+# for at most 45 s. Leaves its picture in FILE and prints how many colors it has.
+settle() { # name, file
+  local id look="" last="" same=0 found=0 until=$((SECONDS + 45))
+  while [ "$SECONDS" -lt "$until" ] && [ "$same" -lt 2 ]; do
+    sleep 1.5
+    id="$(windows_in "$1" | tail -n 1 | cut -d' ' -f1)"
+    [ -n "$id" ] && inside "$1" xwd -silent -id "$id" > "$2.new" 2>>"$DIR/tools.log" || continue
+    mv "$2.new" "$2"; look="$(python3 "$HERE/scripts/program_tests.py" look "$2")"; found="${look% *}"
+    if [ "$look" = "$last" ] && [ "$found" -gt 1 ] && ! inside "$1" xprop -id "$id" _NET_WM_WINDOW_TYPE 2>>"$DIR/tools.log" | grep -q SPLASH; then same=$((same + 1)); else same=0; fi
+    last="$look"
+  done
+  echo "$found"
 }
 
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took
+  local TESTING=1 LIMIT=120 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told
   if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --programs | head -n 6 | cut -f1); set -- "${words[@]}"; fi
   [ "$#" -gt 0 ] || { say "no graphical programs found in your menus; name some: xlab.sh test PROGRAM ..."; return 2; }
   start_window "$name" || return 2
@@ -309,22 +339,17 @@ try_all() { # programs
     case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac  # libreoffice --draw is not libreoffice
     say ""; say "--- $n of $#: $cmd"
     running "$name" || { event FAILURE "the test window was closed, so $(($# - n + 1)) programs were not tested"; return 1; }
-    : > "$shot"; found=0; took=0; OPENED_AFTER=0
+    : > "$shot"; found=0; took=0; told=""; OPENED_AFTER=0
     if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
-    elif ! run "$name" "${words[@]}"; then status=failed; text="$(tail -n 1 "$DIR/xlab.log" | cut -f3)"
+    elif ! run "$name" "${words[@]}"; then status=failed; told=1; text="$(tail -n 1 "$DIR/xlab.log" | cut -f3)"
     else
       status=opened; text="$(titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
-      for i in $(seq 1 20); do
-        id="$(windows_in "$name" | tail -n 1 | cut -d' ' -f1)"
-        inside "$name" xwd -silent -id "$id" > "$shot" 2>>"$DIR/tools.log" && found="$(python3 "$HERE/scripts/program_tests.py" colors "$shot")"
-        [ "$found" -le 1 ] || break
-        sleep 0.5
-      done
-      if [ "$found" -le 1 ]; then status=empty; text="its window stayed empty"
-      else sleep 2; inside "$name" xwd -silent -id "$id" > "$shot.new" 2>>"$DIR/tools.log" && mv "$shot.new" "$shot"; fi  # let it finish drawing
+      found="$(settle "$name" "$shot")"; text="$(titles "$name" | tail -n 1)"
+      if [ -z "$text" ]; then status=failed; text="its window closed again"
+      elif [ "$found" -le 1 ]; then status=empty; text="its window stayed empty"; fi
     fi
-    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" || say "this result was not saved"
-    if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ "$status" != failed ]; then event FAILURE "$label: $text"; fi  # run has logged "failed"
+    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" || say "this result was not saved"
+    if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
     report
     # Close its windows before the next one.
     for i in $(seq 1 10); do

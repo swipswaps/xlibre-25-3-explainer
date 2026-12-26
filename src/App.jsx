@@ -5,6 +5,7 @@ import * as L from './labs.js';
 const Buffers3D = lazy(() => import('./Buffers3D.jsx'));
 const API = 'http://127.0.0.1:8000';
 const NOTES_KEY = 'xlibre_25_3_checkpoints_v1';
+const PAGE_KEY = 'xlibre_25_3_local_page';
 const TOUR_KEY = 'xlibre_25_3_tour_v3';
 const WIKI = 'https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes';
 
@@ -389,7 +390,7 @@ function KmsLab({ done, record, cards, x }) {
 }
 
 // Your verdict on one program, saved as an ordinary note so that you can search for it later.
-function Verdict({ name, record }) {
+function Verdict({ name, record, said }) {
   const [asking, setAsking] = useState(false);
   const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -402,7 +403,7 @@ function Verdict({ name, record }) {
       </form>
     );
   }
-  return <span className="row">Does {name} work? <button type="button" className="small" disabled={busy} onClick={() => save('works')}>It works</button> <button type="button" className="small" disabled={busy} onClick={() => setAsking(true)}>It has a problem</button></span>;
+  return <span className="row">{said ? <>You said: <span className={said.works ? 'ok' : 'bad'}>{said.text}</span></> : `Does ${name} work?`} <button type="button" className="small" disabled={busy} onClick={() => save('works')}>It works</button> <button type="button" className="small" disabled={busy} onClick={() => setAsking(true)}>It has a problem</button></span>;
 }
 
 function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
@@ -413,6 +414,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const [several, setSeveral] = useState([]);
   const { windows = [], used = [], log = [], tests = [] } = probe?.xlab || {};
   const verdicts = L.verdicts(notes);
+  const again = tests.filter((t) => ['failed', 'empty'].includes(t.status)).map((t) => t.command || t.program);
   const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
   // scripts/xlab.sh reports what it opened; look every 3 s while this step is on screen.
   useEffect(() => {
@@ -441,10 +443,11 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       {use === 'many' && programs.length > 0 && <fieldset><legend>Programs to test ({several.length || 'the first 6'})</legend>
         <div className="row pick">{programs.map((p) => <label key={p.command} className="check"><input type="checkbox" checked={several.includes(p.command)}
           onChange={(e) => setSeveral(e.target.checked ? [...several, p.command] : several.filter((c) => c !== p.command))} />{p.name}</label>)}</div>
+        <p className="dim">Settings and log-out entries are left out, because they control your own desktop.</p>
       </fieldset>}
       <ol className="how">
         <li>{use === 'ssh' ? 'Paste this into a terminal on the other computer:' : `Paste this into a terminal${probe?.repo ? '' : ', in the repository folder'}:`}
-          <pre data-testid="use-command">{needs && !program.trim() ? 'Choose or type a program first.' : command}</pre>
+          <pre className="wrap" data-testid="use-command">{needs && !program.trim() ? 'Choose or type a program first.' : command}</pre>
           <Copy text={command} label="Copy command to run" /></li>
         {!built && <li>The first time, wait while it builds the 25.3.0 servers. That happens once and takes 2 to 20 minutes, depending on your connection.</li>}
         <li>What you should see: {L.USES[use].see}</li>
@@ -452,7 +455,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       <div data-testid="use-status" role="status">
         {windows.length > 0 ? <>
           <p className="ok">Running now on XLibre 25.3.0:</p>
-          <ul>{windows.map((w) => <li key={w.name}><strong>{w.name}</strong>: {w.title.replaceAll('|', ', ') || 'no program open'} <span className="dim">(display :{w.display})</span>{(w.program || w.title) && <Verdict key={w.program || w.title} name={w.program || w.title} record={record} />}</li>)}</ul>
+          <ul>{windows.map((w) => <li key={w.name}><strong>{w.name}</strong>: {w.title.replaceAll('|', ', ') || 'no program open'} <span className="dim">(display :{w.display})</span>{(w.program || w.title) && <Verdict key={w.program || w.title} name={w.program || w.title} record={record} said={verdicts.find((v) => v.name === (w.program || w.title))} />}</li>)}</ul>
           <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /></p>
         </> : <p className="dim">{online ? 'Nothing is running yet. This page notices within a few seconds when a window opens.' : 'With the backend connected, this page shows what is running.'}</p>}
       </div>
@@ -461,8 +464,9 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           {t.picture ? <img src={t.picture} alt={`${t.program} on XLibre 25.3.0`} /> : <div className="none">No picture</div>}
           <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
           <small>{t.text}</small>
-          {t.status === 'opened' && <Verdict name={t.program} record={record} />}
-        </li>)}</ul></div>}
+          {t.status === 'opened' && <Verdict name={t.program} record={record} said={verdicts.find((v) => v.name === t.program)} />}
+        </li>)}</ul>
+        {again.length > 0 && <p>To test the {again.length === 1 ? 'one' : again.length} that failed again: <Copy text={L.useCommands('many', '', probe || {}, again)} label="Copy command for the failed ones" /></p>}</div>}
       {verdicts.length > 0 && <div data-testid="use-verdicts"><p>Your results so far:</p>
         <ul>{verdicts.map((v) => <li key={v.name}><strong>{v.name}</strong> <span className={v.works ? 'ok' : 'bad'}>{v.text}</span> <span className="dim">{new Date(v.when).toLocaleDateString()}</span></li>)}</ul></div>}
       {log.length > 0 && <details open={log[log.length - 1][1] === 'FAILURE' || undefined}><summary>What happened, newest first</summary>
@@ -473,12 +477,26 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
           <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
-          <li>3D is drawn by the processor, so games and video are slow.</li>
+          <li>3D works (OpenGL 4.5) but is drawn by the processor, so Blender, games and video are slow.</li>
           {probe?.x?.present?.syncobj && <li>Explicit sync needs nothing from here: your own {probe.x.vendor} {release(probe.x)} already offers it to programs.</li>}
           <li>Xnamespace is not used, because GTK programs crash in it on 25.3.0. Xmodesetting takes over the whole display, so it needs 25.3 installed.</li>
         </ul>
       </details>
     </>
+  );
+}
+
+// Shown while the site cannot reach this computer. The address was saved the last time it could.
+function Blocked() {
+  const local = load(PAGE_KEY, '');
+  if (LOCAL) return null;
+  return (
+    <div data-testid="blocked"><p>If the backend is running, something in this browser stops the request:</p>
+      <ul>
+        <li>The browser asks before a site may reach your computer. Choose Allow.</li>
+        <li>An ad blocker can stop it too. In uBlock Origin that is the filter list “Block Outsider Intrusion into LAN”. Turn uBlock off for this site, then press Connect.</li>
+        <li>Or use your local copy, which is never blocked: {/^http:\/\/127\.0\.0\.1:\d+\/$/.test(local) ? <a href={local}>{local}</a> : <><code>docker compose port frontend 80</code> prints its address.</>}</li>
+      </ul></div>
   );
 }
 
@@ -490,8 +508,8 @@ function BackendStep({ backend, probe, connect }) {
       <pre>{commands}</pre>
       <div className="row"><Copy text={commands} label="Copy commands" /><button type="button" onClick={connect}>Connect now</button></div>
       <p className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'Connected.' : `Not connected${backend.error ? `: ${backend.error}` : ''}.`}</p>
-      {!backend.online && !LOCAL && <p>Firefox and Chrome ask before a site may reach your own computer. Choose Allow. Your local copy never needs to ask; <code>docker compose port frontend 80</code> prints its address.</p>}
-      {probe && <pre data-testid="probe">{JSON.stringify(probe, null, 2)}</pre>}
+      {!backend.online && <Blocked />}
+      {probe && <pre data-testid="probe">{JSON.stringify(probe, (k, v) => (k === 'picture' && v ? `${v.length} characters` : v), 2)}</pre>}
     </>
   );
 }
@@ -601,6 +619,7 @@ export default function App() {
       mark('backend.online');
       try {
         const host = await api('/api/host/probe');
+        if (host.page) store(PAGE_KEY, host.page);
         if (host.probed_at) { setProbe(host); mark('backend.probe'); }
       } catch (e) { setBackend((b) => ({ ...b, error: e.message })); } // the probe is optional
     } catch (e) {
@@ -743,7 +762,7 @@ button{cursor:pointer}button:hover{background:#334155}button:disabled{opacity:.6
 nav{display:flex;flex-wrap:wrap;gap:.5rem}nav [aria-current],.primary{background:#0369a1;border-color:#38bdf8}
 form{display:flex;gap:.5rem;margin:.6rem 0}form input{flex:1;min-width:0}
 pre{background:#0b101b;border-radius:6px;padding:.8rem;overflow:auto;max-height:320px;font-size:.85rem}
-table{width:100%;border-collapse:collapse;margin:.8rem 0;font-size:.9rem;display:block;overflow-x:auto}
+pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;margin:.8rem 0;font-size:.9rem;display:block;overflow-x:auto}
 th,td{text-align:left;padding:.4rem .6rem .4rem 0;border-bottom:1px solid #334155;vertical-align:top}
 svg{width:100%;height:auto;color:#cbd5e1}svg text{fill:#cbd5e1;font-size:12px}
 canvas{max-width:100%;border-radius:4px;image-rendering:pixelated}figure{margin:0}figcaption,.dim,small{color:#a3b1c6;font-size:.88rem}

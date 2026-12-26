@@ -1,0 +1,7 @@
+# Used by scripts/ship.sh: the page container shows the dist/ folder that was just built and tested,
+# so a change to the page needs no new image. "docker compose up -d --build" does not use this file.
+# Ref: https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/
+services:
+  frontend:
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro

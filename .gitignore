@@ -9,7 +9,8 @@ backend/__pycache__/
 *.log
 data/host_probe.json*
 data/program_tests.json*
-data/backend.built
+data/*.built
+data/page.port
 __pycache__/
 test-results/
 playwright-report/

@@ -165,6 +165,9 @@ def programs():
             words = [w for w in shlex.split(entry.get("Exec", "")) if not w.startswith("%")]
         except (OSError, KeyError, ValueError, configparser.Error):
             continue
+        # Settings, log-out and panel entries act on your own desktop. They mean nothing in another window.
+        if "Settings" in entry.get("Categories", "") or entry.get("OnlyShowIn"):
+            continue
         hidden = any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden", "Terminal"))
         # Large programs start slowly and often hand over to an open copy, so they are not the first choice.
         # Flatpak and env wrappers are left out: they have not been tested with xlab.sh.
@@ -174,13 +177,16 @@ def programs():
             continue
         kinds = entry.get("Categories", "").split(";")
         rank = next((i for i, k in enumerate(KINDS) if k in kinds), len(KINDS))
-        if {"Development", "IDE", "Office"} & set(kinds):
+        if {"Development", "IDE", "Office", "3DGraphics"} & set(kinds):
             rank += 10
-        if "Settings" in kinds or "System" in kinds and rank > 3:
+        if "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
         found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command))
-    return [{"name": n, "command": c} for _, n, c in sorted(found.values())]
+    first = {}  # two entries may start the same program
+    for _, name, command in sorted(found.values()):
+        first.setdefault(command, name)
+    return [{"name": n, "command": c} for c, n in first.items()]
 
 
 def in_use(number):
@@ -244,7 +250,7 @@ def main():
     cards = [c for c in sorted(pathlib.Path("/sys/class/drm").glob("card*")) if c.name[4:].isdigit()]
     result = {"probed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "kernel": os.uname().release, "cards": [probe_card(c) for c in cards], "x": probe_x(),
-              "programs": programs(), "xlab": probe_xlab(), "repo": str(REPO), "login": f"{getpass.getuser()}@{address()}"}
+              "programs": programs(), "xlab": probe_xlab(), "repo": str(REPO), "page": f"http://127.0.0.1:{port}/" if (port := read(REPO / "data/page.port")) else "", "login": f"{getpass.getuser()}@{address()}"}
     # Over ssh there is no DISPLAY. Keep what is known about the desktop instead of erasing it.
     if not result["x"]["display"] and target.exists():
         try:

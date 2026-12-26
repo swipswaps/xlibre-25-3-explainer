@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Results of `scripts/xlab.sh test`, kept in data/program_tests.json (ignored by git).
 
-  program_tests.py colors FILE                             how many colors a window picture has
-  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE   keep one result, with a small picture
+  program_tests.py look FILE                               number of colors, and a short name for the picture
+  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND   keep one result, with a small picture
 
 FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
 Ref: https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/include/X11/XWDFile.h
@@ -81,9 +81,9 @@ def load():
         return []
 
 
-def save(program, status, seconds, text, path):
+def save(program, status, seconds, text, path, command):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "when": now, "picture": thumbnail(path)}
+    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "when": now, "picture": thumbnail(path)}
     body = json.dumps(([new] + [r for r in load() if r["program"] != program])[:KEEP])
     STORE.parent.mkdir(exist_ok=True)
     part = STORE.with_name(f"{STORE.name}.{os.getpid()}")
@@ -94,9 +94,9 @@ def save(program, status, seconds, text, path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["colors"] and len(sys.argv) == 3:
-        print(colors(sys.argv[2]))
-    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 7:
+    if sys.argv[1:2] == ["look"] and len(sys.argv) == 3:
+        print(colors(sys.argv[2]), zlib.crc32(pathlib.Path(sys.argv[2]).read_bytes()))
+    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 8:
         save(*sys.argv[2:])
     else:
         raise SystemExit(__doc__)

@@ -1,5 +1,5 @@
 # XLibre 25.3.0 Xvfb and Xsixel, built from the release tag, in a container.
-# Your desktop's X server is not touched. Build once (a few minutes), then use it from the labs:
+# Your desktop's X server is not touched. Build once (2 to 20 minutes), then use it from the labs:
 #   docker build -t xlibre-lab lab
 #   docker run --rm -i xlibre-lab < your_test.sh      (Xnamespace lab)
 #   docker run --rm -it xlibre-lab xsixel-demo        (Xsixel lab, from a SIXEL terminal)
@@ -15,10 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN git init -q /src && cd /src \
  && git fetch -q --depth 1 https://github.com/X11Libre/xserver b8d1e1174d00f99c01db89e16a464c9928fec558 \
  && git checkout -q FETCH_HEAD
+# OpenGL, so that programs such as Blender can start. A step of its own keeps the downloads above.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libdrm-dev libgl-dev libxcb-glx0-dev mesa-common-dev
 RUN cd /src && meson setup /build --prefix=/opt/xlibre --buildtype=release \
       -Dxkb_bin_dir=/usr/bin -Dxkb_dir=/usr/share/X11/xkb -Dxkb_output_dir=/tmp \
       -Dxorg=false -Dxvfb=true -Dxsixel=true -Dxnest=false -Dxephyr=true \
-      -Dglamor=false -Dglx=false -Ddri1=false -Ddri2=false -Ddri3=false -Ddrm=false \
+      -Dglamor=false -Dglx=true -Dglx_dri=true -Ddri1=false -Ddri2=false -Ddri3=false -Ddrm=false \
       -Dudev=false -Dudev_kms=false -Dsystemd_logind=false -Dsystemd_notify=false -Dhal=false \
       -Dnamespace=true -Dtests=false -Ddocs=false -Ddevel-docs=false \
  && ninja -C /build install
@@ -29,6 +32,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libx11-xcb1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
       libxcb-shape0 libxcb-shm0 libxcb-util1 libxcb-xkb1 libxcb-xv0 openbox \
       x11-apps x11-utils x11-xkb-utils xauth xfonts-base xinit xkb-data xterm \
+ && rm -rf /var/lib/apt/lists/*
+# Mesa draws OpenGL with the processor here; the graphics card is not used.
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libgl1-mesa-dri libxcb-glx0 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/xlibre /opt/xlibre
 ENV PATH=/opt/xlibre/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp
