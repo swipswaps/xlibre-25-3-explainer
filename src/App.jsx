@@ -24,6 +24,22 @@ const STEPS = [
     tasks: { save: 'Save a note', search: 'Search for it' } }
 ];
 
+// "Show me" points at the control that completes a task. Values are the control's label or text.
+const SHOW = {
+  'sync.bad': 'Synchronization', 'sync.good': 'Synchronization', 'sixel.patch': 'What changed on screen', 'sixel.take': 'Download .six file',
+  'ns.deny': 'A client in', 'ns.root': 'A client in', 'ns.conf': 'Copy test', 'kms.rotate': 'Rotation', 'kms.cmd': 'Copy command',
+  'backend.online': 'Connect now', 'backend.probe': 'Copy commands', 'notes.save': 'Note', 'notes.search': 'Search notes'
+};
+const show = (key) => {
+  const el = [...document.querySelectorAll('section button, section select, section input')].find((e) => (e.getAttribute('aria-label') || e.textContent) === SHOW[key]);
+  if (!el) return;
+  document.querySelectorAll('.here').forEach((old) => old.classList.remove('here'));
+  el.scrollIntoView({ block: 'center' });
+  el.focus();
+  el.classList.add('here');
+  setTimeout(() => el.classList.remove('here'), 4000);
+};
+
 const SOURCES = [
   ['25.3 changes', WIKI, 'We released 25.3.0 on 2026-12-21 as the first beta of the 25.3 series.'],
   ['Explicit sync source', `${L.TAG}Xext/present/present_execute.c`, 'Defer execution of explicitly synchronized presents until the acquire point has signalled.'],
@@ -74,6 +90,14 @@ const release = (x) => {
   return x.vendor === 'XLibre' && m ? m.slice(1).map(Number).join('.') : x.release;
 };
 const unsent = (n) => n.pending || n.id > 1e12;
+// Names written by this repository's own scripts/exp*.sh, profile, nocow and self-check runs.
+const isTestNote = (n) => /^((exp\d|nocow|profile|selfcheck)[\w-]*-\d+(-\d+)?|warmup(-[\w-]+)?|(selfcheck|apicheck|e2e|offline) \d{13,})$/.test(n.note);
+
+function Save({ onSave }) {
+  const [state, setState] = useState('Save result');
+  const save = async () => { setState('Saving'); await onSave(); setState('Saved, see step 6'); setTimeout(() => setState('Save result'), 2500); };
+  return <button type="button" onClick={save} disabled={state === 'Saving'}>{state}</button>;
+}
 
 function Copy({ text, label = 'Copy', onDone }) {
   const [state, setState] = useState(label);
@@ -117,7 +141,7 @@ function Timeline({ sim, buffers, time }) {
   return <svg ref={ref} role="img" aria-label="Render and scanout timeline" />;
 }
 
-function SyncLab({ done, record, card }) {
+function SyncLab({ done, record, card, x }) {
   const [mode, setMode] = useState('fenced');
   const [gpuMs, setGpuMs] = useState(22);
   const [buffers, setBuffers] = useState(3);
@@ -137,7 +161,7 @@ function SyncLab({ done, record, card }) {
     const id = setInterval(() => setTime((t) => (t >= end ? 0 : t + 2)), 40);
     return () => clearInterval(id);
   }, [playing, end]);
-  const support = L.explicitSyncSupport(card);
+  const support = L.explicitSyncSupport(card, x);
   const verdict = L.validateSynced(points);
   const ok = !sim.incomplete && !sim.overwrite;
   return (
@@ -169,8 +193,8 @@ function SyncLab({ done, record, card }) {
         </div>
         <p className={verdict === 'Success' ? 'ok' : 'bad'}>{verdict}</p>
       </details>
-      <p>Your card: <strong>{card ? support.text : 'not detected yet. Step 5, Backend, finds it.'}</strong></p>
-      <button type="button" onClick={() => record(`Explicit Sync: mode=${mode} gpu=${gpuMs}ms buffers=${buffers} incomplete=${sim.incomplete} overwritten=${sim.overwrite}`)}>Save result</button>
+      <p data-testid="sync-host">Explicit sync on your computer: <strong>{card || x?.present ? support.text : 'not checked yet. Step 5, Backend, checks it'}</strong>.</p>
+      <Save onSave={() => record(`Explicit Sync: mode=${mode} gpu=${gpuMs}ms buffers=${buffers} incomplete=${sim.incomplete} overwritten=${sim.overwrite}`)} />
     </>
   );
 }
@@ -246,9 +270,14 @@ function SixelLab({ done, record }) {
       <div className="row">
         <button type="button" onClick={download}>Download .six file</button>
         <Copy text={`printf '%b' '${frame.sixel.replaceAll('\x1b\\', '\\033\\\\').replaceAll('\x1b', '\\033')}\\n'`} label="Copy as a printf command" onDone={() => done('take')} />
-        <button type="button" onClick={() => record(`Xsixel: ${kind} plus=${plus} bytes=${bytes} link=${mbps}Mbit/s rtt=${rtt}ms`)}>Save result</button>
+        <Save onSave={() => record(`Xsixel: ${kind} plus=${plus} bytes=${bytes} link=${mbps}Mbit/s rtt=${rtt}ms`)} />
       </div>
       <p className="dim">In a SIXEL terminal, for example <code>xterm -ti vt340</code>, run <code>{cat}</code>. The file is always plain SIXEL.</p>
+      <details><summary>Run the real Xsixel 25.3.0</summary>
+        <p>Run these in the repository folder, from a SIXEL terminal. The first build takes a few minutes. You get an X11 window drawn inside your terminal; type <code>exit</code> to leave.</p>
+        <pre>{L.XSIXEL_DEMO}</pre>
+        <Copy text={L.XSIXEL_DEMO} label="Copy Xsixel commands" />
+      </details>
     </>
   );
 }
@@ -266,7 +295,8 @@ function NamespaceLab({ done, record }) {
     if (denied) done('deny');
     if (denied && from === 'root') done('root');
   }, [denied, from, done]);
-  const commands = L.namespaceCommands(table, cookies);
+  const [where, setWhere] = useState('docker');
+  const commands = L.namespaceCommands(table, cookies, where);
   const flag = (ns, key) => (
     <input type="checkbox" aria-label={`${ns} ${key}`} disabled={table[ns].builtin} checked={table[ns][key]}
       onChange={(e) => setTable({ ...table, [ns]: { ...table[ns], [key]: e.target.checked } })} />
@@ -292,17 +322,21 @@ function NamespaceLab({ done, record }) {
             <td>{['X-NAMESPACE', 'RECORD', 'XTEST', 'SHAPE', 'XInputExtension'].filter((e) => L.checkExtension(e, n, table)).join(', ') || 'none of the restricted ones'}</td></tr>))}</tbody>
       </table>
       <p>This isolates X11 clients from each other. It does not restrict files, network or processes, and its management protocol <a href={WIKI} target="_blank" rel="noreferrer">is still a draft</a>.</p>
-      <details open><summary>Test it on a real server</summary><pre>{commands}</pre></details>
+      <details open><summary>Test it on a real 25.3.0 server</summary>
+        <Choice label="Run it in" value={where} onChange={setWhere} options={{ docker: 'Docker (works with any X server)', host: 'This computer (needs XLibre 25.3 Xvfb)' }} />
+        {where === 'docker' && <p>Run this in the repository folder. The first build takes a few minutes.</p>}
+        <pre data-testid="ns-commands">{commands}</pre>
+      </details>
       <p className="dim">It prints how many restricted extensions each namespace sees: 3 for root, 0 for the others unless you grant superpower. The keys were made in your browser just now.</p>
       <div className="row">
         <Copy text={`${commands}\n`} label="Copy test" onDone={() => done('conf')} />
-        <button type="button" onClick={() => record(`Xnamespace: ${from} to ${to}: ${results.map(([op, r]) => `${op}=${r.allowed ? 'yes' : 'no'}`).join(' ')}`)}>Save result</button>
+        <Save onSave={() => record(`Xnamespace: ${from} to ${to}: ${results.map(([op, r]) => `${op}=${r.allowed ? 'yes' : 'no'}`).join(' ')}`)} />
       </div>
     </>
   );
 }
 
-function KmsLab({ done, record, cards }) {
+function KmsLab({ done, record, cards, x }) {
   const [node, setNode] = useState('');
   const [glamor, setGlamor] = useState(true);
   const [shadow, setShadow] = useState(true);
@@ -322,10 +356,11 @@ function KmsLab({ done, record, cards }) {
       </div>
       <ul>{plan.facts.map(([ok, text]) => <li key={text} className={ok ? '' : 'warn'}>{text}</li>)}</ul>
       <pre data-testid="kms-command">{plan.command}</pre>
+      {x && !x.binaries?.Xmodesetting && <p className="warn" data-testid="kms-missing">Xmodesetting is not installed on this computer{x.vendor ? `, which runs ${x.vendor} ${release(x)}` : ''}. It is new in 25.3, so the command fails until you install that version.</p>}
       <p className="warn">Run this from a text console (Ctrl+Alt+F3), not inside your desktop. It takes over the display.</p>
       <div className="row">
         <Copy text={plan.command} label="Copy command" onDone={() => done('cmd')} />
-        <button type="button" onClick={() => record(`Xmodesetting: driver=${card?.driver || 'unknown'} ${plan.command}`)}>Save result</button>
+        <Save onSave={() => record(`Xmodesetting: driver=${card?.driver || 'unknown'} ${plan.command}`)} />
       </div>
     </>
   );
@@ -345,13 +380,38 @@ function BackendStep({ backend, probe, connect }) {
   );
 }
 
-function NotesStep({ notes, online, record, done, saving }) {
+function NotesStep({ notes, online, record, remove, done, saving }) {
   const latest = useRef(null);
   latest.current = { notes, online };
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [found, setFound] = useState(null);
-  const save = async (e) => { e.preventDefault(); if (text.trim()) { await record(text.trim()); setText(''); } };
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState('');
+  const writing = useRef(false);
+  const listed = found ? found.items : notes;
+  const junk = notes.filter(isTestNote);
+  const erase = async (items, question) => {
+    if (!window.confirm(`${question} This cannot be undone.`)) return;
+    try {
+      for (const [i, n] of items.entries()) {
+        setBusy(`Deleting ${i + 1} of ${items.length}.`);
+        await remove(n);
+        setFound((f) => f && { ...f, items: f.items.filter((k) => k.id !== n.id) });
+      }
+      setBusy('');
+    } catch (e) { setBusy(`Stopped: ${e.message}`); }
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || writing.current) return; // a second click during a slow save would store the note twice
+    writing.current = true;
+    setBusy('Saving.');
+    await record(text.trim());
+    setText('');
+    setBusy('');
+    writing.current = false;
+  };
   const search = async (e) => {
     e.preventDefault();
     const q = query.trim();
@@ -369,7 +429,13 @@ function NotesStep({ notes, online, record, done, saving }) {
       <form onSubmit={save}><input aria-label="Note" maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you find?" /><button type="submit">Save note</button></form>
       <form onSubmit={search}><input aria-label="Search notes" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes" /><button type="submit">Search</button></form>
       <p className="dim" data-testid="notes-status">{found ? `${found.items.length} found, searched with ${found.mode}.` : `${notes.length} saved ${online ? 'in SQLite' : 'in this browser. They are sent to SQLite when the backend connects'}.`}</p>
-      <ul className="notes">{(found ? found.items : notes).slice(0, 20).map((n) => <li key={n.id}>{n.note}<small>{n.created_at}{unsent(n) ? ', not sent yet' : ''}</small></li>)}</ul>
+      {busy && <p className="warn" role="status">{busy}</p>}
+      {junk.length > 0 && !busy && <p>{junk.length} of these were left by this project's own tests. <button type="button" className="small" onClick={() => erase(junk, `Delete ${junk.length} test notes?`)}>Delete test notes</button></p>}
+      <ul className="notes">{(all ? listed : listed.slice(0, 20)).map((n) => (
+        <li key={n.id}><button type="button" className="small" aria-label={`Delete note: ${n.note}`} onClick={() => erase([n], `Delete "${n.note.slice(0, 60)}"?`)}>Delete</button>
+          {n.note}<small>{new Date(n.created_at).toLocaleString()}{unsent(n) ? ', not sent yet' : ''}</small></li>))}
+      </ul>
+      {listed.length > 20 && <button type="button" onClick={() => setAll(!all)}>{all ? 'Show the newest 20' : `Show all ${listed.length}`}</button>}
     </>
   );
 }
@@ -406,14 +472,14 @@ export default function App() {
       const health = await api('/api/health', asking.current ? { timeout: 300000, cancel: asking.current.signal } : {});
       asking.current = null;
       // Send notes written offline before reading the server list, so none are lost.
-      const { items: known } = await api('/api/checkpoints');
+      const { items: known } = await api('/api/checkpoints?limit=500');
       const has = (n) => known.some((k) => k.note === n.note && Math.abs(Date.parse(k.created_at) - Date.parse(n.created_at)) < 120000);
       for (const n of load(NOTES_KEY, []).filter(unsent).reverse()) {
         if (!has(n)) await postNote(n.note);
         store(NOTES_KEY, load(NOTES_KEY, []).filter((x) => x.id !== n.id));
         setNotes((prev) => prev.filter((x) => x.id !== n.id));
       }
-      const { items } = await api('/api/checkpoints');
+      const { items } = await api('/api/checkpoints?limit=500');
       setNotes((prev) => [...prev.filter(unsent), ...items]); // keep one written during this sync
       setBackend({ ...health, online: true, phase: 'online', tries: 0 });
       mark('backend.online');
@@ -449,6 +515,10 @@ export default function App() {
     if (backend.online) try { item = await postNote(note); } catch (e) { setBackend({ online: false, phase: 'offline', retry: true, tries: 0, error: e.message }); }
     setNotes((prev) => [item, ...prev]);
     mark('notes.save');
+  };
+  const remove = async (n) => {
+    if (!unsent(n)) await api(`/api/checkpoints/${n.id}`, { method: 'DELETE', timeout: 15000 });
+    setNotes((prev) => prev.filter((k) => k.id !== n.id));
   };
   const record = (note) => { saving.current = saveNote(note); return saving.current; };
 
@@ -489,7 +559,10 @@ export default function App() {
   const taskDone = (s, t) => Boolean(tour.done[`${s.id}.${t}`]);
   const stepDone = (s) => Object.keys(s.tasks).every((t) => taskDone(s, t));
   const finished = STEPS.filter(stepDone).length;
-  const next = STEPS.findIndex((s, i) => i > tour.step && !stepDone(s));
+  // After the last step, go back to whatever was skipped.
+  const after = STEPS.findIndex((s, i) => i > tour.step && !stepDone(s));
+  const next = after >= 0 ? after : STEPS.findIndex((s, i) => i !== tour.step && !stepDone(s));
+  const todo = Object.keys(step.tasks).find((t) => !taskDone(step, t));
   const cards = probe?.cards || [];
   const goTo = (i) => setTour((t) => ({ ...t, step: i }));
   return (
@@ -510,16 +583,16 @@ export default function App() {
       <section>
         <h2>{step.title}</h2>
         <p>{step.goal}</p>
-        <ul className="tasks">{Object.entries(step.tasks).map(([t, label]) => <li key={t} className={taskDone(step, t) ? 'ok' : ''}>{taskDone(step, t) ? '✓' : '○'} {label}</li>)}</ul>
-        {step.id === 'sync' && <SyncLab done={done} record={record} card={cards[0]} />}
+        <ul className="tasks">{Object.entries(step.tasks).map(([t, label]) => <li key={t} className={taskDone(step, t) ? 'ok' : ''}>{taskDone(step, t) ? '✓' : '○'} {label}{t === todo && <> <button type="button" className="small" onClick={() => show(`${step.id}.${t}`)}>Show me</button></>}</li>)}</ul>
+        {step.id === 'sync' && <SyncLab done={done} record={record} card={cards[0]} x={probe?.x} />}
         {step.id === 'sixel' && <SixelLab done={done} record={record} />}
         {step.id === 'ns' && <NamespaceLab done={done} record={record} />}
-        {step.id === 'kms' && <KmsLab done={done} record={record} cards={cards} />}
+        {step.id === 'kms' && <KmsLab done={done} record={record} cards={cards} x={probe?.x} />}
         {step.id === 'backend' && <BackendStep backend={backend} probe={probe} connect={connect} />}
-        {step.id === 'notes' && <NotesStep notes={notes} online={backend.online} record={record} done={done} saving={saving} />}
+        {step.id === 'notes' && <NotesStep notes={notes} online={backend.online} record={record} remove={remove} done={done} saving={saving} />}
         <div className="row end">
-          <span>{finished} of {STEPS.length} steps complete</span>
-          {next > 0 && <button type="button" className="primary" onClick={() => goTo(next)}>{stepDone(step) ? 'Next' : 'Skip to'}: {STEPS[next].title}</button>}
+          <span>{finished === STEPS.length ? 'All six steps complete' : `${finished} of ${STEPS.length} steps complete`}</span>
+          {next >= 0 && <button type="button" className="primary" onClick={() => goTo(next)}>{next < tour.step ? 'Go back to' : stepDone(step) ? 'Next' : 'Skip to'}: {STEPS[next].title}</button>}
           <button type="button" onClick={() => setTour({ step: 0, done: {} })}>Start over</button>
         </div>
       </section>
@@ -544,7 +617,7 @@ label{display:grid;gap:.25rem;font-size:.92rem}.check{display:flex;align-items:c
 button,select,input{font:inherit;color:#e2e8f0;background:#1e293b;border:1px solid #64748b;border-radius:6px;padding:.4rem .7rem}
 input[type=range]{padding:0;width:190px;accent-color:#38bdf8}input[type=checkbox]{width:1.1rem;height:1.1rem;accent-color:#38bdf8}
 button{cursor:pointer}button:hover{background:#334155}button:disabled{opacity:.6;cursor:default}
-:focus-visible{outline:2px solid #fbbf24;outline-offset:2px}
+:focus-visible,.here{outline:2px solid #fbbf24;outline-offset:2px}.here{outline-width:4px}.small{padding:.1rem .5rem;font-size:.82rem}.notes .small{float:right}
 nav{display:flex;flex-wrap:wrap;gap:.5rem}nav [aria-current],.primary{background:#0369a1;border-color:#38bdf8}
 form{display:flex;gap:.5rem;margin:.6rem 0}form input{flex:1;min-width:0}
 pre{background:#0b101b;border-radius:6px;padding:.8rem;overflow:auto;max-height:320px;font-size:.85rem}

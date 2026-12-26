@@ -1,0 +1,10 @@
+# The page image needs only the source. Without this file the build copied 87 MB,
+# including node_modules, .git and your notes database.
+# Ref: https://docs.docker.com/build/concepts/context/#dockerignore-files
+*
+!src
+!index.html
+!nginx.conf
+!package.json
+!package-lock.json
+!vite.config.js

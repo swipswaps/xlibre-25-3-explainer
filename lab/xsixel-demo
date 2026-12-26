@@ -1,0 +1,7 @@
+#!/bin/bash
+# Run the real Xsixel 25.3.0 with one xterm inside it. Your own terminal must support SIXEL.
+# Ref: https://github.com/X11Libre/xserver/blob/xlibre-xserver-25.3.0/hw/xsixel/README.md
+export XAUTHORITY=/tmp/.Xauthority
+touch "$XAUTHORITY"; xauth add :90 . "$(mcookie)"
+(sleep 2; DISPLAY=:90 exec xterm -geometry 60x16+0+0 -e "${1:-bash}") >/tmp/client.log 2>&1 &
+exec Xsixel :90 -nolisten tcp -auth "$XAUTHORITY" -terminate

@@ -267,17 +267,21 @@ export function namespaceConfig(table, cookies) {
   return `${lines.join('\n')}\n`;
 }
 
-export function namespaceCommands(table, cookies) {
+// The lab container (lab/Dockerfile) is the 25.3.0 tag, so this works whatever X server you run.
+export const LAB_BUILD = 'docker build -t xlibre-lab lab';
+export const XSIXEL_DEMO = `${LAB_BUILD}\ndocker run --rm -it --network none xlibre-lab xsixel-demo`;
+export function namespaceCommands(table, cookies, where = 'host') {
   const names = Object.keys(table);
-  return [
+  const body = [
     'umask 077; mkdir -p ~/xns && cd ~/xns',
     "cat > ns.conf <<'NS'", namespaceConfig(table, cookies).trimEnd(), 'NS',
     ...names.map((n) => `touch ${n}.xauth; xauth -f ${n}.xauth add :77 . ${cookies[n]}`),
-    '# Needs an XLibre 25.3 Xvfb. It is off-screen, so your desktop is not touched.',
+    '# Xvfb draws off-screen, so your desktop is not touched. It must be XLibre 25.3.',
     'Xvfb :77 -screen 0 800x600x24 -nolisten tcp -namespace ns.conf & sleep 2',
     ...names.map((n) => `printf '%s: ' ${n}; XAUTHORITY=$PWD/${n}.xauth xdpyinfo -display :77 | grep -c -E 'X-NAMESPACE|XTEST|RECORD'`),
     'kill %1'
   ].join('\n');
+  return where === 'docker' ? `${LAB_BUILD}\ndocker run --rm -i --network none xlibre-lab <<'LAB'\n${body}\nLAB` : body;
 }
 
 // ----------------------------------------------------------------- Xmodesetting
@@ -303,7 +307,14 @@ export function planXmodesetting({ node, dumb, glamor, rotation, shadow }) {
 }
 
 // Same three tests, in the same order, as glamor_egl_syncobj_supported() in glamor/glamor_egl.c.
-export function explicitSyncSupport(card) {
+// The X server's own answer wins: PresentCapabilitySyncobj, read by scripts/host_probe.py.
+// Ref: Xext/present/present_scmd.c, present_scmd_query_capabilities()
+export function explicitSyncSupport(card, x) {
+  if (x?.present) {
+    const says = `your running X server ${x.present.syncobj ? 'offers' : 'does not offer'} it (Present ${x.present.version})`;
+    if (!x.present.syncobj && card?.timeline && card?.eventfd) return { ok: false, text: `${says}, although the kernel side is ready` };
+    return { ok: x.present.syncobj, text: says };
+  }
   if (!card || !card.opened) return { ok: null, text: 'Run the host probe to find out.' };
   if (!card.timeline) return { ok: false, text: 'disabled (no timeline syncobjs)' };
   if (!card.eventfd) return { ok: false, text: 'disabled (no syncobj eventfd)' };

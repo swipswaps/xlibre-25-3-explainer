@@ -61,7 +61,49 @@ test('local: full tour, notes and self-check against the backend', async ({ page
   await expect(page.getByTestId('notes-status')).toHaveText('1 found, searched with fts5.');
   await page.getByRole('button', { name: 'Run self-check' }).click();
   await expect(page.getByText('OK', { exact: true })).toHaveCount(5);
+  await step(page, 'Record and search');
+  page.on('dialog', (d) => d.accept());
+  await page.getByLabel(`Delete note: ${note}`).click();
+  await expect(page.getByLabel(`Delete note: ${note}`)).toHaveCount(0);
+  const left = await (await page.request.get(`http://127.0.0.1:8000/api/search?q=${encodeURIComponent(note)}`)).json();
+  expect(left.items).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('local: the page leads you through every task', async ({ page, context }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page, LOCAL_URL);
+  await expect(page.getByTestId('status')).toContainText('Backend: connected');
+  const showMe = async (label: string) => {
+    await page.getByRole('button', { name: 'Show me' }).click();
+    await expect(page.locator('.here')).toBeFocused();
+    expect(await page.locator('.here').evaluate((e) => e.getAttribute('aria-label') || e.textContent)).toBe(label);
+    return page.locator('.here');
+  };
+  // Start at the end, as someone who skipped everything: the page must lead back.
+  await step(page, 'Record and search');
+  const note = `e2e ${Date.now()}`;
+  await (await showMe('Note')).fill(note);
+  await page.getByRole('button', { name: 'Save note' }).dblclick(); // a slow save must not be sent twice
+  await expect(page.locator('.tasks li').first()).toContainText('✓'); // saving takes time on a real disk
+  await (await showMe('Search notes')).fill(note);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByTestId('notes-status')).toHaveText('1 found, searched with fts5.');
+  await page.getByRole('button', { name: 'Go back to: Explicit Sync' }).click();
+  await (await showMe('Synchronization')).selectOption('unfenced');
+  await page.getByLabel('Synchronization').selectOption('explicit');
+  await page.getByRole('button', { name: 'Next: Xsixel' }).click();
+  await (await showMe('What changed on screen')).selectOption('caret');
+  await (await showMe('Download .six file')).click();
+  await page.getByRole('button', { name: 'Next: Xnamespace' }).click();
+  await (await showMe('A client in')).selectOption('root');
+  await (await showMe('Copy test')).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('docker run');
+  await page.getByRole('button', { name: 'Next: Xmodesetting' }).click();
+  await (await showMe('Rotation')).selectOption('90');
+  await (await showMe('Copy command')).click();
+  await expect(page.getByText('All six steps complete')).toBeVisible();
 });
 
 test('local: notes written offline reach the backend later', async ({ page }) => {
@@ -93,7 +135,7 @@ test('GitHub Pages: a slow answer to the permission prompt still connects', asyn
   const reply = (body: object) => ({ json: body, headers: { 'access-control-allow-origin': '*' } });
   await page.route('http://127.0.0.1:8000/**', async (r) => {
     if (r.request().url().endsWith('/api/health')) await new Promise((ok) => { setTimeout(ok, 10000); });
-    await r.fulfill(reply(r.request().url().endsWith('/api/checkpoints') ? { items: [] } : {}));
+    await r.fulfill(reply(r.request().url().includes('/api/checkpoints') ? { items: [] } : {}));
   });
   await open(page, PAGES_URL);
   await expect(page.getByTestId('status')).toContainText('choose Allow');

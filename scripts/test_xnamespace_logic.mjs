@@ -71,4 +71,9 @@ test('generated ns.conf and Xmodesetting command', () => {
   const plan = L.planXmodesetting({ node: '/dev/dri/card1', dumb: true, glamor: true, shadow: true, rotation: 90 });
   assert.equal(plan.command, 'xinit -- /usr/bin/Xmodesetting :1 -dev /dev/dri/card1 -notile -screen 0x0@90');
   assert.equal(L.explicitSyncSupport({ opened: true, timeline: true, eventfd: false }).text, 'disabled (no syncobj eventfd)');
+  const ready = { opened: true, timeline: true, eventfd: true };
+  assert.match(L.explicitSyncSupport(ready, { present: { version: '1.4', syncobj: true } }).text, /server offers it/);
+  assert.match(L.explicitSyncSupport(ready, { present: { version: '1.2', syncobj: false } }).text, /does not offer it.*kernel side is ready/);
+  const cookies = { root: '01', work: '02', ssh: '03' };
+  assert.match(L.namespaceCommands(L.NS_DEFAULT, cookies, 'docker'), /^docker build [^\n]+\ndocker run [^\n]+ <<'LAB'\n[^]*\nkill %1\nLAB$/);
 });

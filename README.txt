@@ -13,12 +13,13 @@ QUICK START
   xdg-open http://127.0.0.1:8080/
 
 Port 8080 taken?  FRONTEND_PORT=8081 docker compose up -d --build
-The upgrade script reuses whichever port your frontend already has.
+The ship script reuses whichever port your frontend already has.
 
 
 THE SIX STEPS
 
-Each step lists tasks. They tick themselves off when you do them.
+Each step lists tasks. They tick themselves off when you do them. Press
+Show me to see which control to use.
 
 1. Explicit Sync
    Remove the fence and watch an unfinished frame reach the screen. Then
@@ -26,9 +27,10 @@ Each step lists tasks. They tick themselves off when you do them.
 2. Xsixel
    Encodes real SIXEL bytes. Download the file and view it in a SIXEL
    terminal:   xterm -ti vt340     then     cat xsixel-window.six
+   It also gives commands to run the real Xsixel (see REAL 25.3 SERVERS).
 3. Xnamespace
    Shows what one client may do to another, and generates a test you can
-   run on an off-screen XLibre Xvfb.
+   run on a real 25.3.0 server.
 4. Xmodesetting
    Builds a launch command from what your card supports. Run it from a text
    console, never inside your desktop.
@@ -36,7 +38,22 @@ Each step lists tasks. They tick themselves off when you do them.
    Connects SQLite storage and your host probe.
 6. Record and search
    Notes go to SQLite. Without a backend they stay in the browser and are
-   sent when it next connects.
+   sent when it next connects. You can delete notes, one at a time or all
+   those left by this project's own tests.
+
+
+REAL 25.3 SERVERS, WITHOUT CHANGING YOUR DESKTOP
+
+  docker build -t xlibre-lab lab
+
+This builds Xvfb and Xsixel from the 25.3.0 tag, in a container. The first
+build takes a few minutes. Then:
+
+  Xnamespace  press Copy test in step 3 and paste it in a terminal
+  Xsixel      docker run --rm -it --network none xlibre-lab xsixel-demo
+
+Xmodesetting is not included. It takes over the real display, so it needs
+XLibre 25.3 installed on the computer itself.
 
 
 WHAT IS REAL AND WHAT IS A MODEL
@@ -71,6 +88,9 @@ Xmodesetting step says "No card detected"
   Run  python3 scripts/host_probe.py  on the host, then press Connect now.
   "Permission denied" means your user cannot open /dev/dri.
 
+Xsixel demo exits at once
+  Your terminal does not support SIXEL. Try  xterm -ti vt340
+
 "port is already allocated"
   See which program has it:   ss -ltnp 'sport = :8080'
 
@@ -95,8 +115,11 @@ CHECKS
 OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
+  scripts/ship.sh             apply a patch, test it, publish it
   scripts/xlibre_deps.sh      install or remove XLibre on Fedora. This
                               replaces your X server. Read it first.
+                              To undo from a text console (Ctrl+Alt+F3):
+                              ~/xlibre-rollback.sh
 
 
 PRIVACY
