@@ -206,3 +206,33 @@ the endpoint reports whether a host X server is running and whether it is
 XLibre or Xorg. The frontend header shows "Host X: <vendor> (detected|not detected)".
 Note: pid: host grants the container visibility of host processes. This is
 acceptable for a local explainer but should be restricted in shared environments.
+
+DEPENDENCY MANAGEMENT
+---------------------
+Two scripts manage dependencies so installs are idempotent and verifiable:
+
+  scripts/explainer_deps.sh [check|install|verify]
+    check   : reports node_modules, playwright, docker compose config, python3
+    install : npm ci (or npm install), @playwright/test, chromium cache
+    verify  : py_compile backend/main.py, npm run build, docker compose config
+
+  scripts/xlibre_deps.sh [check|install|verify|uninstall]
+    check     : reports stock Xorg vs XLibre packages, binaries, copr repo
+    install   : backs up /etc/X11/xorg.conf*, writes ~/xlibre-rollback.sh,
+                enables @xlibre/xlibre-xserver copr, installs
+                xlibre-xserver + xlibre-xf86-input-libinput --allowerasing
+    verify    : prints installed package versions and Xlibre/Xorg -version
+    uninstall : reinstalls stock Xorg, removes XLibre, idempotent
+
+Typical sequence:
+  bash scripts/explainer_deps.sh install
+  bash scripts/xlibre_deps.sh check
+  bash scripts/xlibre_deps.sh install      # host XLibre swap, no reboot
+  reboot
+  curl -sS http://127.0.0.1:8000/api/xlibre/status | python3 -m json.tool
+
+Notes:
+- xlibre_deps.sh is Fedora/RHEL family only. For other distros, use the
+  source build or the container route documented earlier.
+- No script reboots. Reboot manually after xlibre_deps.sh install.
+- Rollback: bash ~/xlibre-rollback.sh
