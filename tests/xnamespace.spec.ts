@@ -100,14 +100,19 @@ test('local: the page leads you through every task', async ({ page, context }) =
   // Stand in for scripts/xlab.sh reporting that a program is open.
   await page.route('**/api/host/probe', async (r) => {
     const body = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt', program }], used: ['window', 'terminal'], log: [['2026-01-01T00:00:00Z', 'FAILURE', 'kate opened on your desktop']] } }, headers: { 'access-control-allow-origin': '*' } });
+    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt', program }], used: ['window', 'terminal'], tests: [{ program: 'okular', status: 'empty', seconds: 2, text: 'its window stayed empty', when: '2026-01-01T00:00:00Z', picture: '' }], log: [['2026-01-01T00:00:00Z', 'FAILURE', 'kate opened on your desktop']] } }, headers: { 'access-control-allow-origin': '*' } });
   });
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh run try kate -b');
   await expect(page.getByTestId('use-status')).toContainText('notes.txt');
   await expect(page.getByTestId('use-log')).toContainText('Failed kate opened on your desktop');
-  await page.getByRole('button', { name: 'It has a problem' }).click();
+  await expect(page.getByTestId('use-tests')).toContainText('okular opened, but stayed empty');
+  await page.getByLabel('What do you want to do?').selectOption('many');
+  await page.getByLabel('Kate').check();
+  await expect(page.getByTestId('use-command')).toHaveText("/r/scripts/xlab.sh test 'kate -b'");
+  const verdict = page.getByTestId('use-status');
+  await verdict.getByRole('button', { name: 'It has a problem' }).click();
   await page.getByLabel(`What is wrong with ${program}?`).fill('menus stay blank');
-  await page.getByRole('button', { name: 'Save problem' }).click();
+  await verdict.getByRole('button', { name: 'Save problem' }).click();
   await expect(page.getByTestId('use-verdicts')).toContainText(`${program} has a problem: menus stay blank`);
   await page.getByRole('button', { name: 'Next: Explicit Sync' }).click();
   await (await showMe('Synchronization')).selectOption('unfenced');

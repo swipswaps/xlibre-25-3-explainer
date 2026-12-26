@@ -96,6 +96,26 @@ const unsent = (n) => n.pending || n.id > 1e12;
 // Names written by this repository's own scripts/exp*.sh, profile, nocow and self-check runs.
 const isTestNote = (n) => /^((exp\d|nocow|profile|selfcheck)[\w-]*-\d+(-\d+)?|warmup(-[\w-]+)?|(selfcheck|apicheck|e2e|offline) \d{13,})$/.test(n.note);
 
+// An open tab keeps the old page after an update. The file name of the script changes with every build.
+function NewVersion() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const mine = document.querySelector('script[src*="assets/index-"]')?.getAttribute('src');
+    if (!mine) return undefined; // development server
+    const look = async () => {
+      if (document.hidden) return;
+      try {
+        const now = /assets\/index-[\w-]+\.js/.exec(await (await fetch(window.location.pathname, { cache: 'no-store' })).text());
+        if (now && !mine.endsWith(now[0])) setReady(true);
+      } catch { /* offline: ask again later */ }
+    };
+    const id = setInterval(look, 60000);
+    document.addEventListener('visibilitychange', look);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', look); };
+  }, []);
+  return ready ? <p className="update" role="status">A newer version of this page is ready. <button type="button" onClick={() => window.location.reload()}>Reload</button></p> : null;
+}
+
 function Save({ onSave }) {
   const [state, setState] = useState('Save result');
   const save = async () => { setState('Saving'); await onSave(); setState('Saved, see Record and search'); setTimeout(() => setState('Save result'), 2500); };
@@ -390,7 +410,8 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const [use, setUse] = useState('window');
   const [picked, setPicked] = useState(null);
   const [typed, setTyped] = useState('');
-  const { windows = [], used = [], log = [] } = probe?.xlab || {};
+  const [several, setSeveral] = useState([]);
+  const { windows = [], used = [], log = [], tests = [] } = probe?.xlab || {};
   const verdicts = L.verdicts(notes);
   const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
   // scripts/xlab.sh reports what it opened; look every 3 s while this step is on screen.
@@ -403,20 +424,24 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   useEffect(() => { used.forEach((k) => done(k)); }, [used.join(), done]);
   const choice = picked ?? programs[0]?.command ?? '';
   const program = choice === 'other' ? typed : choice;
-  const command = L.useCommands(use, program, probe || {});
+  const command = L.useCommands(use, program, probe || {}, several);
   const stop = L.useCommands('window', '', probe || {}).replace(/ run try$/, ' stop');
   const needs = use === 'terminal' || use === 'ssh';
   return (
     <>
       <div className="row">
         <Choice label="What do you want to do?" value={use} onChange={setUse} options={Object.fromEntries(Object.entries(L.USES).map(([k, v]) => [k, v.label]))} />
-        {programs.length > 0
+        {use !== 'many' && (programs.length > 0
           ? <Choice label="Your program" value={choice} onChange={setPicked} options={{ ...Object.fromEntries(programs.map((p) => [p.command, p.name])), other: 'Another command' }} />
-          : <label>Your program<input aria-label="Command" value={typed} onChange={(e) => { setPicked('other'); setTyped(e.target.value); }} placeholder={needs ? 'for example kate' : 'empty: picks one you have'} spellCheck="false" /></label>}
-        {programs.length > 0 && choice === 'other' && <label>Command<input aria-label="Command" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="for example kate notes.txt" spellCheck="false" /></label>}
+          : <label>Your program<input aria-label="Command" value={typed} onChange={(e) => { setPicked('other'); setTyped(e.target.value); }} placeholder={needs ? 'for example kate' : 'empty: picks one you have'} spellCheck="false" /></label>)}
+        {use !== 'many' && programs.length > 0 && choice === 'other' && <label>Command<input aria-label="Command" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="for example kate notes.txt" spellCheck="false" /></label>}
       </div>
       {!programs.length && <p className="warn">{online ? 'Your list of programs is not loaded. Run python3 scripts/host_probe.py in the repository folder, or type a command.' : 'Connect the backend to choose from the programs on this computer. '}{!online && <button type="button" className="small" onClick={goTo}>Go to Backend</button>}</p>}
       <p>{L.USES[use].why}</p>
+      {use === 'many' && programs.length > 0 && <fieldset><legend>Programs to test ({several.length || 'the first 6'})</legend>
+        <div className="row pick">{programs.map((p) => <label key={p.command} className="check"><input type="checkbox" checked={several.includes(p.command)}
+          onChange={(e) => setSeveral(e.target.checked ? [...several, p.command] : several.filter((c) => c !== p.command))} />{p.name}</label>)}</div>
+      </fieldset>}
       <ol className="how">
         <li>{use === 'ssh' ? 'Paste this into a terminal on the other computer:' : `Paste this into a terminal${probe?.repo ? '' : ', in the repository folder'}:`}
           <pre data-testid="use-command">{needs && !program.trim() ? 'Choose or type a program first.' : command}</pre>
@@ -431,10 +456,18 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /></p>
         </> : <p className="dim">{online ? 'Nothing is running yet. This page notices within a few seconds when a window opens.' : 'With the backend connected, this page shows what is running.'}</p>}
       </div>
+      {tests.length > 0 && <div data-testid="use-tests"><p>Tested on XLibre 25.3.0: {tests.filter((t) => t.status === 'opened').length} of {tests.length} opened. Look at the pictures and say whether they are right.</p>
+        <ul className="cards">{tests.map((t) => <li key={t.program}>
+          {t.picture ? <img src={t.picture} alt={`${t.program} on XLibre 25.3.0`} /> : <div className="none">No picture</div>}
+          <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
+          <small>{t.text}</small>
+          {t.status === 'opened' && <Verdict name={t.program} record={record} />}
+        </li>)}</ul></div>}
       {verdicts.length > 0 && <div data-testid="use-verdicts"><p>Your results so far:</p>
         <ul>{verdicts.map((v) => <li key={v.name}><strong>{v.name}</strong> <span className={v.works ? 'ok' : 'bad'}>{v.text}</span> <span className="dim">{new Date(v.when).toLocaleDateString()}</span></li>)}</ul></div>}
       {log.length > 0 && <details open={log[log.length - 1][1] === 'FAILURE' || undefined}><summary>What happened, newest first</summary>
-        <ul className="log" data-testid="use-log">{[...log].reverse().map(([when, status, text], i) => <li key={`${when}${i}`}><time dateTime={when}>{new Date(when).toLocaleTimeString()}</time> <span className={{ SUCCESS: 'ok', FAILURE: 'bad' }[status]}>{{ SUCCESS: 'Done', FAILURE: 'Failed' }[status] || 'Info'}</span> {text}</li>)}</ul></details>}
+        <ul className="log" data-testid="use-log">{[...log].reverse().map(([when, status, text], i) => <li key={`${when}${i}`}><time dateTime={when}>{new Date(when).toLocaleTimeString()}</time> <span className={{ SUCCESS: 'ok', FAILURE: 'bad' }[status]}>{{ SUCCESS: 'Done', FAILURE: 'Failed' }[status] || 'Info'}</span> {text}</li>)}</ul>
+        <Copy text={log.map((line) => line.join('  ')).join('\n')} label="Copy log" /></details>}
       <details><summary>What this does and does not do</summary>
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
@@ -655,6 +688,7 @@ export default function App() {
   return (
     <main>
       <style>{CSS}</style>
+      <NewVersion />
       <header>
         <h1>XLibre 25.3 Guided Explainer</h1>
         <p>XLibre 25.3.0 is a beta. Use it with your own programs, and see how its four new graphics features work, before you put it on your desktop.</p>
@@ -714,5 +748,5 @@ th,td{text-align:left;padding:.4rem .6rem .4rem 0;border-bottom:1px solid #33415
 svg{width:100%;height:auto;color:#cbd5e1}svg text{fill:#cbd5e1;font-size:12px}
 canvas{max-width:100%;border-radius:4px;image-rendering:pixelated}figure{margin:0}figcaption,.dim,small{color:#a3b1c6;font-size:.88rem}
 .tasks,.notes{list-style:none;padding:0}.notes li{padding:.4rem 0;border-bottom:1px solid #334155}.notes small{display:block}
-.log{list-style:none;padding:0;font-size:.88rem;overflow-wrap:anywhere}.log time{color:#a3b1c6}.how li{margin:.6rem 0}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
+.log{list-style:none;padding:0;font-size:.88rem;overflow-wrap:anywhere}.log time{color:#a3b1c6}.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}.cards li{background:#0b101b;border-radius:6px;padding:.6rem;overflow-wrap:anywhere}.cards img,.none{width:100%;height:130px;object-fit:contain;background:#1e293b;border-radius:4px}.none{display:grid;place-items:center;color:#a3b1c6}.cards .row{gap:.4rem;margin:.4rem 0 0}fieldset{border:1px solid #334155;border-radius:6px}.pick{max-height:190px;overflow:auto}.update{background:#0369a1;border-radius:6px;padding:.6rem .8rem}.how li{margin:.6rem 0}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
 `;

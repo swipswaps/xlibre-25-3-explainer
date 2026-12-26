@@ -23,6 +23,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      target: ${FRONTEND_TARGET:-app}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
     depends_on:

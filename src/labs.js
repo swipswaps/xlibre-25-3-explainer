@@ -274,6 +274,8 @@ const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\
 export const USES = {
   window: { label: 'Try a program on 25.3', why: 'Find out whether a program you rely on works before you upgrade your desktop.',
     see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
+  many: { label: 'Test several programs', why: 'Opens your programs one after another, notes which ones show a picture, and closes them. Programs that are open on your desktop are left alone.',
+    see: 'A window titled “test (XLibre 25.3.0)” in which programs appear and close. Leave it alone until it closes. The results appear below, with a picture of each.' },
   apart: { label: 'Keep two things apart', why: 'Two windows, two clipboards. What you copy in “work” cannot be pasted or read in “private”.',
     see: 'Two windows. Copy text in one, paste in the other: nothing arrives. The last line proves it: “private key on work: refused”.' },
   terminal: { label: 'Run it inside a terminal', why: 'A graphical program drawn as text-terminal output (SIXEL), with keyboard and mouse.',
@@ -281,17 +283,19 @@ export const USES = {
   ssh: { label: 'Use it from another computer', why: 'Run a program that is on this computer from any terminal that shows pictures. No remote desktop needed.',
     see: 'Type this on the other computer. The program runs here and appears there. This computer must accept ssh logins, and the terminal there must support SIXEL (Konsole, foot, WezTerm, xterm -ti vt340).' }
 };
-export function useCommands(use, program, { repo = '', login = 'you@this-computer' } = {}) {
+export function useCommands(use, program, { repo = '', login = 'you@this-computer' } = {}, several = []) {
   const run = program.trim();
   const tool = repo ? quote(`${repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
   return {
     window: `${tool} run try ${run}`,
+    many: `${tool} test ${several.map(quote).join(' ')}`,
     apart: `${tool} run work ${run}\n${tool} run private ${run}\n${tool} check work private`,
     terminal: `${tool} sixel ${run}`,
     ssh: `ssh -t ${login} ${quote(`${tool} sixel ${run}`)}`
   }[use].trimEnd();
 }
 // Your verdicts are notes in this fixed form. Notes come newest first, so the first one per program counts.
+export const TESTED = { opened: ['ok', 'opened'], empty: ['bad', 'opened, but stayed empty'], failed: ['bad', 'did not open'], missing: ['warn', 'not installed'] };
 export const verdictNote = (name, text) => `On XLibre 25.3.0: ${name} ${text}`;
 export function verdicts(notes) {
   const seen = new Map();

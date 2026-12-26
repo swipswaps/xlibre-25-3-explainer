@@ -179,8 +179,6 @@ def programs():
         if "Settings" in kinds or "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
-        if command[0].startswith("firefox"):
-            command += ["--no-remote", "-P"]  # otherwise it opens in the Firefox you already have
         found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command))
     return [{"name": n, "command": c} for _, n, c in sorted(found.values())]
 
@@ -200,8 +198,12 @@ def probe_xlab():
     windows = [{"name": p.stem, "display": read(p), "title": read(p.with_suffix(".title")),
                 "program": read(p.with_suffix(".program"))}
                for p in sorted(base.glob("*.display")) if in_use(read(p))]
-    log = [line.split("\t", 2) for line in read(base / "xlab.log").splitlines()[-12:]]
-    return {"windows": windows, "log": [e for e in log if len(e) == 3], "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
+    log = [line.split("\t", 2) for line in read(base / "xlab.log").splitlines()[-30:]]
+    try:
+        tests = json.loads((REPO / "data/program_tests.json").read_text())
+    except (OSError, ValueError):  # no test has been run yet
+        tests = []
+    return {"windows": windows, "tests": tests, "log": [e for e in log if len(e) == 3], "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
 
 
 def address():

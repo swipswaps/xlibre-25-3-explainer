@@ -55,11 +55,18 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh apps                  programs you have
   scripts/xlab.sh run work PROGRAM      a separate window named work
   scripts/xlab.sh run work              the same; it picks a program
+  scripts/xlab.sh test                  try 6 of your programs in a row
+  scripts/xlab.sh test firefox "kate a.txt"     or the ones you name
   scripts/xlab.sh sixel PROGRAM         inside a terminal
   ssh -t YOU@COMPUTER 'FOLDER/scripts/xlab.sh sixel PROGRAM'
   scripts/xlab.sh list
   scripts/xlab.sh log                   what happened, with times (UTC)
   scripts/xlab.sh stop                  close them all
+
+A test opens each program, checks that it draws something, takes a small
+picture and closes it. The results are on the page. VS Code and browsers are
+tested with an empty profile. A test cannot tell whether a program works well:
+look at the picture, then press "It works" or "It has a problem".
 
 Each name is its own X server, with its own clipboard and keyboard. Use one
 name per project, or to try a program on 25.3 before you upgrade.
@@ -170,8 +177,9 @@ OTHER SCRIPTS
 
 PRIVACY
 
+data/program_tests.json holds small pictures of the programs you tested.
 data/host_probe.json describes your hardware, lists the programs in your
-menus and names this folder and your login. It is ignored by git and is
+menus and names this folder and your login. Both are ignored by git and are
 served only on 127.0.0.1.
 
 

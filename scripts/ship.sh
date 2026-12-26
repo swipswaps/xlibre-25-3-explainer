@@ -124,8 +124,17 @@ stack() {
   case "$FRONTEND_PORT" in ''|0|*[!0-9]*) FRONTEND_PORT="$(free_port)" ;; esac
   export FRONTEND_PORT
   mkdir -p data
-  docker compose up -d --build || return 2
-  curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://127.0.0.1:${FRONTEND_PORT}/" | asset || return 2
+  # Build only what changed, and serve the bundle that was tested above instead of building it again.
+  local source; source="$(cat backend/* | sha256sum | cut -c1-16)"
+  if [ -z "$(docker compose images -q backend)" ] || ! grep -qxs "$source" data/backend.built; then
+    docker compose build backend && printf '%s\n' "$source" > data/backend.built || return 2
+  else echo "backend: not changed, so not built"; fi
+  FRONTEND_TARGET=prebuilt docker compose build frontend || return 2
+  FRONTEND_TARGET=prebuilt docker compose up -d --no-build || return 2
+  local got want; want="$(asset dist/index.html)"
+  got="$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://127.0.0.1:${FRONTEND_PORT}/" | asset)"
+  [ "$got" = "$want" ] || { printf 'local page has %s, this build is %s\n' "$got" "$want"; return 2; }
+  printf 'local page: %s\n' "$got"
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "${API}/api/health" || return 2
   printf '\n'
   curl -fsS "${API}/api/host/probe" | python3 -c '
@@ -289,7 +298,8 @@ mkdir -p "$BACKUP" && : > "$RESULTS"
 { work; printf '\nTotal time: %s s\n' "$SECONDS"; finish; } 2>&1 | tee "$LOG"
 RC="${PIPESTATUS[0]}"
 if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
-  if command -v xdg-open >/dev/null; then xdg-open "$(page_url)"; fi
+  # An open page offers to reload when it is out of date, so only the first run opens a tab.
+  if [ -z "$(git ls-files 'notes/ship_*')" ] && command -v xdg-open >/dev/null; then xdg-open "$(page_url)"; fi
   evidence || { echo "evidence was not published; it is in ${LOG}" >&2; RC=2; }
 fi
 exit "$RC"

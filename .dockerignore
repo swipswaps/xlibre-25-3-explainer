@@ -3,6 +3,7 @@
 # Ref: https://docs.docker.com/build/concepts/context/#dockerignore-files
 *
 !src
+!dist
 !index.html
 !nginx.conf
 !package.json

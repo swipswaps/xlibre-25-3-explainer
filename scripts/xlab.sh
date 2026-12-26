@@ -4,6 +4,9 @@
 #   xlab.sh run NAME [PROGRAM ARGS]    run a program from this computer in a separate 25.3.0 window.
 #                                      Each NAME you choose is its own X server and clipboard.
 #                                      Without PROGRAM it picks one that you have
+#   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
+#                                      close them. Quote a program that has arguments: "kate a.txt".
+#                                      Without PROGRAM it takes the first 6 of xlab.sh apps
 #   xlab.sh apps                       list the programs you have
 #   xlab.sh log                        what happened, with times; the page shows it too
 #   xlab.sh sixel PROGRAM [ARGS]       run a program inside this terminal (works over ssh)
@@ -169,11 +172,12 @@ own_profile() { # name, program
     microsoft-edge*) process=msedge ;;
     *) return 0 ;;
   esac
-  command -v pgrep >/dev/null && ! pgrep -u "$(id -u)" -x "$process" >/dev/null && return 0
+  [ -n "${TESTING:-}" ] || { command -v pgrep >/dev/null && ! pgrep -u "$(id -u)" -x "$process" >/dev/null && return 0; }
   dir="${XDG_DATA_HOME:-$HOME/.local/share}/xlab/$1-$base"
   mkdir -p "$dir" || return 0
   if [ "$base" = firefox ]; then EXTRA=(--profile "$dir"); else EXTRA=("--user-data-dir=$dir"); fi
-  event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"
+  if [ -n "${TESTING:-}" ]; then event INFO "$base is tested with an empty profile, so yours is not touched: $dir"
+  else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
 
 # Runs for the life of a window and reports what is in it. The X server announces each change, so
@@ -259,6 +263,7 @@ run() { # name, program
     t="$(titles "$name")"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
       set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
+      OPENED_AFTER="$SECONDS"
       event SUCCESS "${1##*/} is visible in $name after ${SECONDS} s: $(printf '%s\n' "$t" | tail -n 1)"; report
       return 0
     fi
@@ -289,6 +294,50 @@ run() { # name, program
   say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2
   say "To try another program: xlab.sh apps"
   return 1
+}
+
+# Try several programs without watching. "Opened" needs a window with more than one color in it: a
+# window can exist and stay empty. Whether the program works well is for you to say, on the page.
+try_all() { # programs
+  local TESTING=1 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took
+  if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --programs | head -n 6 | cut -f1); set -- "${words[@]}"; fi
+  [ "$#" -gt 0 ] || { say "no graphical programs found in your menus; name some: xlab.sh test PROGRAM ..."; return 2; }
+  start_window "$name" || return 2
+  event INFO "testing $# programs"
+  for cmd in "$@"; do
+    n=$((n + 1)); read -r -a words <<< "$cmd"; label="${words[0]##*/}"
+    case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac  # libreoffice --draw is not libreoffice
+    say ""; say "--- $n of $#: $cmd"
+    running "$name" || { event FAILURE "the test window was closed, so $(($# - n + 1)) programs were not tested"; return 1; }
+    : > "$shot"; found=0; took=0; OPENED_AFTER=0
+    if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
+    elif ! run "$name" "${words[@]}"; then status=failed; text="$(tail -n 1 "$DIR/xlab.log" | cut -f3)"
+    else
+      status=opened; text="$(titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
+      for i in $(seq 1 20); do
+        id="$(windows_in "$name" | tail -n 1 | cut -d' ' -f1)"
+        inside "$name" xwd -silent -id "$id" > "$shot" 2>>"$DIR/tools.log" && found="$(python3 "$HERE/scripts/program_tests.py" colors "$shot")"
+        [ "$found" -le 1 ] || break
+        sleep 0.5
+      done
+      if [ "$found" -le 1 ]; then status=empty; text="its window stayed empty"
+      else sleep 2; inside "$name" xwd -silent -id "$id" > "$shot.new" 2>>"$DIR/tools.log" && mv "$shot.new" "$shot"; fi  # let it finish drawing
+    fi
+    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" || say "this result was not saved"
+    if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ "$status" != failed ]; then event FAILURE "$label: $text"; fi  # run has logged "failed"
+    report
+    # Close its windows before the next one.
+    for i in $(seq 1 10); do
+      ids="$(windows_in "$name" | cut -d' ' -f1)"; [ -n "$ids" ] || break
+      for id in $ids; do inside "$name" xkill -id "$id" >>"$DIR/tools.log" 2>&1; done
+      sleep 0.5
+    done
+  done
+  rm -f -- "${shot:?}"
+  stop "$name"
+  if [ "$ok" -eq "$#" ]; then event SUCCESS "$ok of $# programs opened"; else event FAILURE "$ok of $# programs opened"; fi
+  report; say "Pictures and details are on the page, in step 1."
+  [ "$ok" -eq "$#" ]
 }
 
 names() { docker ps --filter "name=^xlab-" --format '{{.Names}}' | cut -c6-; }
@@ -395,6 +444,7 @@ case "$cmd" in
   sixel) sixel "$@" ;;
   check) check "$@" ;;
   list) list ;;
+  test) try_all "$@" ;;
   apps) apps ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" ;;

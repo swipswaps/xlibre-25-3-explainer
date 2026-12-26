@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Results of `scripts/xlab.sh test`, kept in data/program_tests.json (ignored by git).
+
+  program_tests.py colors FILE                             how many colors a window picture has
+  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE   keep one result, with a small picture
+
+FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
+Ref: https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/include/X11/XWDFile.h
+Ref: https://www.w3.org/TR/png-3/
+"""
+import base64
+import datetime
+import json
+import os
+import pathlib
+import struct
+import sys
+import zlib
+
+STORE = pathlib.Path(__file__).resolve().parent.parent / "data/program_tests.json"
+KEEP, WIDTH = 24, 240
+
+
+def picture(path):
+    """Width, height, bytes per line and pixels of an xwd file with 32 bits per pixel, or None."""
+    raw = pathlib.Path(path).read_bytes()
+    if len(raw) < 100:
+        return None
+    head = struct.unpack(">25I", raw[:100])
+    if head[11] != 32 or head[7] != 0:  # only the format that Xephyr uses: 32 bits, least significant byte first
+        return None
+    return head[4], head[5], head[12], raw[head[0] + head[19] * 12:]
+
+
+def colors(path):
+    pic = picture(path)
+    if not pic:
+        return 0
+    width, height, stride, data = pic
+    seen = set()
+    for y in range(height):
+        seen.update(p & 0xFFFFFF for p in struct.unpack_from(f"<{width}I", data, y * stride))
+        if len(seen) > 99:
+            break
+    return len(seen)
+
+
+def thumbnail(path):
+    """A PNG as a data: address. Fewer shades make it about 10 kB."""
+    pic = picture(path)
+    if not pic:
+        return ""
+    width, height, stride, data = pic
+    step = max(1, -(-width // WIDTH))
+    rows = []
+    for y in range(0, height - step + 1, step):
+        row = bytearray(b"\0")
+        for x in range(0, width - step + 1, step):
+            total = [0, 0, 0]
+            for dy in range(step):
+                for dx in range(step):
+                    at = (y + dy) * stride + (x + dx) * 4
+                    for c in range(3):
+                        total[c] += data[at + 2 - c]
+            row += bytes(min(255, round(t / step ** 2 / 17) * 17) for t in total)
+        rows.append(bytes(row))
+    if not rows:
+        return ""
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]) // 3, len(rows), 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def load():
+    try:
+        return json.loads(STORE.read_text())
+    except FileNotFoundError:
+        return []
+
+
+def save(program, status, seconds, text, path):
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "when": now, "picture": thumbnail(path)}
+    body = json.dumps(([new] + [r for r in load() if r["program"] != program])[:KEEP])
+    STORE.parent.mkdir(exist_ok=True)
+    part = STORE.with_name(f"{STORE.name}.{os.getpid()}")
+    part.write_text(body)
+    if part.read_text() != body:
+        raise SystemExit("read-after-write mismatch: " + str(part))
+    os.replace(part, STORE)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["colors"] and len(sys.argv) == 3:
+        print(colors(sys.argv[2]))
+    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 7:
+        save(*sys.argv[2:])
+    else:
+        raise SystemExit(__doc__)
+# END program_tests.py
