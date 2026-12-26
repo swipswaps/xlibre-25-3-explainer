@@ -274,9 +274,9 @@ function SixelLab({ done, record }) {
       </div>
       <p className="dim">In a SIXEL terminal, for example <code>xterm -ti vt340</code>, run <code>{cat}</code>. The file is always plain SIXEL.</p>
       <details><summary>Run the real Xsixel 25.3.0</summary>
-        <p>Run these in the repository folder, from a SIXEL terminal. The first build takes a few minutes. You get an X11 window drawn inside your terminal; type <code>exit</code> to leave.</p>
-        <pre>{L.XSIXEL_DEMO}</pre>
-        <Copy text={L.XSIXEL_DEMO} label="Copy Xsixel commands" />
+        <p>This draws your own program inside the terminal. It also works over ssh. More under “Use it with your own programs” below.</p>
+        <pre>{L.useCommands('xterm').terminal}</pre>
+        <Copy text={L.useCommands('xterm').terminal} label="Copy Xsixel command" />
       </details>
     </>
   );
@@ -322,6 +322,7 @@ function NamespaceLab({ done, record }) {
             <td>{['X-NAMESPACE', 'RECORD', 'XTEST', 'SHAPE', 'XInputExtension'].filter((e) => L.checkExtension(e, n, table)).join(', ') || 'none of the restricted ones'}</td></tr>))}</tbody>
       </table>
       <p>This isolates X11 clients from each other. It does not restrict files, network or processes, and its management protocol <a href={WIKI} target="_blank" rel="noreferrer">is still a draft</a>.</p>
+      <p className="warn" data-testid="ns-real">For everyday use, not yet. On a real 25.3.0 server xterm works, but GTK 3 programs stop with BadAccess (<a href={`${L.TAG}Xext/namespace/hook-device.c`} target="_blank" rel="noreferrer">hook-device.c</a>) and a window manager cannot see windows of other namespaces (<a href={`${L.TAG}Xext/namespace/hook-receive.c`} target="_blank" rel="noreferrer">hook-receive.c</a>). To keep programs apart today, give each its own server: see “Use it with your own programs” below.</p>
       <details open><summary>Test it on a real 25.3.0 server</summary>
         <Choice label="Run it in" value={where} onChange={setWhere} options={{ docker: 'Docker (works with any X server)', host: 'This computer (needs XLibre 25.3 Xvfb)' }} />
         {where === 'docker' && <p>Run this in the repository folder. The first build takes a few minutes.</p>}
@@ -363,6 +364,24 @@ function KmsLab({ done, record, cards, x }) {
         <Save onSave={() => record(`Xmodesetting: driver=${card?.driver || 'unknown'} ${plan.command}`)} />
       </div>
     </>
+  );
+}
+
+function UseIt() {
+  const [program, setProgram] = useState('firefox --no-remote -P');
+  const cmd = L.useCommands(program);
+  return (
+    <section>
+      <h2>Use it with your own programs</h2>
+      <p>Run programs you already have on real XLibre 25.3.0. Your desktop keeps its own X server. Use a terminal in the repository folder; the first run builds the servers, which takes a few minutes.</p>
+      <label>Program<input aria-label="Program" value={program} onChange={(e) => setProgram(e.target.value)} spellCheck="false" /></label>
+      <p>In a separate window, with its own clipboard and keyboard:</p>
+      <pre data-testid="use-window">{cmd.window}</pre>
+      <p>Inside a terminal, also over ssh:</p>
+      <pre data-testid="use-terminal">{cmd.terminal}</pre>
+      <div className="row"><Copy text={cmd.window} label="Copy window command" /><Copy text={cmd.terminal} label="Copy terminal command" /></div>
+      <p className="dim">Close everything with <code>scripts/xlab.sh stop</code>. This separates windows, keys and clipboards. It is not a sandbox for malware: programs still run as you, with your files.</p>
+    </section>
   );
 }
 
@@ -596,6 +615,7 @@ export default function App() {
           <button type="button" onClick={() => setTour({ step: 0, done: {} })}>Start over</button>
         </div>
       </section>
+      <UseIt />
       <section>
         <div className="row"><h2>Self-check</h2><button type="button" onClick={selfCheck} disabled={checks?.running}>{checks?.running ? 'Running' : 'Run self-check'}</button></div>
         {checks && <ul>{checks.rows.map(([name, ok, detail]) => <li key={name}><strong className={ok ? 'ok' : 'bad'}>{ok ? 'OK' : 'FAIL'}</strong> {name}: <span className="dim">{detail}</span></li>)}</ul>}

@@ -269,7 +269,12 @@ export function namespaceConfig(table, cookies) {
 
 // The lab container (lab/Dockerfile) is the 25.3.0 tag, so this works whatever X server you run.
 export const LAB_BUILD = 'docker build -t xlibre-lab lab';
-export const XSIXEL_DEMO = `${LAB_BUILD}\ndocker run --rm -it --network none xlibre-lab xsixel-demo`;
+// Commands for using 25.3.0 with the reader's own programs. Ref: scripts/xlab.sh
+export const useCommands = (program) => {
+  const run = program.trim() || 'xterm';
+  const name = run.split(/\s/)[0].split('/').pop().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+  return { window: `scripts/xlab.sh run ${name} ${run}`, terminal: `scripts/xlab.sh sixel ${run}` };
+};
 export function namespaceCommands(table, cookies, where = 'host') {
   const names = Object.keys(table);
   const body = [

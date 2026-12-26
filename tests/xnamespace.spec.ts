@@ -45,6 +45,10 @@ async function tour(page: Page) {
   await step(page, 'Xmodesetting');
   await page.getByLabel('Rotation').selectOption('90');
   await expect(page.getByTestId('kms-command')).toContainText('-notile -screen 0x0@90');
+
+  await page.getByLabel('Program').fill('gedit notes.txt');
+  await expect(page.getByTestId('use-window')).toHaveText('scripts/xlab.sh run gedit gedit notes.txt');
+  await expect(page.getByTestId('use-terminal')).toHaveText('scripts/xlab.sh sixel gedit notes.txt');
 }
 
 test('local: full tour, notes and self-check against the backend', async ({ page }) => {

@@ -27,7 +27,7 @@ Show me to see which control to use.
 2. Xsixel
    Encodes real SIXEL bytes. Download the file and view it in a SIXEL
    terminal:   xterm -ti vt340     then     cat xsixel-window.six
-   It also gives commands to run the real Xsixel (see REAL 25.3 SERVERS).
+   It also gives commands to run the real Xsixel (see USE XLIBRE 25.3).
 3. Xnamespace
    Shows what one client may do to another, and generates a test you can
    run on a real 25.3.0 server.
@@ -42,15 +42,27 @@ Show me to see which control to use.
    those left by this project's own tests.
 
 
-REAL 25.3 SERVERS, WITHOUT CHANGING YOUR DESKTOP
+USE XLIBRE 25.3 WITH YOUR OWN PROGRAMS
 
-  docker build -t xlibre-lab lab
+Your desktop keeps its own X server. The first command builds the 25.3.0
+servers in a container, which takes a few minutes.
 
-This builds Xvfb and Xsixel from the 25.3.0 tag, in a container. The first
-build takes a few minutes. Then:
+  scripts/xlab.sh run work gedit        a separate window named work
+  scripts/xlab.sh run web firefox --no-remote -P
+  scripts/xlab.sh sixel xterm           inside this terminal, also over ssh
+  scripts/xlab.sh list
+  scripts/xlab.sh stop                  close them all
 
-  Xnamespace  press Copy test in step 3 and paste it in a terminal
-  Xsixel      docker run --rm -it --network none xlibre-lab xsixel-demo
+Each name is its own X server, with its own clipboard and keyboard. Use one
+name per project, or to try a program on 25.3 before you upgrade.
+Bigger window:   XLAB_SIZE=1600x900 scripts/xlab.sh run work gedit
+
+It is not a sandbox for malware. Programs still run as you, with your files
+and network.
+
+Why not Xnamespace? On a real 25.3.0 server GTK 3 programs stop with
+BadAccess, and a window manager cannot see windows in other namespaces.
+xterm works. To see it yourself, press Copy test in step 3.
 
 Xmodesetting is not included. It takes over the real display, so it needs
 XLibre 25.3 installed on the computer itself.
@@ -88,8 +100,13 @@ Xmodesetting step says "No card detected"
   Run  python3 scripts/host_probe.py  on the host, then press Connect now.
   "Permission denied" means your user cannot open /dev/dri.
 
-Xsixel demo exits at once
-  Your terminal does not support SIXEL. Try  xterm -ti vt340
+A program does not appear in its xlab window
+  If it is already open on your desktop it may open there instead. Close it
+  first. Its messages are in the file that xlab.sh names.
+
+xlab.sh sixel opens another terminal
+  Yours does not support SIXEL, so it starts xterm. Without a desktop, use a
+  terminal that does, such as foot or WezTerm.
 
 "port is already allocated"
   See which program has it:   ss -ltnp 'sport = :8080'
@@ -115,6 +132,7 @@ CHECKS
 OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
+  scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/ship.sh             apply a patch, test it, publish it
   scripts/xlibre_deps.sh      install or remove XLibre on Fedora. This
                               replaces your X server. Read it first.
