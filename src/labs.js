@@ -1,0 +1,311 @@
+// Pure lab engines: no React, no DOM, so node can test exactly what the page runs.
+// Every rule below was read from tag xlibre-xserver-25.3.0 (commit b8d1e1174d00).
+export const TAG = 'https://github.com/X11Libre/xserver/blob/xlibre-xserver-25.3.0/';
+export const VBLANK = 1000 / 60;
+
+// ---------------------------------------------------------------- Explicit Sync
+// Ref: Xext/present/present_execute.c, present_execute_wait():
+//   "Defer execution of explicitly synchronized presents until the acquire point has signalled."
+// Ref: Xext/present/present_scmd.c, present_flip_idle():
+//   "Synced presents get their release point signalled, not IdleNotify"
+// honorRelease=false models a buggy client that recycles a buffer before its release point.
+export function simulateSync({ mode, gpuMs, buffers, honorRelease = true, count = 10 }) {
+  const waits = mode !== 'unfenced';
+  const retired = Array(buffers).fill(0);
+  const load = [1, 1.15, 0.9, 1.7, 1];
+  const frames = [];
+  let gpuFree = 0;
+  let lastVblank = 0;
+  for (let n = 0; n < count; n += 1) {
+    const buffer = n % buffers;
+    const start = Math.max(gpuFree, honorRelease ? retired[buffer] : 0);
+    const end = start + gpuMs * load[n % load.length];
+    const request = start + 0.5; // the CPU submits, then presents without waiting for the GPU
+    const ready = waits ? Math.max(request, end) : request;
+    const vblank = Math.max(Math.ceil(ready / VBLANK), lastVblank + 1);
+    const flip = vblank * VBLANK;
+    frames.push({
+      n, buffer, start, end, request, flip, release: null,
+      deferred: waits && Math.ceil(request / VBLANK) < vblank,
+      incomplete: flip < end,
+      overwrite: start < retired[buffer]
+    });
+    if (n > 0) {
+      frames[n - 1].release = flip; // the flip that replaces a buffer retires it
+      retired[frames[n - 1].buffer] = flip;
+    }
+    gpuFree = end;
+    lastVblank = vblank;
+  }
+  const total = (key) => frames.filter((f) => f[key]).length;
+  return { frames, incomplete: total('incomplete'), overwrite: total('overwrite'), deferred: total('deferred') };
+}
+
+// Ref: Xext/present/present_request.c, the BadValue checks of PresentPixmapSynced.
+export function validateSynced({ acquire, release, sameSyncobj }) {
+  if (acquire === 0 || release === 0) return 'BadValue: timeline points must be non-zero';
+  if (sameSyncobj && acquire >= release) return 'BadValue: on one syncobj, acquire must be lower than release';
+  return 'Success';
+}
+
+// ----------------------------------------------------------------------- Xsixel
+export const CELL = { w: 8, h: 16 };
+export const FB = { w: 320, h: 192 };
+
+export function drawDesktop(tick) {
+  const px = new Uint8Array(FB.w * FB.h * 3);
+  const rect = (x, y, w, h, color) => {
+    for (let j = Math.max(0, y); j < Math.min(FB.h, y + h); j += 1) {
+      for (let i = Math.max(0, x); i < Math.min(FB.w, x + w); i += 1) px.set(color(i, j), (j * FB.w + i) * 3);
+    }
+  };
+  const flat = (r, g, b) => () => [r, g, b];
+  rect(0, 0, FB.w, FB.h, (i, j) => [20 + (i >> 2), 40 + (j >> 1), 110]);
+  rect(0, 0, FB.w, 14, flat(35, 35, 45));
+  rect(20, 28, 150, 100, flat(12, 14, 18));
+  rect(20, 28, 150, 12, flat(70, 110, 170));
+  for (let l = 0; l < 6; l += 1) rect(26, 46 + l * 12, 40 + ((l * 37) % 90), 5, flat(120, 220, 140));
+  rect(26, 116, 7, 9, tick % 2 ? flat(230, 230, 230) : flat(12, 14, 18));
+  const x = 180 + (tick % 5) * 8;
+  rect(x, 60, 90, 80, (i, j) => [(i * 5) & 255, (j * 7) & 255, 160]);
+  rect(x, 60, 90, 12, flat(170, 90, 70));
+  return px;
+}
+
+export const DAMAGE = {
+  caret: { label: 'Caret blink', box: { x1: 26, y1: 116, x2: 33, y2: 125 } },
+  window: { label: 'Window drag', box: { x1: 180, y1: 60, x2: 302, y2: 140 } },
+  full: { label: 'Full repaint', box: { x1: 0, y1: 0, x2: FB.w, y2: FB.h } }
+};
+
+// Port of encodeDamage() in hw/xsixel/present.c. The upstream comment explains the loop:
+//   "Include whole sixel bands so padding cannot overwrite undamaged pixels."
+export function alignDamage(box) {
+  const x1 = box.x1 - (box.x1 % CELL.w);
+  const y1 = box.y1 - (box.y1 % CELL.h);
+  const x2 = Math.min(FB.w, Math.ceil(box.x2 / CELL.w) * CELL.w);
+  let y2 = Math.ceil(box.y2 / CELL.h) * CELL.h;
+  while ((y2 - y1) % 6 && y2 < FB.h) y2 += CELL.h;
+  if (y2 + CELL.h <= FB.h) return { x1, y1, x2, y2, patch: true };
+  return { x1: 0, y1: 0, x2: FB.w, y2: FB.h, patch: false };
+}
+
+export function cropRgb(px, b) {
+  const w = b.x2 - b.x1;
+  const out = new Uint8Array(w * (b.y2 - b.y1) * 3);
+  for (let y = b.y1; y < b.y2; y += 1) {
+    out.set(px.subarray((y * FB.w + b.x1) * 3, (y * FB.w + b.x2) * 3), (y - b.y1) * w * 3);
+  }
+  return out;
+}
+
+const cube = (v) => Math.round(v / 51);
+const run = (ch, n) => (n > 3 ? `!${n}${ch}` : ch.repeat(n));
+
+// Real SIXEL encoder with a fixed 6x6x6 palette: the string is what a terminal consumes.
+export function encodeSixel(rgb, w, h) {
+  const index = new Uint8Array(w * h);
+  const used = new Set();
+  for (let i = 0; i < index.length; i += 1) {
+    index[i] = cube(rgb[i * 3]) * 36 + cube(rgb[i * 3 + 1]) * 6 + cube(rgb[i * 3 + 2]);
+    used.add(index[i]);
+  }
+  let out = `\x1bP0;1;0q"1;1;${w};${h}`;
+  for (const c of used) out += `#${c};2;${Math.floor(c / 36) * 20};${(Math.floor(c / 6) % 6) * 20};${(c % 6) * 20}`;
+  for (let y = 0; y < h; y += 6) {
+    const bands = new Map();
+    for (let dy = 0; dy < 6 && y + dy < h; dy += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const c = index[(y + dy) * w + x];
+        if (!bands.has(c)) bands.set(c, new Uint8Array(w));
+        bands.get(c)[x] |= 1 << dy;
+      }
+    }
+    out += [...bands].map(([c, bits]) => {
+      let line = `#${c}`;
+      for (let x = 0; x < w;) {
+        let n = 1;
+        while (x + n < w && bits[x + n] === bits[x]) n += 1;
+        if (x + n < w || bits[x]) line += run(String.fromCharCode(63 + bits[x]), n);
+        x += n;
+      }
+      return line;
+    }).join('$');
+    out += '-';
+  }
+  return `${out}\x1b\\`;
+}
+
+export function decodeSixel(text) {
+  const [, w, h] = text.match(/"1;1;(\d+);(\d+)/).map(Number);
+  const rgb = new Uint8Array(w * h * 3);
+  const palette = {};
+  let color = [0, 0, 0];
+  let x = 0;
+  let y = 0;
+  const body = text.slice(text.indexOf('"') + `"1;1;${w};${h}`.length, -2);
+  for (const m of body.matchAll(/#(\d+)(?:;2;(\d+);(\d+);(\d+))?|(?:!(\d+))?([?-~])|\$|-/g)) {
+    if (m[1] !== undefined) {
+      if (m[2] !== undefined) palette[m[1]] = [m[2], m[3], m[4]].map((v) => Math.round(v * 2.55));
+      color = palette[m[1]];
+    } else if (m[6]) {
+      const bits = m[6].charCodeAt(0) - 63;
+      for (let n = Number(m[5] || 1); n > 0; n -= 1, x += 1) {
+        for (let dy = 0; dy < 6; dy += 1) if (bits & (1 << dy)) rgb.set(color, ((y + dy) * w + x) * 3);
+      }
+    } else {
+      x = 0;
+      if (m[0] === '-') y += 6;
+    }
+  }
+  return { rgb, w, h };
+}
+
+// SIXEL+ RGB24 rectangle. Ref: hw/xsixel/SIXEL-PLUS.md, section "RGB24 rectangles":
+//   "Compress the raw bytes as one zlib stream, including its wrapper and Adler-32 checksum."
+export async function encodeRgb24(rgb, b) {
+  const stream = new Blob([rgb]).stream().pipeThrough(new CompressionStream('deflate'));
+  const zip = new Uint8Array(await new Response(stream).arrayBuffer());
+  let bin = '';
+  for (const v of zip) bin += String.fromCharCode(v);
+  return `\x1bP=1;${b.x1};${b.y1};${b.x2 - b.x1};${b.y2 - b.y1};${zip.length}r${btoa(bin).replace(/=+$/, '')}\x1b\\`;
+}
+
+// Line-for-line port of hw/xsixel/pacing.c: 34 ms fast, 67 ms slow, two frames in flight.
+export function simulatePacing(ackMs, count = 120) {
+  const p = { last: 0, interval: 0, recovery: 0, inflight: [] };
+  const trace = [];
+  let acks = [];
+  for (let now = 1000; trace.length < count && now < 200000; now += 1) {
+    for (const a of acks.filter((k) => k.at <= now)) {
+      const i = p.inflight.findIndex((f) => f.id === a.id);
+      if (i >= 0) p.inflight.splice(0, i + 1);
+    }
+    acks = acks.filter((k) => k.at > now);
+    const elapsed = now - p.last;
+    if (elapsed < p.interval) continue;
+    if (p.inflight.length === 2) {
+      p.interval = 67;
+      p.recovery = 0;
+      if (now - p.inflight[0].started < 3000) continue;
+      p.inflight.shift();
+      if (elapsed < p.interval) continue;
+    }
+    p.last = now;
+    p.interval = p.interval || 34;
+    if (p.interval > 34) {
+      p.recovery += 1;
+      if (p.recovery === 8) {
+        p.interval = Math.max(34, p.interval - 4);
+        p.recovery = 0;
+      }
+    }
+    const id = trace.length + 1;
+    p.inflight.push({ id, started: now });
+    acks.push({ id, at: now + ackMs });
+    trace.push({ at: now, interval: p.interval });
+  }
+  return { trace, fps: ((trace.length - 1) * 1000) / (trace[trace.length - 1].at - trace[0].at) };
+}
+
+// ------------------------------------------------------------------- Xnamespace
+// superPower and the allow flags belong to a NAMESPACE, not to a client
+// (struct Xnamespace in Xext/namespace/namespace.h).
+export const NS_DEFAULT = {
+  root: { superpower: true, shape: true, xinput: true, builtin: true },
+  work: { superpower: false, shape: true, xinput: false },
+  ssh: { superpower: false, shape: false, xinput: false }
+};
+
+export const NS_OPS = {
+  resource: 'Read its window (GetImage)',
+  send: 'Send it an event (SendEvent)',
+  receive: 'Watch its window for events',
+  clipboard: 'Paste from its CLIPBOARD'
+};
+
+export function checkNamespace(op, from, to, table = NS_DEFAULT) {
+  const power = table[from].superpower;
+  const same = from === to;
+  if (op === 'receive' && !same && power) {
+    return { allowed: false, result: 'Dropped', hook: 'hook-receive.c',
+      why: 'hookReceive() only tests for the same namespace. superPower is not exempt, so the event is silently dropped.' };
+  }
+  if (op === 'clipboard') {
+    const name = (ns) => (table[ns].superpower ? 'CLIPBOARD' : `<${ns}>CLIPBOARD`);
+    const allowed = name(from) === name(to);
+    return { allowed, result: `${name(from)} vs ${name(to)}`, hook: 'hook-selection.c',
+      why: allowed ? 'Both names resolve to the same selection.'
+        : 'The server renames selections per namespace, so these are two different clipboards. This applies to root too.' };
+  }
+  const hook = op === 'send' ? 'hook-send.c' : 'hook-resource.c';
+  if (power) return { allowed: true, result: 'Success', hook, why: `Namespace "${from}" has superPower.` };
+  if (same) return { allowed: true, result: 'Success', hook, why: 'Both clients are in the same namespace.' };
+  return { allowed: false, result: op === 'send' ? 'BadWindow' : 'BadAccess', hook,
+    why: 'Different namespaces, and the caller has no superPower.' };
+}
+
+// Ref: Xext/namespace/hook-ext-access.c
+export function checkExtension(ext, ns, table = NS_DEFAULT) {
+  if (table[ns].superpower) return true;
+  if (ext === 'SHAPE') return table[ns].shape;
+  if (ext === 'XInputExtension') return table[ns].xinput;
+  return !['X-NAMESPACE', 'RECORD', 'XTEST'].includes(ext);
+}
+
+// Grammar from parseLine() in Xext/namespace/config.c.
+export function namespaceConfig(table, cookies) {
+  const auth = (ns) => `auth MIT-MAGIC-COOKIE-1 ${cookies[ns]}`;
+  const lines = ['# auth lines before the first namespace belong to root', auth('root')];
+  for (const [ns, f] of Object.entries(table)) {
+    if (f.builtin) continue;
+    lines.push('', `namespace ${ns} root`, `  ${auth(ns)}`);
+    if (f.shape) lines.push('  allow shape');
+    if (f.xinput) lines.push('  allow xinput');
+    if (f.superpower) lines.push('  superpower');
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function namespaceCommands(table, cookies) {
+  const names = Object.keys(table);
+  return [
+    'umask 077; mkdir -p ~/xns && cd ~/xns',
+    "cat > ns.conf <<'NS'", namespaceConfig(table, cookies).trimEnd(), 'NS',
+    ...names.map((n) => `touch ${n}.xauth; xauth -f ${n}.xauth add :77 . ${cookies[n]}`),
+    '# Needs an XLibre 25.3 Xvfb. It is off-screen, so your desktop is not touched.',
+    'Xvfb :77 -screen 0 800x600x24 -nolisten tcp -namespace ns.conf & sleep 2',
+    ...names.map((n) => `printf '%s: ' ${n}; XAUTHORITY=$PWD/${n}.xauth xdpyinfo -display :77 | grep -c -E 'X-NAMESPACE|XTEST|RECORD'`),
+    'kill %1'
+  ].join('\n');
+}
+
+// ----------------------------------------------------------------- Xmodesetting
+// Ref: hw/kdrive/modesetting/{modesetting.c,msinit.c,Xmodesetting.man}
+export function planXmodesetting({ node, dumb, glamor, rotation, shadow }) {
+  const mapped = rotation !== 0 || !glamor;
+  const args = [':1'];
+  if (node) args.push('-dev', node);
+  if (!glamor) args.push('-dumb');
+  if (rotation) args.push('-notile');
+  if (!shadow) args.push('-noshadow');
+  if (rotation) args.push('-screen', `0x0@${rotation}`);
+  const facts = [
+    [dumb !== false, dumb === false
+      ? 'DRM_CAP_DUMB_BUFFER is missing: auto-detection skips this card.'
+      : dumb ? 'DRM_CAP_DUMB_BUFFER is present: auto-detection accepts this card.' : 'Dumb-buffer support unknown until the host probe runs.'],
+    [true, mapped ? 'Front buffer: CPU-mapped.' : 'Front buffer: tiled if the driver allows it, otherwise CPU-mapped.'],
+    [true, rotation ? 'ShadowFB is forced on, because rotation needs it.'
+      : mapped ? `ShadowFB: ${shadow ? 'on' : 'off'}.` : 'ShadowFB is forced off while the front buffer is tiled.'],
+    [false, 'Explicit sync: not available here. hw/kdrive never registers the fenced flush that Present 1.4 requires; use Xorg with the modesetting or amdgpu driver.']
+  ];
+  return { command: `xinit -- /usr/bin/Xmodesetting ${args.join(' ')}`, facts };
+}
+
+// Same three tests, in the same order, as glamor_egl_syncobj_supported() in glamor/glamor_egl.c.
+export function explicitSyncSupport(card) {
+  if (!card || !card.opened) return { ok: null, text: 'Run the host probe to find out.' };
+  if (!card.timeline) return { ok: false, text: 'disabled (no timeline syncobjs)' };
+  if (!card.eventfd) return { ok: false, text: 'disabled (no syncobj eventfd)' };
+  return { ok: true, text: 'kernel side ready (timeline syncobjs and eventfd)' };
+}

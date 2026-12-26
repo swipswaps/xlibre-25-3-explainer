@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/xlibre_explainer.db")
 VEC_AVAILABLE = False
@@ -117,6 +117,14 @@ def init_db():
                 VALUES (new.id, new.note);
             END;
         """)
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS checkpoints_ad
+            AFTER DELETE ON checkpoints
+            BEGIN
+                INSERT INTO checkpoints_fts(checkpoints_fts, rowid, note)
+                VALUES ('delete', old.id, old.note);
+            END;
+        """)
         conn.commit()
     finally:
         conn.close()
@@ -126,6 +134,7 @@ init_db()
 
 
 class CheckpointIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     note: str = Field(min_length=1, max_length=4000)
 
 
@@ -276,7 +285,7 @@ def xlibre_status():
             cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
         except Exception:
             continue
-        if "Xorg" in cmdline or "XLibre" in cmdline or "Xlibre" in cmdline:
+        if os.path.basename(cmdline.split(" ", 1)[0]) in ("X", "Xorg", "Xorg.bin", "XLibre", "Xlibre"):
             pid = int(entry.name)
             result["pids"].append(pid)
             result["cmdlines"][str(pid)] = cmdline[:200]
@@ -344,3 +353,32 @@ def search_checkpoints(q: str = Query(min_length=1)):
         return {"items": [dict(row) for row in rows], "mode": "like-fallback"}
     finally:
         conn.close()
+
+
+# --- added by scripts/upgrade_labs.sh; imports are local so they cannot clash with those above
+import json as _json
+from pathlib import Path as _Path
+
+from fastapi import HTTPException as _HTTPException
+
+
+@app.delete("/api/checkpoints/{note_id}")
+def delete_checkpoint(note_id: int):
+    conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM checkpoints WHERE id = ?", (note_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise _HTTPException(status_code=404, detail="no such checkpoint")
+        return {"deleted": note_id}
+    finally:
+        conn.close()
+
+
+@app.get("/api/host/probe")
+def host_probe():
+    """Written on the host by scripts/host_probe.py; the container needs no device access."""
+    try:
+        return _json.loads(_Path(DB_PATH).with_name("host_probe.json").read_text())
+    except (OSError, ValueError):
+        return {"probed_at": None}

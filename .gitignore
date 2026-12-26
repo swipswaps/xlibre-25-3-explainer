@@ -7,3 +7,7 @@ backend/__pycache__/
 .backups/
 .env
 *.log
+data/host_probe.json
+__pycache__/
+test-results/
+playwright-report/

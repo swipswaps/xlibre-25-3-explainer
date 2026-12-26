@@ -1,80 +1,87 @@
 import { test, expect, Page } from '@playwright/test';
 
+// Ref: https://playwright.dev/docs/test-assertions
 const LOCAL_URL = process.env.LOCAL_URL || '';
 const PAGES_URL = process.env.PAGES_URL || 'https://swipswaps.github.io/xlibre-25-3-explainer/';
 
-const NAMESPACE_CASES = [
-  'Xnamespace: root -> non-root allowed',
-  'Xnamespace: cross non-root blocked',
-  'Xnamespace: superpower non-root -> other allowed',
-];
+async function open(page: Page, url: string) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url);
+  await expect(page.locator('h1')).toHaveText('XLibre 25.3 Guided Explainer');
+  await expect(page.getByTestId('status')).not.toContainText('checking');
+  return errors;
+}
+// Tests write to your real database, so remove what they wrote.
+test.afterEach(async ({ request }) => {
+  if (!LOCAL_URL) return;
+  const res = await request.get('http://127.0.0.1:8000/api/checkpoints');
+  for (const n of (await res.json()).items) {
+    if (/^(e2e|offline) \d{13}$/.test(n.note)) await request.delete(`http://127.0.0.1:8000/api/checkpoints/${n.id}`);
+  }
+});
+const step = (page: Page, name: string) => page.locator('nav').getByRole('button', { name }).click();
 
-async function waitForApp(page: Page) {
-  await page.waitForSelector('#root', { state: 'attached', timeout: 30000 });
-  await page.waitForFunction(
-    () => {
-      const root = document.querySelector('#root');
-      return Boolean(root && root.childElementCount > 0);
-    },
-    { timeout: 30000 }
-  );
-  await page.waitForFunction(
-    () => {
-      const header = document.querySelector('header p');
-      return Boolean(header && !/probing/i.test(header.textContent || ''));
-    },
-    { timeout: 30000 }
-  );
-  await expect(page.locator('h1')).toContainText('XLibre 25.3 Guided Explainer', { timeout: 30000 });
+async function tour(page: Page) {
+  const verdict = page.getByTestId('sync-verdict');
+  await page.getByLabel('Synchronization').selectOption('unfenced');
+  await expect(verdict).not.toContainText(/^0 incomplete/);
+  await page.getByLabel('Synchronization').selectOption('explicit');
+  await expect(verdict).toContainText(/^0 incomplete, 0 overwritten/);
+
+  await step(page, 'Xsixel');
+  await page.getByLabel('What changed on screen').selectOption('caret');
+  await expect(page.getByTestId('sixel-stats')).toContainText('Partial update');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download .six file' }).click();
+  expect((await download).suggestedFilename()).toBe('xsixel-caret.six');
+
+  await step(page, 'Xnamespace');
+  await expect(page.getByTestId('ns-resource')).toContainText('BadAccess');
+  await page.getByLabel('A client in', { exact: true }).selectOption('root');
+  await expect(page.getByTestId('ns-resource')).toContainText('Success');
+  await expect(page.getByTestId('ns-receive')).toContainText('Dropped');
+
+  await step(page, 'Xmodesetting');
+  await page.getByLabel('Rotation').selectOption('90');
+  await expect(page.getByTestId('kms-command')).toContainText('-notile -screen 0x0@90');
 }
 
-async function runSelfCheck(page: Page) {
-  await waitForApp(page);
-  const runBtn = page.getByRole('button', { name: /Run self-check/ });
-  await expect(runBtn).toBeVisible();
-  await runBtn.click();
-  await expect(runBtn).toBeEnabled({ timeout: 90000 });
-}
-
-test.describe('local Docker frontend', () => {
-  test.skip(!LOCAL_URL, 'no local frontend reachable');
-
-  test('self-check shows all three Xnamespace cases PASS and backend OK', async ({ page }) => {
-    await page.goto(LOCAL_URL, { waitUntil: 'domcontentloaded' });
-    await runSelfCheck(page);
-    for (const name of NAMESPACE_CASES) {
-      const row = page.locator('li', { hasText: name }).first();
-      await expect(row, `missing row: ${name}`).toBeVisible();
-      await expect(row, `row should be OK: ${name}`).toContainText('OK');
-    }
-    await expect(page.locator('li', { hasText: 'Backend /api/health' }).first()).toContainText('OK');
-    await expect(page.locator('li', { hasText: 'Backend POST then GET round-trip' }).first()).toContainText('OK');
-  });
-
-  test('interactive Xnamespace lab reflects evaluateNsAccess', async ({ page }) => {
-    await page.goto(LOCAL_URL, { waitUntil: 'domcontentloaded' });
-    await waitForApp(page);
-    await page.getByRole('button', { name: /3\. Xnamespace lab/ }).click();
-    await expect(page.getByText(/Access blocked:/)).toBeVisible({ timeout: 5000 });
-    const sourceSelect = page.locator('select').filter({ has: page.locator('option[value="browser-a"]') }).first();
-    await sourceSelect.selectOption('xfce-panel');
-    await expect(page.getByText(/Access allowed:/)).toBeVisible({ timeout: 5000 });
-    await sourceSelect.selectOption('browser-a');
-    await expect(page.getByText(/Access blocked:/)).toBeVisible({ timeout: 5000 });
-    const browserCard = page.locator('div:has(> strong:text-is("browser-a"))').first();
-    await browserCard.locator('input[type="checkbox"]').first().check();
-    await expect(page.getByText(/Access allowed:/)).toBeVisible({ timeout: 5000 });
-  });
+test('local: full tour, notes and self-check against the backend', async ({ page }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  const errors = await open(page, LOCAL_URL);
+  await expect(page.getByTestId('status')).toContainText('connected');
+  await tour(page);
+  await step(page, 'Record and search');
+  const note = `e2e ${Date.now()}`;
+  await page.getByLabel('Note', { exact: true }).fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await page.getByLabel('Search notes').fill(note);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByTestId('notes-status')).toHaveText('1 found, searched with fts5.');
+  await page.getByRole('button', { name: 'Run self-check' }).click();
+  await expect(page.getByText('OK', { exact: true })).toHaveCount(5);
+  expect(errors).toEqual([]);
 });
 
-test.describe('GitHub Pages deployment', () => {
-  test('self-check shows Xnamespace cases PASS (backend optional)', async ({ page }) => {
-    await page.goto(PAGES_URL, { waitUntil: 'domcontentloaded' });
-    await runSelfCheck(page);
-    for (const name of NAMESPACE_CASES) {
-      const row = page.locator('li', { hasText: name }).first();
-      await expect(row, `missing row: ${name}`).toBeVisible();
-      await expect(row, `row should be OK: ${name}`).toContainText('OK');
-    }
-  });
+test('local: notes written offline reach the backend later', async ({ page }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await page.route('**/127.0.0.1:8000/**', (r) => r.abort());
+  await open(page, LOCAL_URL);
+  await step(page, 'Record and search');
+  const note = `offline ${Date.now()}`;
+  await page.getByLabel('Note', { exact: true }).fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await expect(page.locator('.notes li').first()).toContainText('not sent yet');
+  await page.unroute('**/127.0.0.1:8000/**');
+  await page.reload();
+  const row = page.locator('.notes li', { hasText: note });
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toContainText('not sent yet');
+});
+
+test('GitHub Pages: tour works without a backend', async ({ page }) => {
+  const errors = await open(page, PAGES_URL);
+  await tour(page);
+  expect(errors).toEqual([]);
 });

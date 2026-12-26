@@ -1,27 +1,74 @@
-import fs from 'fs';
-const src = fs.readFileSync('src/App.jsx', 'utf8');
-// Extract evaluateNsAccess function
-const m = src.match(/function evaluateNsAccess\(src, dst\) \{[\s\S]*?\n\}/);
-if (!m) { console.error('evaluateNsAccess not found'); process.exit(1); }
-const evaluateNsAccess = new Function(`${m[0]}; return evaluateNsAccess;`)();
+// Lab engine tests. The Pages workflow already runs this file before every build.
+// Ref: https://nodejs.org/api/test.html
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../src/labs.js';
 
-const root = { id: 'xfce-panel', ns: 'root', superpower: true };
-const work = { id: 'browser-a', ns: 'ns-work', superpower: false };
-const ssh  = { id: 'term-b', ns: 'ns-ssh', superpower: false };
-const workSuper = { id: 'browser-a', ns: 'ns-work', superpower: true };
+test('explicit sync never flips an unfinished frame; no fence does', () => {
+  for (let gpuMs = 4; gpuMs <= 40; gpuMs += 1) {
+    for (const buffers of [2, 3]) {
+      for (const mode of ['explicit', 'fenced']) {
+        const sim = L.simulateSync({ mode, gpuMs, buffers });
+        assert.equal(sim.incomplete + sim.overwrite, 0, `${mode} ${gpuMs} ms, ${buffers} buffers`);
+      }
+    }
+  }
+  assert.ok(L.simulateSync({ mode: 'unfenced', gpuMs: 22, buffers: 3 }).incomplete > 0);
+  assert.ok(L.simulateSync({ mode: 'explicit', gpuMs: 4, buffers: 2, honorRelease: false }).overwrite > 0);
+});
 
-const cases = [
-  ['root -> non-root allowed',        evaluateNsAccess(root, work).allowed === true,  evaluateNsAccess(root, work)],
-  ['cross non-root blocked',          evaluateNsAccess(work, ssh).allowed === false, evaluateNsAccess(work, ssh)],
-  ['superpower non-root -> allowed',  evaluateNsAccess(workSuper, ssh).allowed === true, evaluateNsAccess(workSuper, ssh)],
-];
+test('PresentPixmapSynced argument checks', () => {
+  assert.equal(L.validateSynced({ acquire: 1, release: 2, sameSyncobj: true }), 'Success');
+  assert.equal(L.validateSynced({ acquire: 5, release: 2, sameSyncobj: false }), 'Success');
+  assert.match(L.validateSynced({ acquire: 0, release: 2, sameSyncobj: false }), /BadValue/);
+  assert.match(L.validateSynced({ acquire: 2, release: 2, sameSyncobj: true }), /BadValue/);
+});
 
-let fail = 0;
-for (const [name, ok, r] of cases) {
-  console.log((ok ? 'PASS' : 'FAIL') + ': ' + name);
-  console.log('      reason: ' + (r.reason || '').slice(0, 120));
-  if (!ok) fail += 1;
-}
-console.log('');
-console.log(fail === 0 ? 'ALL PASS' : `${fail} FAILED`);
-process.exit(fail === 0 ? 0 : 1);
+test('SIXEL round trip stays within the palette error; patches are cell aligned', () => {
+  for (const { box } of Object.values(L.DAMAGE)) {
+    const b = L.alignDamage(box);
+    assert.equal(b.x1 % L.CELL.w + b.y1 % L.CELL.h, 0);
+    if (b.patch) assert.equal((b.y2 - b.y1) % 6, 0);
+    const rgb = L.cropRgb(L.drawDesktop(1), b);
+    const back = L.decodeSixel(L.encodeSixel(rgb, b.x2 - b.x1, b.y2 - b.y1)).rgb;
+    assert.ok(rgb.every((v, i) => Math.abs(v - back[i]) <= 26));
+  }
+  assert.equal(L.alignDamage(L.DAMAGE.caret.box).patch, true);
+  assert.equal(L.alignDamage(L.DAMAGE.full.box).patch, false);
+});
+
+test('pacing matches traces recorded from upstream pacing.c', () => {
+  const at = (ms, n) => L.simulatePacing(ms).trace.slice(0, n).map((t) => t.at);
+  assert.deepEqual(at(10, 4), [1000, 1034, 1068, 1102]);
+  assert.deepEqual(at(100, 12), [1000, 1034, 1101, 1168, 1235, 1302, 1369, 1436, 1503, 1570, 1633, 1696]);
+  assert.deepEqual(at(200, 8), [1000, 1034, 1200, 1267, 1400, 1467, 1600, 1667]);
+});
+
+// Recorded from Xvfb built from tag xlibre-xserver-25.3.0 with -namespace, using python-xlib.
+// Columns: resource, send, receive, clipboard. 1 = worked, 0 = refused, dropped or not shared.
+const SERVER = {
+  'root root': '1111', 'root work': '1100', 'root ssh': '1100', 'root admin': '1101',
+  'work root': '0000', 'work work': '1111', 'work ssh': '0000', 'work admin': '0000',
+  'ssh root': '0000', 'ssh work': '0000', 'ssh ssh': '1111', 'ssh admin': '0000',
+  'admin root': '1101', 'admin work': '1100', 'admin ssh': '1100', 'admin admin': '1111'
+};
+const TABLE = { ...L.NS_DEFAULT, admin: { superpower: true, shape: false, xinput: false } };
+
+test('namespace model matches a real 25.3.0 server', () => {
+  for (const [pair, expected] of Object.entries(SERVER)) {
+    const [from, to] = pair.split(' ');
+    const got = ['resource', 'send', 'receive', 'clipboard'].map((op) => Number(L.checkNamespace(op, from, to, TABLE).allowed)).join('');
+    assert.equal(got, expected, pair);
+  }
+  const sees = (ns) => ['X-NAMESPACE', 'RECORD', 'XTEST', 'SHAPE', 'XInputExtension'].filter((e) => L.checkExtension(e, ns, TABLE)).length;
+  assert.deepEqual(['root', 'work', 'ssh', 'admin'].map(sees), [5, 1, 0, 5]);
+});
+
+test('generated ns.conf and Xmodesetting command', () => {
+  const conf = L.namespaceConfig(TABLE, { root: '01', work: '02', ssh: '03', admin: '04' });
+  assert.match(conf, /^auth MIT-MAGIC-COOKIE-1 01$/m);
+  assert.match(conf, /namespace admin root\n {2}auth MIT-MAGIC-COOKIE-1 04\n {2}superpower/);
+  const plan = L.planXmodesetting({ node: '/dev/dri/card1', dumb: true, glamor: true, shadow: true, rotation: 90 });
+  assert.equal(plan.command, 'xinit -- /usr/bin/Xmodesetting :1 -dev /dev/dri/card1 -notile -screen 0x0@90');
+  assert.equal(L.explicitSyncSupport({ opened: true, timeline: true, eventfd: false }).text, 'disabled (no syncobj eventfd)');
+});
