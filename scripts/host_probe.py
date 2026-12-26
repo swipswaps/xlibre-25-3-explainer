@@ -217,7 +217,9 @@ def probe_xlab():
         tests = json.loads((REPO / "data/program_tests.json").read_text())
     except (OSError, ValueError):  # no test has been run yet
         tests = []
-    return {"windows": windows, "tests": tests, "log": [e for e in log if len(e) == 3], "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
+    data = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")
+    menu = [line[5:] for p in sorted((data / "applications").glob("xlab-*.desktop")) for line in read(p).splitlines() if line.startswith("Name=")]
+    return {"windows": windows, "menu": menu, "tests": tests, "log": [e for e in log if len(e) == 3], "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
 
 
 def address():

@@ -72,6 +72,11 @@ To use a program on 25.3 every day, put it in your menu:
   scripts/xlab.sh menu PROGRAM            adds "PROGRAM (XLibre 25.3.0)"
   scripts/xlab.sh menu --remove PROGRAM
 
+To carry copied text across (needs xclip: sudo dnf install xclip):
+  scripts/xlab.sh copy-in                 from your desktop into the window
+  scripts/xlab.sh copy-out                from the window to your desktop
+Add the window's name if several are open.
+
 Each name is its own X server, with its own clipboard and keyboard. Use one
 name per project, or to try a program on 25.3 before you upgrade.
 Bigger window:   XLAB_SIZE=1600x900 scripts/xlab.sh run work PROGRAM
@@ -133,7 +138,8 @@ A program does not appear in its xlab window
 
 Signing in from a program in an xlab window
   The sign-in page opens in the browser on your desktop. The clipboards are
-  separate, so if the program shows a code, type it instead of pasting it.
+  separate, so if the program shows a code, type it, or copy it there and
+  run  scripts/xlab.sh copy-out  before you paste it.
   If VS Code is open on your desktop as well, close that copy first, or the
   answer from the browser goes there.
 

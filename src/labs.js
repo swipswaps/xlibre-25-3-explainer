@@ -276,6 +276,10 @@ export const USES = {
     see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
   menu: { label: 'Start it from my menu', why: 'Adds an entry to your desktop’s menu, so that you can use the program on 25.3 every day without a terminal. Your normal entry stays.',
     see: '“added to your menu”. Then open your menu and look for the program’s name followed by “(XLibre 25.3.0)”. If it cannot start, a notification says why.' },
+  copyin: { label: 'Copy text into a window', why: 'Every window has its own clipboard, so Ctrl+V does not reach it from your desktop. This command carries the text across once.',
+    see: 'Copy text on your desktop (Ctrl+C), run the command, then paste in the window (Ctrl+V). To do it often, give the command a keyboard shortcut in your desktop’s settings. It needs xclip (sudo dnf install xclip).' },
+  copyout: { label: 'Copy text out of a window', why: 'The other direction: from a window to your desktop.',
+    see: 'Copy text in the window (Ctrl+C), run the command, then paste on your desktop (Ctrl+V). It needs xclip (sudo dnf install xclip).' },
   many: { label: 'Test several programs', why: 'Opens your programs one after another, notes which ones show a picture, and closes them. Programs that are open on your desktop are left alone.',
     see: 'A window titled “test (XLibre 25.3.0)” in which programs appear and close. Leave it alone until it closes. The results appear below, with a picture of each.' },
   apart: { label: 'Keep two things apart', why: 'Two windows, two clipboards. What you copy in “work” cannot be pasted or read in “private”.',
@@ -285,12 +289,14 @@ export const USES = {
   ssh: { label: 'Use it from another computer', why: 'Run a program that is on this computer from any terminal that shows pictures. No remote desktop needed.',
     see: 'Type this on the other computer. The program runs here and appears there. This computer must accept ssh logins, and the terminal there must support SIXEL (Konsole, foot, WezTerm, xterm -ti vt340).' }
 };
-export function useCommands(use, program, { repo = '', login = 'you@this-computer' } = {}, several = []) {
+export function useCommands(use, program, { repo = '', login = 'you@this-computer', xlab } = {}, several = [], window = xlab?.windows?.[0]?.name || '') {
   const run = program.trim();
   const tool = repo ? quote(`${repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
   return {
     window: `${tool} run try ${run}`,
     menu: `${tool} menu ${run}`,
+    copyin: `${tool} copy-in ${window}`,
+    copyout: `${tool} copy-out ${window}`,
     many: `${tool} test ${several.map(quote).join(' ')}`,
     apart: `${tool} run work ${run}\n${tool} run private ${run}\n${tool} check work private`,
     terminal: `${tool} sixel ${run}`,

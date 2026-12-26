@@ -12,6 +12,8 @@
 #   xlab.sh apps                       list the programs you have
 #   xlab.sh log                        what happened, with times; the page shows it too
 #   xlab.sh sixel PROGRAM [ARGS]       run a program inside this terminal (works over ssh)
+#   xlab.sh copy-in [NAME]             give a window the text that you copied on your desktop
+#   xlab.sh copy-out [NAME]            give your desktop the text that you copied in a window
 #   xlab.sh list                       show the open windows
 #   xlab.sh check NAME OTHER           show that OTHER cannot reach NAME
 #   xlab.sh stop [NAME]                close one window, or all of them
@@ -56,7 +58,7 @@ event() { printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" >> "$DIR/xlab.log
 }
 forget() { # name: remove the small state files of one window
   local n="${1:?}" d="${DIR:?}"
-  rm -f -- "${d:?}/${n:?}.display" "${d:?}/${n:?}.xauth" "${d:?}/${n:?}.title" "${d:?}/${n:?}.program" "${d:?}/${n:?}.bus" "${d:?}/${n:?}.pid"
+  rm -f -- "${d:?}/${n:?}.display" "${d:?}/${n:?}.xauth" "${d:?}/${n:?}.title" "${d:?}/${n:?}.program" "${d:?}/${n:?}.bus" "${d:?}/${n:?}.pid" "${d:?}/${n:?}.id"
 }
 program() { command -v "$1" >/dev/null || { say "no such program: $1"; exit 2; }; }
 
@@ -190,7 +192,7 @@ own_profile() { # name, program
 
 # Runs for the life of a window and reports what is in it. The X server announces each change, so
 # this waits instead of asking again and again.
-watch() { # name
+watch() { # name, container id
   local t old=""
   inside "$1" xprop -root -spy _NET_CLIENT_LIST _NET_ACTIVE_WINDOW | while read -r _; do
     sleep 0.3
@@ -200,13 +202,26 @@ watch() { # name
     [ -z "$t" ] || : > "$DIR/used-window"
     report
   done
-  bus_stop "$1"; forget "$1"
+  # A new window may already have this name. Then its files are not ours to remove.
+  if [ "$(window_id "$1")" = "${2:-}" ]; then bus_stop "$1"; forget "$1"; fi
   event INFO "window $1 closed"; report
+}
+window_id() { if [ -s "$DIR/$1.id" ]; then cat "$DIR/$1.id"; fi; }
+
+# "docker stop" returns before the name is free. Give it 20 s, then remove what is left.
+free_name() { # name
+  local i
+  for i in $(seq 1 80); do
+    [ -n "$(docker ps -aq --filter "name=^xlab-$1\$")" ] || return 0
+    sleep 0.25
+  done
+  event INFO "removing what is left of window $1"
+  docker rm -f "xlab-$1" >/dev/null
 }
 
 attend() { # name: give a window its message bus and its watcher
   bus_start "$1" "$(cat "$DIR/$1.display")" "$DIR/$1.xauth"
-  setsid bash "$HERE/scripts/xlab.sh" _watch "$1" >>"$DIR/tools.log" 2>&1 </dev/null &
+  setsid bash "$HERE/scripts/xlab.sh" _watch "$1" "$(window_id "$1")" >>"$DIR/tools.log" 2>&1 </dev/null &
 }
 
 # Two windows that open at the same moment would pick the same display number, so they take turns.
@@ -228,12 +243,13 @@ open_window() { # name
   need docker docker-cli
   [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
   build || return 2
-  local n i auth="$DIR/$1.xauth"
+  local n i id auth="$DIR/$1.xauth"
+  free_name "$1" || return 2
   n="$(free_display)" && new_key "$auth" "$n" || return 2
   : > "$DIR/tools.log"; SECONDS=0
-  desktop -d --name "xlab-$1" "$IMAGE" \
-    Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth" >/dev/null || { event FAILURE "docker could not start the 25.3.0 window $1; the reason is above"; return 2; }
-  echo "$n" > "$DIR/$1.display"
+  id="$(desktop -d --name "xlab-$1" "$IMAGE" \
+    Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth")" || { event FAILURE "docker could not start the 25.3.0 window $1; the reason is above"; return 2; }
+  echo "$id" > "$DIR/$1.id"; echo "$n" > "$DIR/$1.display"
   for i in $(seq 1 60); do inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break; sleep 0.25; done
   if [ "$i" -eq 60 ]; then event FAILURE "the 25.3.0 window $1 did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
   docker exec -d -e "DISPLAY=:$n" -e "XAUTHORITY=$auth" "xlab-$1" openbox || return 2
@@ -420,12 +436,42 @@ stop() { # name, or everything
     docker stop -t 3 "xlab-$n" >/dev/null || continue
     for _ in $(seq 1 30); do [ -e "$DIR/$n.display" ] || break; sleep 0.1; done  # the watcher tidies up
     if [ -e "$DIR/$n.display" ]; then bus_stop "$n"; forget "$n"; event INFO "window $n closed"; report; else say "closed $n"; fi
+    free_name "$n"
     # Let its program end as well, for at most 5 s. Otherwise the next run finds "code" still there and
     # gives it a second profile. A copy on your desktop has the same name, hence the limit.
     if [ -n "$p" ] && command -v pgrep >/dev/null; then
       for _ in $(seq 1 20); do pgrep -u "$(id -u)" -x "$p" >/dev/null || break; sleep 0.25; done
     fi
   done
+}
+
+# Each window has its own clipboard on purpose. These two commands carry text across, once, when you ask.
+# Only the length is logged. Ref: https://github.com/astrand/xclip
+clipboard() { # read|write
+  if command -v xclip >/dev/null; then
+    if [ "$1" = read ]; then xclip -o -selection clipboard; else xclip -i -selection clipboard; fi
+  elif command -v xsel >/dev/null; then
+    if [ "$1" = read ]; then xsel --output --clipboard; else xsel --input --clipboard; fi
+  fi
+}
+carry() { # in|out, name
+  local name="${2:-}" text window
+  command -v xclip >/dev/null || command -v xsel >/dev/null || { event FAILURE "copying text needs xclip: sudo dnf install xclip"; return 2; }
+  if [ -z "$name" ]; then
+    name="$(names)"
+    [ "$(printf '%s\n' "$name" | wc -l)" -eq 1 ] || { event FAILURE "several windows are open, so name one: $(printf '%s' "$name" | tr '\n' ' ')"; return 2; }
+  fi
+  [ -n "$name" ] || { event FAILURE "no 25.3.0 window is open"; return 2; }
+  valid "$name" || return 2
+  running "$name" || { event FAILURE "window $name is not open"; return 2; }
+  window=(env "DISPLAY=:$(cat "$DIR/$name.display")" "XAUTHORITY=$DIR/$name.xauth")
+  if [ "$1" = in ]; then text="$(clipboard read 2>>"$DIR/tools.log")"; else text="$("${window[@]}" bash "$0" _clip read 2>>"$DIR/tools.log")"; fi
+  [ -n "$text" ] || { event FAILURE "there is no text to copy: select some and press Ctrl+C first"; return 1; }
+  # The tool stays in the background to hand the text out, so it must not keep this script's output open.
+  if [ "$1" = in ]; then printf '%s' "$text" | "${window[@]}" bash "$0" _clip write >>"$DIR/tools.log" 2>&1
+  else printf '%s' "$text" | clipboard write >>"$DIR/tools.log" 2>&1; fi || { event FAILURE "the text was not copied"; return 1; }
+  if [ "$1" = in ]; then event SUCCESS "copied ${#text} characters from your desktop into $name"; else event SUCCESS "copied ${#text} characters from $name to your desktop"; fi
+  report
 }
 
 check() { # the same request, with the right key and with the other window's key
@@ -519,9 +565,12 @@ case "$cmd" in
       --remove) entry="$(python3 "$HERE/scripts/menu_entry.py" remove "${*:2}")" && event SUCCESS "removed from your menu: $entry" ;;
       *) entry="$(python3 "$HERE/scripts/menu_entry.py" add "$*")" && event SUCCESS "added to your menu: $entry" ;;
     esac; report ;;
+  copy-in) carry in "${1:-}" ;;
+  copy-out) carry out "${1:-}" ;;
+  _clip) clipboard "$1" ;;
   apps) apps ;;
   log) cat "$DIR/xlab.log" ;;
-  _watch) watch "$1" ;;
+  _watch) watch "$1" "${2:-}" ;;
   _opened) opened "$1" ;;
   stop) stop "$@" ;;
   *) awk 'NR > 1 && /^#/ { print substr($0, 3); next } NR > 1 { exit }' "$0" ;;

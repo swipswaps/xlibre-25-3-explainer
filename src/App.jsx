@@ -412,7 +412,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const [picked, setPicked] = useState(null);
   const [typed, setTyped] = useState('');
   const [several, setSeveral] = useState([]);
-  const { windows = [], used = [], log = [], tests = [] } = probe?.xlab || {};
+  const { windows = [], used = [], log = [], tests = [], menu = [] } = probe?.xlab || {};
   const verdicts = L.verdicts(notes);
   const again = tests.filter((t) => ['failed', 'empty'].includes(t.status)).map((t) => t.command || t.program);
   const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
@@ -426,19 +426,25 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   useEffect(() => { used.forEach((k) => done(k)); }, [used.join(), done]);
   const choice = picked ?? programs[0]?.command ?? '';
   const program = choice === 'other' ? typed : choice;
-  const command = L.useCommands(use, program, probe || {}, several);
+  const [target, setTarget] = useState('');
+  const copies = use === 'copyin' || use === 'copyout';
+  const picks = use !== 'many' && !copies;
+  const command = L.useCommands(use, program, probe || {}, several, windows.some((w) => w.name === target) ? target : undefined);
   const stop = L.useCommands('window', '', probe || {}).replace(/ run try$/, ' stop');
   const needs = use === 'terminal' || use === 'ssh' || use === 'menu';
   return (
     <>
       <div className="row">
         <Choice label="What do you want to do?" value={use} onChange={setUse} options={Object.fromEntries(Object.entries(L.USES).map(([k, v]) => [k, v.label]))} />
-        {use !== 'many' && (programs.length > 0
+        {copies && windows.length > 1 && <Choice label="Window" value={windows.some((w) => w.name === target) ? target : windows[0].name} onChange={setTarget} options={Object.fromEntries(windows.map((w) => [w.name, w.name]))} />}
+        {picks && (programs.length > 0
           ? <Choice label="Your program" value={choice} onChange={setPicked} options={{ ...Object.fromEntries(programs.map((p) => [p.command, p.name])), other: 'Another command' }} />
           : <label>Your program<input aria-label="Command" value={typed} onChange={(e) => { setPicked('other'); setTyped(e.target.value); }} placeholder={needs ? 'for example kate' : 'empty: picks one you have'} spellCheck="false" /></label>)}
-        {use !== 'many' && programs.length > 0 && choice === 'other' && <label>Command<input aria-label="Command" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="for example kate notes.txt" spellCheck="false" /></label>}
+        {picks && programs.length > 0 && choice === 'other' && <label>Command<input aria-label="Command" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="for example kate notes.txt" spellCheck="false" /></label>}
       </div>
       {use === 'menu' && program.trim() && <p className="dim">To take it out again: <code>{command.replace(/ menu /, ' menu --remove ')}</code></p>}
+      {use === 'menu' && menu.length > 0 && <p data-testid="use-menu" className="ok">In your menu now: {menu.join(', ')}</p>}
+      {copies && !windows.length && <p className="warn">No window is open. Open a program with “Try a program on 25.3” first.</p>}
       {!programs.length && <p className="warn">{online ? 'Your list of programs is not loaded. Run python3 scripts/host_probe.py in the repository folder, or type a command.' : 'Connect the backend to choose from the programs on this computer. '}{!online && <button type="button" className="small" onClick={goTo}>Go to Backend</button>}</p>}
       <p>{L.USES[use].why}</p>
       {use === 'many' && programs.length > 0 && <fieldset><legend>Programs to test ({several.length || 'the next 6 that were not tested yet'})</legend>
