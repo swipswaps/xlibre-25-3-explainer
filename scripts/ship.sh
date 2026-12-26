@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# scripts/ship.sh PATCH "commit message"
+#
+# Applies a git patch, then builds, tests, commits, pushes, deploys and checks the live site.
+# If anything fails before the commit, the files are put back and nothing is published.
+# Safe to repeat: a patch that is already applied is not applied twice.
+# Replaces scripts/upgrade_labs.sh, which carried a second copy of every source file.
+#
+# RULES: set -u only. No in-place stream editor, no discarded stderr.
+# Implements rules 3 9 15 20 21 28 29 30 37 39 40 43 47 48 53 54 55 57 of your list.
+set -u
+
+PATCH="${1:?usage: scripts/ship.sh PATCH \"commit message\"}"
+MESSAGE="${2:?usage: scripts/ship.sh PATCH \"commit message\"}"
+STAMP="$(date -u +%Y%m%d%H%M%S)"
+BACKUP=".backups/${STAMP}"
+RESULTS="${BACKUP}/results.tsv"
+LOG="${BACKUP}/run.txt"
+NOTE="notes/ship_${STAMP}.txt"
+API="http://127.0.0.1:8000"
+FILES=()
+
+log_result() { # name PASS|FAIL|SKIP detail
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RESULTS"
+  printf '[%s] %s %s: %s\n' "$2" "$(date -u +%FT%TZ)" "$1" "$3" >&2
+}
+
+gate() { # name command...
+  local name="$1"; shift
+  printf '\n--- %s\n' "$name"
+  "$@"; local rc=$?
+  if [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0"; else log_result "$name" FAIL "exit $rc: $*"; fi
+  return "$rc"
+}
+
+preflight() {
+  local t missing=0
+  for t in git python3 node npm curl docker gh; do
+    command -v "$t" >/dev/null || { printf 'missing: %s\n' "$t"; missing=2; }
+  done
+  [ "$missing" -eq 0 ] || return 2
+  [ "$(git branch --show-current)" = main ] || { echo "switch to main first"; return 2; }
+  git diff --cached --quiet || { echo "you have staged changes; commit or unstage them first"; return 2; }
+  git fetch origin main || return 2
+  git merge-base --is-ancestor origin/main HEAD || { echo "origin/main is ahead; run: git pull --ff-only"; return 2; }
+  git push --dry-run origin main || { echo "cannot push; run: gh auth login && gh auth setup-git"; return 2; }
+  local f
+  while read -r _ _ f; do FILES+=("$f"); done < <(git apply --unidiff-zero --numstat "$PATCH")
+  [ "${#FILES[@]}" -gt 0 ] || { echo "no files in ${PATCH}"; return 2; }
+  printf 'files in this patch: %s\n' "${FILES[*]}"
+  patch_state
+}
+
+# The patch records the git hash of every file before and after. Files that match neither are yours
+# or newer, so nothing is touched. Ref: "index <hash>..<hash>", https://git-scm.com/docs/diff-format
+patch_state() { # prints "before" or "after"
+  python3 - "$PATCH" <<'PY'
+import hashlib, pathlib, re, sys
+seen, path = {}, None
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    if m := re.match(r"diff --git a/(\S+) b/\1$", line):
+        path = m[1]
+    elif m := re.match(r"index ([0-9a-f]{40})\.\.([0-9a-f]{40})", line):
+        data = pathlib.Path(path).read_bytes() if pathlib.Path(path).exists() else None
+        blob = "0" * 40 if data is None else hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        seen[path] = "after" if blob == m[2] else "before" if blob == m[1] else "other"
+other = [p for p, s in seen.items() if s == "other"]
+if other or not seen or len(set(seen.values())) > 1:
+    print("this patch was made for other versions of:", ", ".join(other or seen))
+    raise SystemExit(2)
+print(set(seen.values()).pop())
+PY
+}
+
+backup() {
+  local f
+  for f in "${FILES[@]}"; do
+    [ -e "$f" ] || continue
+    mkdir -p "${BACKUP}/$(dirname "$f")" && cp -p "$f" "${BACKUP}/${f}" && cmp "$f" "${BACKUP}/${f}" || return 2
+  done
+}
+
+restore() {
+  local f
+  for f in "${FILES[@]}"; do
+    if [ -e "${BACKUP}/${f}" ]; then cp -p "${BACKUP}/${f}" "$f" && cmp "$f" "${BACKUP}/${f}"; else rm -f "$f"; fi
+  done
+  log_result restore PASS "files restored from ${BACKUP}; this patch was not committed"
+}
+
+apply_patch() {
+  if [ "$(patch_state)" = before ]; then git apply --unidiff-zero "$PATCH" || return 2; fi
+  [ "$(patch_state)" = after ] && echo "every file matches the tested version"
+}
+
+syntax() {
+  local f
+  for f in backend/*.py scripts/*.py; do python3 -m py_compile "$f" || return 2; done
+  for f in scripts/*.sh lab/xsixel-demo; do bash -n "$f" || return 2; done
+}
+
+bundle() { npm run build && test -s dist/index.html; }
+asset() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$@"; }
+
+free_port() {
+  python3 - <<'PY'
+import socket
+for port in range(8080, 8180):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+        print(port)
+        break
+PY
+}
+
+stack() {
+  local current
+  current="$(docker compose port frontend 80)"
+  FRONTEND_PORT="${current##*:}"
+  case "$FRONTEND_PORT" in ''|0|*[!0-9]*) FRONTEND_PORT="$(free_port)" ;; esac
+  export FRONTEND_PORT
+  mkdir -p data
+  docker compose up -d --build || return 2
+  curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://127.0.0.1:${FRONTEND_PORT}/" | asset || return 2
+  curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "${API}/api/health" || return 2
+  printf '\n'
+  curl -fsS "${API}/api/host/probe" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+if not p["probed_at"]: raise SystemExit("backend cannot read data/host_probe.json")
+for c in p["cards"]:
+    print(c["node"], c["driver"], "timeline=%s eventfd=%s" % (c.get("timeline"), c.get("eventfd")), c.get("error", ""))
+print("X server:", p["x"]["vendor"] or "not detected", p["x"]["release"], "present:", p["x"].get("present"))'
+}
+
+notes_api() {
+  python3 - "$API" <<'PY'
+import json, sys, time, urllib.parse, urllib.request
+base = sys.argv[1] + "/api/"
+
+
+def call(path, method="GET", body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body else None)
+    start = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=20) as res:
+        return json.load(res), round((time.perf_counter() - start) * 1000)
+
+
+note = f"apicheck {time.time_ns()}"
+saved, save_ms = call("checkpoints", "POST", {"note": note})
+query = "search?q=" + urllib.parse.quote(note)
+found, search_ms = call(query)
+call(f"checkpoints/{saved['id']}", "DELETE")
+left, _ = call(query)
+print(f"save {save_ms} ms, search {search_ms} ms, mode {found['mode']}, found {len(found['items'])}, after delete {len(left['items'])}")
+if (found["mode"], len(found["items"]), len(left["items"])) != ("fts5", 1, 0):
+    raise SystemExit("save, search or delete is wrong in the backend itself")
+PY
+}
+
+commit() {
+  local f n
+  for f in "${FILES[@]}"; do
+    if git check-ignore -v "$f"; then echo "ignored by git: $f"; return 2; fi
+    git add -- "$f" || return 2
+  done
+  n="$(git diff --cached --name-only | wc -l)"
+  printf 'staged files: %s (at most %s expected)\n' "$n" "${#FILES[@]}"
+  git diff --cached --stat
+  [ "$n" -le "${#FILES[@]}" ] || return 2
+  if [ "$n" -eq 0 ]; then echo "nothing new to commit"; else git commit -m "$MESSAGE"; fi
+}
+
+slug() {
+  git remote get-url origin | python3 -c '
+import re, sys
+m = re.search(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?$", sys.stdin.read().strip())
+if not m: raise SystemExit("origin is not a GitHub remote")
+print(m[1] + "/" + m[2])'
+}
+
+run_id() { gh api "repos/$1/actions/workflows/pages.yml/runs?head_sha=$2" --jq '.workflow_runs[0].id // empty'; }
+
+# Ref: https://docs.github.com/en/rest/actions/workflow-runs
+deploy() {
+  local repo sha id="" state="" i
+  repo="$(slug)" || return 2
+  sha="$(git rev-parse HEAD)"
+  # A rerun may sit on top of an evidence commit, which has no run of its own.
+  for i in 1 2 3 4 5 6; do id="$(run_id "$repo" "$sha")"; [ -n "$id" ] && break; sleep 5; done
+  if [ -z "$id" ]; then
+    echo "no run for ${sha}; starting one"
+    gh workflow run pages.yml -R "$repo" || return 2
+    for i in 1 2 3 4 5 6; do sleep 5; id="$(run_id "$repo" "$sha")"; [ -n "$id" ] && break; done
+  fi
+  case "$id" in ''|*[!0-9]*) echo "no workflow run found"; return 2 ;; esac
+  for i in $(seq 1 90); do
+    state="$(gh api "repos/${repo}/actions/runs/${id}" --jq '.status + " " + (.conclusion // "-")')"
+    printf 'run %s: %s\n' "$id" "$state"
+    case "$state" in "completed success") return 0 ;; completed*) gh run view "$id" -R "$repo" --log-failed; return 2 ;; esac
+    sleep 5
+  done
+  return 2
+}
+
+page_url() { local repo; repo="$(slug)" && printf 'https://%s.github.io/%s/\n' "${repo%%/*}" "${repo##*/}"; }
+
+live() { # the file name holds a hash of the content, so an equal name means this exact build is live
+  local url want got="" i
+  url="$(page_url)" || return 2
+  want="$(asset dist/index.html)"
+  for i in $(seq 1 24); do
+    got="$(curl -fsS "${url}?t=${STAMP}${i}" | asset)"
+    if [ "$got" = "$want" ]; then printf 'live: %s%s\n' "$url" "$got"; return 0; fi
+    sleep 5
+  done
+  printf 'live site has %s, this build is %s\n' "$got" "$want"
+  return 2
+}
+
+finish() { # hard gate: every required result must be PASS; SKIP is never PASS
+  python3 - "$RESULTS" <<'PY'
+import datetime, pathlib, sqlite3, sys
+rows = [line.split("\t") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+rules = {"preflight": 28, "backup": 21, "patch": 9, "dependencies": 28, "unit tests": 3, "syntax": 20, "build": 4,
+         "docker stack": 32, "notes API": 29, "e2e local": 29, "commit": 43, "push": 47, "deploy": 33,
+         "live site": 55, "e2e live": 29}
+now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+pathlib.Path("data").mkdir(exist_ok=True)
+db = sqlite3.connect("data/audit.db")
+db.execute("CREATE TABLE IF NOT EXISTS rule_compliance(rule_id, script_name, passed, evidence, ts)")
+db.executemany("INSERT INTO rule_compliance VALUES (?,?,?,?,?)",
+               [(rules.get(n, 48), "ship.sh", s == "PASS", f"{n}: {s} {d}", now) for n, s, d in rows])
+db.commit()
+print("\nRESULT (read back from data/audit.db)")
+for row in db.execute("SELECT rule_id, evidence FROM rule_compliance WHERE ts = ?", (now,)):
+    print("  rule %-3s %s" % row)
+status = {n: s for n, s, _ in rows}
+bad = [n for n in rules if status.get(n) != "PASS"]
+if bad:
+    raise SystemExit("NOT DONE. Missing, skipped or failed: " + ", ".join(bad))
+print("DONE. Every required gate passed.")
+PY
+}
+
+work() {
+  gate preflight preflight || return 2
+  gate backup backup || return 2
+  if ! gate patch apply_patch || ! gate dependencies npm ci --no-fund \
+    || ! gate "unit tests" node scripts/test_xnamespace_logic.mjs \
+    || ! gate syntax syntax || ! gate build bundle; then restore; return 2; fi
+  printf '\n--- host probe\n'
+  if python3 scripts/host_probe.py data/host_probe.json >/dev/null; then log_result "host probe" PASS "data/host_probe.json"
+  else log_result "host probe" FAIL "see the error above; the site still works"; fi
+  gate "docker stack" stack || { restore; return 2; }
+  gate "notes API" notes_api || { restore; return 2; }
+  gate "test browser" npx playwright install chromium || { restore; return 2; }
+  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" gate "e2e local" npx playwright test -g local || { restore; return 2; }
+  gate commit commit || return 2
+  gate push git push origin main || return 2
+  gate deploy deploy || return 2
+  gate "live site" live || return 2
+  printf '\nLocal copy, never needs permission: http://127.0.0.1:%s/\n' "$FRONTEND_PORT"
+  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" PAGES_URL="$(page_url)" gate "e2e live" npx playwright test -g "GitHub Pages"
+}
+
+evidence() {
+  local sha url repo
+  repo="$(slug)" || return 2
+  mkdir -p notes && cp "$LOG" "$NOTE" && git add -f -- "$NOTE" || return 2
+  git commit -q -m "docs: ship evidence ${STAMP} [skip ci]" -- "$NOTE" && git push -q origin main || return 2
+  sha="$(git rev-parse HEAD)"
+  url="https://raw.githubusercontent.com/${repo}/${sha}/${NOTE}"
+  curl -fsS --retry 12 --retry-delay 5 --retry-all-errors -o /dev/null "$url" || return 2
+  printf '%s\n' "$url"
+}
+
+if [ "$(tail -n 1 "$0")" != "# END ship.sh" ]; then echo "script is truncated; paste it again" >&2; exit 2; fi
+PATCH="$(realpath "$PATCH")"
+cd "$(dirname "$0")/.." || exit 2
+[ -d .git ] || { echo "not a git repository: $PWD" >&2; exit 2; }
+[ -s "$PATCH" ] || { echo "patch not found: $PATCH" >&2; exit 2; }
+mkdir -p "$BACKUP" && : > "$RESULTS"
+{ work; finish; } 2>&1 | tee "$LOG"
+RC="${PIPESTATUS[0]}"
+if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
+  if command -v xdg-open >/dev/null; then xdg-open "$(page_url)"; fi
+  evidence || { echo "evidence was not published; it is in ${LOG}" >&2; RC=2; }
+fi
+exit "$RC"
+# END ship.sh
