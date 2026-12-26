@@ -438,6 +438,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       <details><summary>What this does and does not do</summary>
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
+          <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
           <li>3D is drawn by the processor, so games and video are slow.</li>
           {probe?.x?.present?.syncobj && <li>Explicit sync needs nothing from here: your own {probe.x.vendor} {release(probe.x)} already offers it to programs.</li>}

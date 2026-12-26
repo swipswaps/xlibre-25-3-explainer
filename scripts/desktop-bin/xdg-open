@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Links, sign-in pages and files that a program in an xlab.sh window opens go to your desktop.
+# Without this, Firefox starts a second copy inside the window and stops with "already running".
+# xlab.sh puts this folder first in the PATH of those programs and keeps your desktop's settings in
+# XLAB_DESKTOP_*. Ref: https://www.freedesktop.org/wiki/Software/xdg-utils/
+set -u
+here="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+PATH="${PATH#"$here":}"
+for name in DISPLAY XAUTHORITY WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE \
+  GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE GTK_A11Y; do
+  saved="XLAB_DESKTOP_$name"
+  if [ -n "${!saved:-}" ]; then export "$name=${!saved}"; else unset "$name"; fi
+  unset "$saved"
+done
+bash "$here/../xlab.sh" _opened "${*: -1}"
+opener="${XLAB_OPEN_WITH:-xdg-open}"; unset XLAB_OPEN_WITH
+exec "$opener" "$@"
+# END xdg-open

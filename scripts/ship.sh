@@ -97,7 +97,7 @@ apply_patch() {
 syntax() {
   local f
   for f in backend/*.py scripts/*.py; do python3 -m py_compile "$f" || return 2; done
-  for f in scripts/*.sh lab/xsixel-demo; do bash -n "$f" || return 2; done
+  for f in scripts/*.sh scripts/desktop-bin/* lab/xsixel-demo; do bash -n "$f" || return 2; done
 }
 
 bundle() { npm run build && test -s dist/index.html; }

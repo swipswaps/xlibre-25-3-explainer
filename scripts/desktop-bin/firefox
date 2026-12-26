@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# GTK programs start Firefox by name instead of asking xdg-open. Send that to your desktop as well.
+# "xlab.sh run NAME firefox" is not affected: it uses the full path.
+XLAB_OPEN_WITH=firefox exec "$(dirname "$(realpath "$0")")/xdg-open" "$@"
+# END firefox

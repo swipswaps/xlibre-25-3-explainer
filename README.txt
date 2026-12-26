@@ -113,6 +113,17 @@ A program does not appear in its xlab window
   scripts/xlab.sh log  shows every step. If it says that the program opened
   on your desktop, close it there and try again.
 
+"Firefox is already running, but is not responding"
+  Press OK. Links now open in the browser on your desktop instead. A program
+  that was open before this fix needs a restart:
+    scripts/xlab.sh stop      then run it again
+
+Signing in from a program in an xlab window
+  The sign-in page opens in the browser on your desktop. The clipboards are
+  separate, so if the program shows a code, type it instead of pasting it.
+  If VS Code is open on your desktop as well, close that copy first, or the
+  answer from the browser goes there.
+
 VS Code or a browser opens without your settings
   A copy was already open on your desktop, so the window got a profile of
   its own, in ~/.local/share/xlab. To use your settings, close the desktop

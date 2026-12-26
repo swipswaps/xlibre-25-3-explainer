@@ -139,6 +139,20 @@ program_env() { # name, display, key file; sets ENV
   ENV=(env -u WAYLAND_DISPLAY -u SESSION_MANAGER XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb
     ELECTRON_OZONE_PLATFORM_HINT=x11 NO_AT_BRIDGE=1 GTK_A11Y=none "DISPLAY=:$2" "XAUTHORITY=$3")
   if [ -s "$DIR/$1.bus" ]; then ENV+=("DBUS_SESSION_BUS_ADDRESS=$(head -n 1 "$DIR/$1.bus")"); fi
+  # Links open in the browser on your desktop, if there is one (not over ssh): scripts/desktop-bin/xdg-open
+  local v
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    ENV+=("PATH=$HERE/scripts/desktop-bin:$PATH")
+    for v in DISPLAY XAUTHORITY WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE \
+      GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE GTK_A11Y; do
+      [ -z "${!v:-}" ] || ENV+=("XLAB_DESKTOP_$v=${!v}")
+    done
+  fi
+}
+opened() { # link or file: log only the site or the file name, because sign-in links hold secrets
+  local what="$1"
+  case "$what" in *://*) what="${what%%\?*}"; what="${what%%#*}"; what="$(printf '%s' "$what" | cut -d/ -f1-3)" ;; *) what="${what##*/}" ;; esac
+  event INFO "opened on your desktop: $what"; report
 }
 # VS Code and browsers allow one copy per profile, whatever the display. If one is open, use a
 # second profile; otherwise use yours. Sets EXTRA. "process" is the name to look for (15 letters at most).
@@ -223,10 +237,11 @@ run() { # name, program
     local pick; pick="$(first_program)"
     if [ -n "$pick" ]; then read -r -a pick <<< "$pick"; set -- "${pick[@]}"; say "picked $1; see xlab.sh apps for others"; fi
   fi
-  [ "$#" -eq 0 ] || program "$1"
+  if [ "$#" -gt 0 ]; then program "$1"; set -- "$(command -v "$1")" "${@:2}"; fi
   start_window "$name" || return 2
   before="$(windows_in "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   : > "$DIR/$name.exit"; SECONDS=0
+  local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
     docker exec -d -e "DISPLAY=:$(cat "$DIR/$name.display")" -e "XAUTHORITY=$DIR/$name.xauth" "xlab-$name" xterm
@@ -266,10 +281,10 @@ run() { # name, program
         fi
       done < <(windows_in "$name")
     fi
-    [ $((i % 12)) -ne 0 ] || say "still waiting for ${1:-xterm}: ${SECONDS} s"
+    [ $((i % 12)) -ne 0 ] || say "still waiting for ${label}: ${SECONDS} s"
   done
   if [ -n "$code" ] && [ "$code" != 0 ]; then event FAILURE "${1##*/} stopped with code $code before it showed a window"
-  else event FAILURE "${1:-xterm} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
+  else event FAILURE "${label} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
   report
   say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2
   say "To try another program: xlab.sh apps"
@@ -281,11 +296,17 @@ names() { docker ps --filter "name=^xlab-" --format '{{.Names}}' | cut -c6-; }
 list() { local n; for n in $(names); do printf '%s\t:%s\t%s\n' "$n" "$(cat "$DIR/$n.display")" "$(titles "$n" | tr '\n' ' ')"; done; }
 
 stop() { # name, or everything
-  local n
+  local n p
   for n in ${1:-$(names)}; do
+    p=""; if [ -s "$DIR/$n.program" ]; then p="$(cut -c1-15 "$DIR/$n.program")"; fi
     docker stop -t 3 "xlab-$n" >/dev/null || continue
     for _ in $(seq 1 30); do [ -e "$DIR/$n.display" ] || break; sleep 0.1; done  # the watcher tidies up
     if [ -e "$DIR/$n.display" ]; then bus_stop "$n"; forget "$n"; event INFO "window $n closed"; report; else say "closed $n"; fi
+    # Let its program end as well, for at most 5 s. Otherwise the next run finds "code" still there and
+    # gives it a second profile. A copy on your desktop has the same name, hence the limit.
+    if [ -n "$p" ] && command -v pgrep >/dev/null; then
+      for _ in $(seq 1 20); do pgrep -u "$(id -u)" -x "$p" >/dev/null || break; sleep 0.25; done
+    fi
   done
 }
 
@@ -323,7 +344,7 @@ PY
 
 sixel() {
   [ "$#" -gt 0 ] || { say "usage: xlab.sh sixel PROGRAM (see xlab.sh apps)"; return 2; }
-  program "$1"
+  program "$1"; set -- "$(command -v "$1")" "${@:2}"
   build || return 2
   local n auth rc pid code shown x=() where=here
   if ! has_sixel; then
@@ -356,7 +377,7 @@ sixel() {
   x=(Xsixel ":$n" -nolisten tcp -auth "$auth" -terminate)
   if [ "$where" = new ]; then
     # xterm silently drops pictures above maxGraphicSize, which is small by default.
-    desktop -d --name "xsixel-$n" "$IMAGE" xterm -T "$1 in a terminal (Xsixel 25.3.0)" -ti vt340 -xrm '*numColorRegisters: 256' \
+    desktop -d --name "xsixel-$n" "$IMAGE" xterm -T "${1##*/} in a terminal (Xsixel 25.3.0)" -ti vt340 -xrm '*numColorRegisters: 256' \
       -xrm '*maxGraphicSize: 4000x4000' -geometry 130x45 -e "${x[@]}" >/dev/null
     return
   fi
@@ -377,6 +398,7 @@ case "$cmd" in
   apps) apps ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" ;;
+  _opened) opened "$1" ;;
   stop) stop "$@" ;;
   *) awk 'NR > 1 && /^#/ { print substr($0, 3); next } NR > 1 { exit }' "$0" ;;
 esac
