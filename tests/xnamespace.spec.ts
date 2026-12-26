@@ -10,9 +10,7 @@ const NAMESPACE_CASES = [
 ];
 
 async function waitForApp(page: Page) {
-  // 1. React root mounted.
   await page.waitForSelector('#root', { state: 'attached', timeout: 30000 });
-  // 2. Root actually has children (React rendered, not just the mount node).
   await page.waitForFunction(
     () => {
       const root = document.querySelector('#root');
@@ -20,7 +18,6 @@ async function waitForApp(page: Page) {
     },
     { timeout: 30000 }
   );
-  // 3. Loading state gone (header stops saying "probing").
   await page.waitForFunction(
     () => {
       const header = document.querySelector('header p');
@@ -28,7 +25,6 @@ async function waitForApp(page: Page) {
     },
     { timeout: 30000 }
   );
-  // 4. Heading present.
   await expect(page.locator('h1')).toContainText('XLibre 25.3 Guided Explainer', { timeout: 30000 });
 }
 
@@ -46,7 +42,6 @@ test.describe('local Docker frontend', () => {
   test('self-check shows all three Xnamespace cases PASS and backend OK', async ({ page }) => {
     await page.goto(LOCAL_URL, { waitUntil: 'domcontentloaded' });
     await runSelfCheck(page);
-
     for (const name of NAMESPACE_CASES) {
       const row = page.locator('li', { hasText: name }).first();
       await expect(row, `missing row: ${name}`).toBeVisible();
@@ -60,16 +55,12 @@ test.describe('local Docker frontend', () => {
     await page.goto(LOCAL_URL, { waitUntil: 'domcontentloaded' });
     await waitForApp(page);
     await page.getByRole('button', { name: /3\. Xnamespace lab/ }).click();
-
     await expect(page.getByText(/Access blocked:/)).toBeVisible({ timeout: 5000 });
-
     const sourceSelect = page.locator('select').filter({ has: page.locator('option[value="browser-a"]') }).first();
     await sourceSelect.selectOption('xfce-panel');
     await expect(page.getByText(/Access allowed:/)).toBeVisible({ timeout: 5000 });
-
     await sourceSelect.selectOption('browser-a');
     await expect(page.getByText(/Access blocked:/)).toBeVisible({ timeout: 5000 });
-
     const browserCard = page.locator('div:has(> strong:text-is("browser-a"))').first();
     await browserCard.locator('input[type="checkbox"]').first().check();
     await expect(page.getByText(/Access allowed:/)).toBeVisible({ timeout: 5000 });
@@ -80,7 +71,6 @@ test.describe('GitHub Pages deployment', () => {
   test('self-check shows Xnamespace cases PASS (backend optional)', async ({ page }) => {
     await page.goto(PAGES_URL, { waitUntil: 'domcontentloaded' });
     await runSelfCheck(page);
-
     for (const name of NAMESPACE_CASES) {
       const row = page.locator('li', { hasText: name }).first();
       await expect(row, `missing row: ${name}`).toBeVisible();
