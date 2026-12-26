@@ -1,4 +1,5 @@
 import os
+import glob
 from pathlib import Path
 import re
 import sqlite3
@@ -217,18 +218,57 @@ def xlibre_status():
         "cmdlines": {},
         "version_string": None,
         "socket_present": False,
+        "log_present": False,
+        "log_path": None,
+        "detection_source": None,
     }
+
     try:
         if Path("/tmp/.X11-unix/X0").exists():
             result["socket_present"] = True
     except Exception:
         pass
 
+    # 1) Authoritative host X server log (mounted read-only at /var/log)
+    log_vendor = None
+    log_line = None
+    candidates = sorted(glob.glob("/var/log/Xorg.*.log"))
+    if "/var/log/Xorg.0.log" not in candidates:
+        candidates.append("/var/log/Xorg.0.log")
+
+    for lp in candidates:
+        try:
+            txt = Path(lp).read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        if "XLibre X Server" in txt or "X.Org X Server" in txt:
+            result["log_present"] = True
+            result["log_path"] = lp
+            for line in txt.splitlines():
+                if "XLibre X Server" in line:
+                    m = re.search(r"XLibre X Server\s+[0-9][0-9A-Za-z.\-]*", line)
+                    log_vendor = "xlibre"
+                    log_line = m.group(0) if m else line.strip()
+                    break
+                if "X.Org X Server" in line:
+                    m = re.search(r"X\.Org X Server\s+[0-9][0-9A-Za-z.\-]*", line)
+                    log_vendor = "xorg"
+                    log_line = m.group(0) if m else line.strip()
+                    break
+            break
+
+    if log_vendor:
+        result["vendor"] = log_vendor
+        result["version_string"] = log_line
+        result["detection_source"] = "xorg_log"
+
+    # 2) /proc scan (pid: host required)
     proc_root = Path("/proc")
     try:
         entries = list(proc_root.iterdir())
     except Exception:
         entries = []
+
     for entry in entries:
         if not entry.name.isdigit():
             continue
@@ -246,30 +286,35 @@ def xlibre_status():
                 result["exe_paths"][str(pid)] = exe
             except Exception:
                 pass
-            cmd_lower = cmdline.lower()
-            exe_lower = (exe or "").lower()
-            if "xlibre" in cmd_lower or "xlibre" in exe_lower:
-                result["vendor"] = "xlibre"
-            elif ("xorg" in cmd_lower or "xorg" in exe_lower or "x.org" in cmd_lower) and result["vendor"] != "xlibre":
-                result["vendor"] = "xorg"
+            if result["vendor"] == "unknown":
+                cmd_lower = cmdline.lower()
+                exe_lower = (exe or "").lower()
+                if "xlibre" in cmd_lower or "xlibre" in exe_lower:
+                    result["vendor"] = "xlibre"
+                    result["detection_source"] = "proc"
+                elif "xorg" in cmd_lower or "xorg" in exe_lower or "x.org" in cmd_lower:
+                    result["vendor"] = "xorg"
+                    result["detection_source"] = "proc"
 
     if result["pids"]:
         result["x_server_detected"] = True
+    elif result["log_present"] and result["socket_present"]:
+        result["x_server_detected"] = True
 
-    for candidate in ("X", "Xorg", "Xlibre"):
-        try:
-            out = subprocess.check_output(
-                [candidate, "-version"], stderr=subprocess.STDOUT, timeout=2
-            ).decode("utf-8", errors="ignore")
-            if "XLibre X Server" in out or "X.Org X Server" in out:
-                result["version_string"] = out.strip().splitlines()[0]
-                if "XLibre" in out:
-                    result["vendor"] = "xlibre"
-                elif "X.Org" in out and result["vendor"] != "xlibre":
-                    result["vendor"] = "xorg"
-                break
-        except Exception:
-            continue
+    # 3) last-resort version probe (inside container usually unavailable)
+    if result["vendor"] == "unknown":
+        for candidate in ("X", "Xorg", "Xlibre"):
+            try:
+                out = subprocess.check_output(
+                    [candidate, "-version"], stderr=subprocess.STDOUT, timeout=2
+                ).decode("utf-8", errors="ignore")
+                if "XLibre X Server" in out or "X.Org X Server" in out:
+                    result["version_string"] = out.strip().splitlines()[0]
+                    result["vendor"] = "xlibre" if "XLibre" in out else "xorg"
+                    result["detection_source"] = "subprocess"
+                    break
+            except Exception:
+                continue
 
     return result
 
