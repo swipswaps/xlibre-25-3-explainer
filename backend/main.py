@@ -1,6 +1,8 @@
 import os
+from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import time
 from datetime import datetime, timezone
 
@@ -203,6 +205,78 @@ async def create_checkpoint_cached(payload: CheckpointIn, response: Response):
     response.headers["X-Handler-Ms"] = f"{(t4 - t0) * 1000:.1f}"
     return {"id": cur.lastrowid, "note": note, "created_at": created_at}
 
+
+
+@app.get("/api/xlibre/status")
+def xlibre_status():
+    result = {
+        "x_server_detected": False,
+        "vendor": "unknown",
+        "pids": [],
+        "version_string": None,
+        "socket_present": False,
+    }
+    # X11 socket check
+    try:
+        if Path("/tmp/.X11-unix/X0").exists():
+            result["socket_present"] = True
+    except Exception:
+        pass
+
+    # scan /proc for Xorg/XLibre processes (requires pid: host)
+    proc_root = Path("/proc")
+    try:
+        entries = list(proc_root.iterdir())
+    except Exception:
+        entries = []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        if "Xorg" in cmdline or "XLibre" in cmdline:
+            pid = int(entry.name)
+            result["pids"].append(pid)
+            try:
+                exe = os.readlink(entry / "exe")
+                if "xlibre" in exe.lower():
+                    result["vendor"] = "xlibre"
+                elif "xorg" in exe.lower() and result["vendor"] != "xlibre":
+                    result["vendor"] = "xorg"
+            except Exception:
+                pass
+
+    if result["pids"]:
+        result["x_server_detected"] = True
+        if result["vendor"] == "unknown":
+            for pid in result["pids"]:
+                try:
+                    cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+                    if "xlibre" in cmd.lower():
+                        result["vendor"] = "xlibre"
+                        break
+                except Exception:
+                    pass
+
+    # try to obtain version string via X -version if binary is reachable
+    for candidate in ("X", "Xorg", "Xlibre"):
+        try:
+            out = subprocess.check_output(
+                [candidate, "-version"], stderr=subprocess.STDOUT, timeout=2
+            ).decode("utf-8", errors="ignore")
+            if "XLibre X Server" in out or "X.Org X Server" in out:
+                result["version_string"] = out.strip().splitlines()[0]
+                if "XLibre" in out:
+                    result["vendor"] = "xlibre"
+                elif "X.Org" in out and result["vendor"] != "xlibre":
+                    result["vendor"] = "xorg"
+                break
+        except Exception:
+            continue
+
+    return result
 
 @app.get("/api/search")
 def search_checkpoints(q: str = Query(min_length=1)):

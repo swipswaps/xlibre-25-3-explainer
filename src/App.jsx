@@ -171,6 +171,23 @@ function evaluateNsAccess(src, dst) {
 
 export default function App() {
   const [backend, setBackend] = useState({ online: false, vec: false, label: 'probing' });
+  const [xlibreHost, setXlibreHost] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch(`${API_BASE}/api/xlibre/status`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        if (alive) setXlibreHost(d);
+      } catch {
+        if (alive) setXlibreHost(null);
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
+
   const [checkpoints, setCheckpoints] = useState(() => readJson(CHECKPOINT_KEY, []));
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');

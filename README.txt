@@ -197,3 +197,12 @@ https://mallory.ai/stories/01a29cff-923a-7e26-b0cb-cd419cde92a7
 https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 https://docs.github.com/en/rest/pages/pages
 https://fastapi.tiangolo.com/tutorial/cors/
+
+HOST X SERVER INTEGRATION
+-------------------------
+The backend exposes GET /api/xlibre/status. When the backend container runs
+with pid: host (set in docker-compose.yml) and /tmp/.X11-unix is mounted,
+the endpoint reports whether a host X server is running and whether it is
+XLibre or Xorg. The frontend header shows "Host X: <vendor> (detected|not detected)".
+Note: pid: host grants the container visibility of host processes. This is
+acceptable for a local explainer but should be restricted in shared environments.

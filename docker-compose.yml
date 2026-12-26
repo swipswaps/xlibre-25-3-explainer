@@ -2,11 +2,13 @@ services:
   backend:
     user: "1000:1000"
     build: ./backend
+    pid: host
     ports:
       - "127.0.0.1:8000:8000"
     environment:
       - SQLITE_DB_PATH=/data/xlibre_explainer.db
     volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
       - ./data:/data
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
