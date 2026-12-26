@@ -129,6 +129,46 @@ function toneStyle(tone) {
   return { color: '#94a3b8' };
 }
 
+
+function evaluateNsAccess(src, dst) {
+  if (!src || !dst) {
+    return { allowed: false, reason: 'Select a source and target client.' };
+  }
+  // Xnamespace v1.0:
+  //   - root is unrestricted and is the privileged management namespace.
+  //   - clients in different namespaces cannot directly interact or access
+  //     each other's resources.
+  //   - the runtime management extension is visible only to superPower
+  //     namespaces (today root, plus any namespace explicitly granted
+  //     superpower). Other clients cannot discover the extension.
+  //   - the protocol is DESIGN DRAFT (opcodes/encodings not frozen).
+  //   - Xnamespace is X11-level logical isolation, not a kernel/OS sandbox.
+  const srcSuper = src.ns === 'root' || Boolean(src.superpower);
+  const dstSuper = dst.ns === 'root' || Boolean(dst.superpower);
+  if (srcSuper) {
+    return {
+      allowed: true,
+      reason: `Source is a superPower namespace (${src.ns}). It is unrestricted and can access resources in every namespace, including the management extension.`
+    };
+  }
+  if (src.ns === dst.ns) {
+    return {
+      allowed: true,
+      reason: `Both clients are in the same logical Xnamespace (${src.ns}); selections and resources are shared within that boundary.`
+    };
+  }
+  if (dstSuper) {
+    return {
+      allowed: false,
+      reason: `Blocked: ${src.ns} is not a superPower namespace and cannot access the superPower namespace ${dst.ns}. Only a superPower client can call the management extension; other clients cannot discover it.`
+    };
+  }
+  return {
+    allowed: false,
+    reason: `Cross-namespace access is blocked (${src.ns} to ${dst.ns}): clients in different namespaces cannot directly interact or access each other's resources. Runtime namespace management is visible only to superPower namespaces (today root, or a namespace explicitly granted superpower). The protocol is still DESIGN DRAFT, and Xnamespace is X11-level logical isolation, not a kernel/OS sandbox.`
+  };
+}
+
 export default function App() {
   const [backend, setBackend] = useState({ online: false, vec: false, label: 'probing' });
   const [checkpoints, setCheckpoints] = useState(() => readJson(CHECKPOINT_KEY, []));
@@ -324,53 +364,7 @@ export default function App() {
   const nsVerdict = useMemo(() => {
     const src = clients.find((c) => c.id === sourceId) || clients[0];
     const dst = clients.find((c) => c.id === targetId) || clients[1];
-    if (!src || !dst) {
-      return { allowed: false, reason: 'Select a source and target client.' };
-    }
-
-    // Xnamespace v1.0:
-    //   - root is unrestricted and is the privileged management namespace.
-    //   - clients in different namespaces cannot directly interact or access
-    //     each other's resources.
-    //   - the runtime management extension is visible only to superPower
-    //     namespaces (today root, plus any namespace explicitly granted
-    //     superpower). Other clients cannot discover the extension.
-    //   - the protocol is DESIGN DRAFT (opcodes/encodings not frozen).
-    //   - Xnamespace is X11-level logical isolation, not a kernel/OS sandbox;
-    //     it is opt-in and is a no-op by default.
-    // https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace.md
-    // https://github.com/X11Libre/xserver/blob/9c333562c0a779cb03a9cfa23b84e0ce87c15b61/doc/Xnamespace-protocol.md
-    // https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
-    // https://fedoraproject.org/wiki/Changes/X11Libre
-
-    const srcSuper = src.ns === 'root' || Boolean(src.superpower);
-    const dstSuper = dst.ns === 'root' || Boolean(dst.superpower);
-
-    if (srcSuper) {
-      return {
-        allowed: true,
-        reason: `Source is a superPower namespace (${src.ns}). It is unrestricted and can access resources in every namespace, including the management extension.`
-      };
-    }
-
-    if (src.ns === dst.ns) {
-      return {
-        allowed: true,
-        reason: `Both clients are in the same logical Xnamespace (${src.ns}); selections and resources are shared within that boundary.`
-      };
-    }
-
-    if (dstSuper) {
-      return {
-        allowed: false,
-        reason: `Blocked: ${src.ns} is not a superPower namespace and cannot access the superPower namespace ${dst.ns}. Only a superPower client can call the management extension; other clients cannot discover it.`
-      };
-    }
-
-    return {
-      allowed: false,
-      reason: `Cross-namespace access is blocked (${src.ns} to ${dst.ns}): clients in different namespaces cannot directly interact or access each other's resources. Runtime namespace management is visible only to superPower namespaces (today root, or a namespace explicitly granted superpower). The protocol is still DESIGN DRAFT, and Xnamespace is X11-level logical isolation, not a kernel/OS sandbox; it is opt-in and does nothing by default.`
-    };
+    return evaluateNsAccess(src, dst);
   }, [clients, sourceId, targetId]);
 
   const modeVerdict = useMemo(() => {
@@ -648,6 +642,37 @@ export default function App() {
           `blocked or offline: ${String(e1).slice(0, 80)}`
         );
       }
+    }
+
+    // Xnamespace automated cases (3 required outcomes)
+    try {
+      const rootClient = { id: 'xfce-panel', ns: 'root', role: 'privileged-wm', superpower: true };
+      const workClient = { id: 'browser-a', ns: 'ns-work', role: 'client', superpower: false };
+      const sshClient = { id: 'term-b', ns: 'ns-ssh', role: 'client', superpower: false };
+      const workSuper = { id: 'browser-a', ns: 'ns-work', role: 'client', superpower: true };
+
+      const c1 = evaluateNsAccess(rootClient, workClient);
+      add(
+        'Xnamespace: root -> non-root allowed',
+        c1.allowed === true && c1.reason.includes('root'),
+        c1.allowed ? 'allowed; reason mentions root' : 'unexpected block: ' + c1.reason.slice(0, 80)
+      );
+
+      const c2 = evaluateNsAccess(workClient, sshClient);
+      add(
+        'Xnamespace: cross non-root blocked',
+        c2.allowed === false && c2.reason.includes('Cross-namespace') && c2.reason.includes('DESIGN DRAFT'),
+        c2.allowed ? 'unexpected allow' : 'blocked; reason mentions Cross-namespace + DESIGN DRAFT'
+      );
+
+      const c3 = evaluateNsAccess(workSuper, sshClient);
+      add(
+        'Xnamespace: superpower non-root -> other allowed',
+        c3.allowed === true && c3.reason.includes('ns-work'),
+        c3.allowed ? 'allowed; reason mentions ns-work' : 'unexpected block: ' + c3.reason.slice(0, 80)
+      );
+    } catch (e) {
+      add('Xnamespace: automated cases', false, String(e));
     }
 
     setSelfCheck({ running: false, results });
