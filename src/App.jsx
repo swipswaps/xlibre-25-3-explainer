@@ -39,12 +39,35 @@ const load = (key, fallback) => {
 const store = (key, value) => {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: keep in memory */ }
 };
-const api = async (path, { timeout = 4000, ...options } = {}) => {
-  const res = await fetch(API + path, { ...options, signal: AbortSignal.timeout(timeout) });
+const api = async (path, { timeout = 8000, cancel, ...options } = {}) => {
+  const limit = AbortSignal.timeout(timeout);
+  let res;
+  try { res = await fetch(API + path, { ...options, signal: cancel ? AbortSignal.any([limit, cancel]) : limit }); } catch {
+    throw new Error(`${path}: ${limit.aborted ? `no answer in ${timeout / 1000} s` : 'not running, or blocked by the browser'}`);
+  }
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
 };
 const postNote = (note) => api('/api/checkpoints', { timeout: 15000, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+// Firefox and Chrome hold a request to 127.0.0.1 until you answer a permission prompt, so the
+// request must outlive the prompt. A page that itself comes from 127.0.0.1 is never asked.
+// Ref: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
+// Ref: https://developer.chrome.com/blog/local-network-access
+const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
+const permission = async () => {
+  if (LOCAL) return { state: 'granted' };
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try { return await navigator.permissions.query({ name }); } catch { /* name unknown to this browser */ }
+  }
+  return { state: 'granted' }; // no such permission here, so nothing to wait for
+};
+const STATUS = {
+  checking: 'checking',
+  asking: 'waiting for your browser. If it asks to reach your device, choose Allow',
+  blocked: 'blocked by your browser. Allow this site to reach your device, then press Connect',
+  offline: 'not connected, notes stay in this browser',
+  online: 'connected'
+};
 // The previous version saved offline notes with a millisecond timestamp as id; treat those as unsent too.
 const release = (x) => {
   const m = /^1(\d\d)(\d\d)(\d{3})$/.exec(x.release);
@@ -146,7 +169,7 @@ function SyncLab({ done, record, card }) {
         </div>
         <p className={verdict === 'Success' ? 'ok' : 'bad'}>{verdict}</p>
       </details>
-      <p>Your card: <strong>{support.text}</strong></p>
+      <p>Your card: <strong>{card ? support.text : 'not detected yet. Step 5, Backend, finds it.'}</strong></p>
       <button type="button" onClick={() => record(`Explicit Sync: mode=${mode} gpu=${gpuMs}ms buffers=${buffers} incomplete=${sim.incomplete} overwritten=${sim.overwrite}`)}>Save result</button>
     </>
   );
@@ -316,7 +339,7 @@ function BackendStep({ backend, probe, connect }) {
       <pre>{commands}</pre>
       <div className="row"><Copy text={commands} label="Copy commands" /><button type="button" onClick={connect}>Connect now</button></div>
       <p className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'Connected.' : `Not connected${backend.error ? `: ${backend.error}` : ''}.`}</p>
-      {!backend.online && window.location.protocol === 'https:' && <p>Chrome 142 and later asks before a site may reach your own computer. Choose Allow, then press Connect now.</p>}
+      {!backend.online && !LOCAL && <p>Firefox and Chrome ask before a site may reach your own computer. Choose Allow. Your local copy never needs to ask; <code>docker compose port frontend 80</code> prints its address.</p>}
       {probe && <pre data-testid="probe">{JSON.stringify(probe, null, 2)}</pre>}
     </>
   );
@@ -343,7 +366,7 @@ function NotesStep({ notes, online, record, done, saving }) {
   };
   return (
     <>
-      <form onSubmit={save}><input aria-label="Note" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you find?" /><button type="submit">Save note</button></form>
+      <form onSubmit={save}><input aria-label="Note" maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you find?" /><button type="submit">Save note</button></form>
       <form onSubmit={search}><input aria-label="Search notes" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes" /><button type="submit">Search</button></form>
       <p className="dim" data-testid="notes-status">{found ? `${found.items.length} found, searched with ${found.mode}.` : `${notes.length} saved ${online ? 'in SQLite' : 'in this browser. They are sent to SQLite when the backend connects'}.`}</p>
       <ul className="notes">{(found ? found.items : notes).slice(0, 20).map((n) => <li key={n.id}>{n.note}<small>{n.created_at}{unsent(n) ? ', not sent yet' : ''}</small></li>)}</ul>
@@ -354,10 +377,12 @@ function NotesStep({ notes, online, record, done, saving }) {
 export default function App() {
   const [tour, setTour] = useState(() => load(TOUR_KEY, { step: 0, done: {} }));
   const [notes, setNotes] = useState(() => load(NOTES_KEY, []));
-  const [backend, setBackend] = useState({ online: false, checked: false });
+  const [backend, setBackend] = useState({ online: false, phase: 'checking', tries: 0 });
   const [probe, setProbe] = useState(null);
   const [checks, setChecks] = useState(null);
   const busy = useRef(false);
+  const asking = useRef(null);
+  const turn = useRef(0);
   const saving = useRef(null);
   const step = STEPS[tour.step] || STEPS[0];
   useEffect(() => store(TOUR_KEY, tour), [tour]);
@@ -367,33 +392,61 @@ export default function App() {
   const done = useCallback((task) => mark(`${step.id}.${task}`), [mark, step.id]);
 
   const connect = useCallback(async () => {
-    if (busy.current) return;
+    if (asking.current) asking.current.abort(); // pressed again while a prompt is open: ask again
+    else if (busy.current) return;
     busy.current = true;
+    turn.current += 1;
+    const mine = turn.current;
+    const { state } = await permission();
     try {
-      const health = await api('/api/health');
+      if (state === 'prompt') {
+        asking.current = new AbortController();
+        setBackend((b) => ({ ...b, online: false, phase: 'asking' }));
+      }
+      const health = await api('/api/health', asking.current ? { timeout: 300000, cancel: asking.current.signal } : {});
+      asking.current = null;
       // Send notes written offline before reading the server list, so none are lost.
       const { items: known } = await api('/api/checkpoints');
       const has = (n) => known.some((k) => k.note === n.note && Math.abs(Date.parse(k.created_at) - Date.parse(n.created_at)) < 120000);
       for (const n of load(NOTES_KEY, []).filter(unsent).reverse()) {
         if (!has(n)) await postNote(n.note);
-        const rest = load(NOTES_KEY, []).filter((x) => x.id !== n.id);
-        store(NOTES_KEY, rest);
-        setNotes(rest);
+        store(NOTES_KEY, load(NOTES_KEY, []).filter((x) => x.id !== n.id));
+        setNotes((prev) => prev.filter((x) => x.id !== n.id));
       }
-      setNotes((await api('/api/checkpoints')).items);
-      setBackend({ online: true, checked: true, ...health });
+      const { items } = await api('/api/checkpoints');
+      setNotes((prev) => [...prev.filter(unsent), ...items]); // keep one written during this sync
+      setBackend({ ...health, online: true, phase: 'online', tries: 0 });
       mark('backend.online');
-      const host = await api('/api/host/probe');
-      if (host.probed_at) { setProbe(host); mark('backend.probe'); }
+      try {
+        const host = await api('/api/host/probe');
+        if (host.probed_at) { setProbe(host); mark('backend.probe'); }
+      } catch (e) { setBackend((b) => ({ ...b, error: e.message })); } // the probe is optional
     } catch (e) {
-      setBackend((b) => (b.online && e.message.includes('/api/host/probe') ? b : { online: false, checked: true, error: e.message }));
-    } finally { busy.current = false; }
+      if (mine !== turn.current) return; // replaced by a newer attempt
+      const now = (await permission()).state;
+      setBackend((b) => ({ online: false, phase: now === 'denied' ? 'blocked' : 'offline', retry: now === 'granted', tries: b.tries + 1, error: e.message }));
+    } finally {
+      if (mine === turn.current) { busy.current = false; asking.current = null; }
+    }
   }, [mark]);
   useEffect(() => { connect(); }, [connect]);
+  // One failed request must not leave the page offline for good. Retry only where no prompt can appear.
+  useEffect(() => {
+    if (backend.phase !== 'offline' || !backend.retry) return undefined;
+    const id = setTimeout(connect, Math.min(30000, 1000 * 2 ** backend.tries));
+    return () => clearTimeout(id);
+  }, [backend, connect]);
+  // Allowed later in the browser's settings: connect without a reload.
+  useEffect(() => {
+    let status;
+    const changed = () => { if (status.state === 'granted' && !busy.current) connect(); };
+    permission().then((s) => { status = s; s.addEventListener?.('change', changed); });
+    return () => status?.removeEventListener?.('change', changed);
+  }, [connect]);
 
   const saveNote = async (note) => {
     let item = { id: `local-${Date.now()}`, note, created_at: new Date().toISOString(), pending: true };
-    if (backend.online) try { item = await postNote(note); } catch (e) { setBackend({ online: false, checked: true, error: e.message }); }
+    if (backend.online) try { item = await postNote(note); } catch (e) { setBackend({ online: false, phase: 'offline', retry: true, tries: 0, error: e.message }); }
     setNotes((prev) => [item, ...prev]);
     mark('notes.save');
   };
@@ -446,7 +499,8 @@ export default function App() {
         <h1>XLibre 25.3 Guided Explainer</h1>
         <p>XLibre 25.3.0 is a beta. Try its four new graphics features here before you try them on your desktop.</p>
         <p className="dim" data-testid="status">
-          Backend: <strong className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'connected' : backend.checked ? 'not connected, notes stay in this browser' : 'checking'}</strong>
+          Backend: <strong className={backend.online ? 'ok' : 'warn'}>{STATUS[backend.phase]}</strong>
+          {!backend.online && backend.phase !== 'checking' && <> <button type="button" onClick={connect}>Connect</button></>}
           {probe && <> · Your X server: <strong>{probe.x.vendor || 'not detected'} {release(probe.x)}</strong> · Graphics: <strong>{cards.map((c) => c.driver).join(', ') || 'none found'}</strong></>}
         </p>
       </header>

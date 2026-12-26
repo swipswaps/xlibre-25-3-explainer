@@ -94,8 +94,8 @@ preflight() {
   if [ -n "$dirty" ]; then printf 'uncommitted edits. Files this script changes get their own commit; the rest stay as they are:\n%s\n' "$dirty"; fi
   python3 - <<'PY'
 import hashlib, pathlib
-base = "9bfd827933dce64a744513a187d2f855efc80c77307ce193ccaf8d419006fe79"
-new = "3faba8c649d945b1881d151100198c159c515e073c072b21d58710e9faee476f"
+base = "3faba8c649d945b1881d151100198c159c515e073c072b21d58710e9faee476f"
+new = "211f0a648e5008b842b763ac681b84572afd59a8d6f0468a7b8aeb3f6ad6d354"
 got = hashlib.sha256(pathlib.Path("src/App.jsx").read_bytes()).hexdigest()
 if got not in (base, new):
     raise SystemExit("src/App.jsx is newer than this script expects (" + got[:12] + "). Nothing changed.")
@@ -163,10 +163,16 @@ Facts that surprise people
 TROUBLESHOOTING
 
 Site says "not connected" on GitHub Pages
-  Chrome 142 and later asks before a site may reach your computer. Choose
-  Allow. If you chose Block, reset it in the site settings, then press
-  Connect now. A browser without that permission may refuse; use the local
-  address instead.
+  Firefox and Chrome ask before a site may reach your computer. Press
+  Connect, then Allow. If you chose Block, change it first:
+    Firefox  Settings, Privacy & Security, Permissions,
+             Device apps and services
+    Chrome   the icon left of the address, Site settings
+  Or use your local copy, which never needs to ask. Its address:
+    docker compose port frontend 80
+
+Site says "not connected" on your local copy
+  It retries by itself. Check:  docker compose ps
 
 Xmodesetting step says "No card detected"
   Run  python3 scripts/host_probe.py  on the host, then press Connect now.
@@ -211,6 +217,7 @@ SOURCES
   https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
   https://github.com/X11Libre/xserver/tree/xlibre-xserver-25.3.0
   https://developer.chrome.com/blog/local-network-access
+  https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
   https://www.sqlite.org/fts5.html
 FILE_1
   put src/labs.js <<'FILE_2' || return 2
@@ -551,7 +558,7 @@ export default function Buffers3D({ frames, buffers, time }) {
     mount.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 320 / 150, 0.1, 50);
-    camera.position.set(0, 1.6, 7);
+    camera.position.set(0, 1, 4.6);
     camera.lookAt(0, 0, 0);
     scene.add(new THREE.AmbientLight(0xffffff, 1.4));
     const light = new THREE.DirectionalLight(0xffffff, 2);
@@ -588,7 +595,9 @@ export default function Buffers3D({ frames, buffers, time }) {
   return (
     <figure>
       <div ref={mount} role="img" aria-label="Buffers moving from free to rendering, queued and on screen" />
-      <figcaption>free → rendering → queued → on screen</figcaption>
+      <figcaption style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', width: 320, maxWidth: '100%', textAlign: 'center' }}>
+        {['free', 'rendering', 'queued', 'on screen'].map((s) => <span key={s}>{s}</span>)}
+      </figcaption>
     </figure>
   );
 }
@@ -635,12 +644,35 @@ const load = (key, fallback) => {
 const store = (key, value) => {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: keep in memory */ }
 };
-const api = async (path, { timeout = 4000, ...options } = {}) => {
-  const res = await fetch(API + path, { ...options, signal: AbortSignal.timeout(timeout) });
+const api = async (path, { timeout = 8000, cancel, ...options } = {}) => {
+  const limit = AbortSignal.timeout(timeout);
+  let res;
+  try { res = await fetch(API + path, { ...options, signal: cancel ? AbortSignal.any([limit, cancel]) : limit }); } catch {
+    throw new Error(`${path}: ${limit.aborted ? `no answer in ${timeout / 1000} s` : 'not running, or blocked by the browser'}`);
+  }
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
 };
 const postNote = (note) => api('/api/checkpoints', { timeout: 15000, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+// Firefox and Chrome hold a request to 127.0.0.1 until you answer a permission prompt, so the
+// request must outlive the prompt. A page that itself comes from 127.0.0.1 is never asked.
+// Ref: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
+// Ref: https://developer.chrome.com/blog/local-network-access
+const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
+const permission = async () => {
+  if (LOCAL) return { state: 'granted' };
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try { return await navigator.permissions.query({ name }); } catch { /* name unknown to this browser */ }
+  }
+  return { state: 'granted' }; // no such permission here, so nothing to wait for
+};
+const STATUS = {
+  checking: 'checking',
+  asking: 'waiting for your browser. If it asks to reach your device, choose Allow',
+  blocked: 'blocked by your browser. Allow this site to reach your device, then press Connect',
+  offline: 'not connected, notes stay in this browser',
+  online: 'connected'
+};
 // The previous version saved offline notes with a millisecond timestamp as id; treat those as unsent too.
 const release = (x) => {
   const m = /^1(\d\d)(\d\d)(\d{3})$/.exec(x.release);
@@ -742,7 +774,7 @@ function SyncLab({ done, record, card }) {
         </div>
         <p className={verdict === 'Success' ? 'ok' : 'bad'}>{verdict}</p>
       </details>
-      <p>Your card: <strong>{support.text}</strong></p>
+      <p>Your card: <strong>{card ? support.text : 'not detected yet. Step 5, Backend, finds it.'}</strong></p>
       <button type="button" onClick={() => record(`Explicit Sync: mode=${mode} gpu=${gpuMs}ms buffers=${buffers} incomplete=${sim.incomplete} overwritten=${sim.overwrite}`)}>Save result</button>
     </>
   );
@@ -912,7 +944,7 @@ function BackendStep({ backend, probe, connect }) {
       <pre>{commands}</pre>
       <div className="row"><Copy text={commands} label="Copy commands" /><button type="button" onClick={connect}>Connect now</button></div>
       <p className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'Connected.' : `Not connected${backend.error ? `: ${backend.error}` : ''}.`}</p>
-      {!backend.online && window.location.protocol === 'https:' && <p>Chrome 142 and later asks before a site may reach your own computer. Choose Allow, then press Connect now.</p>}
+      {!backend.online && !LOCAL && <p>Firefox and Chrome ask before a site may reach your own computer. Choose Allow. Your local copy never needs to ask; <code>docker compose port frontend 80</code> prints its address.</p>}
       {probe && <pre data-testid="probe">{JSON.stringify(probe, null, 2)}</pre>}
     </>
   );
@@ -939,7 +971,7 @@ function NotesStep({ notes, online, record, done, saving }) {
   };
   return (
     <>
-      <form onSubmit={save}><input aria-label="Note" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you find?" /><button type="submit">Save note</button></form>
+      <form onSubmit={save}><input aria-label="Note" maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you find?" /><button type="submit">Save note</button></form>
       <form onSubmit={search}><input aria-label="Search notes" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes" /><button type="submit">Search</button></form>
       <p className="dim" data-testid="notes-status">{found ? `${found.items.length} found, searched with ${found.mode}.` : `${notes.length} saved ${online ? 'in SQLite' : 'in this browser. They are sent to SQLite when the backend connects'}.`}</p>
       <ul className="notes">{(found ? found.items : notes).slice(0, 20).map((n) => <li key={n.id}>{n.note}<small>{n.created_at}{unsent(n) ? ', not sent yet' : ''}</small></li>)}</ul>
@@ -950,10 +982,12 @@ function NotesStep({ notes, online, record, done, saving }) {
 export default function App() {
   const [tour, setTour] = useState(() => load(TOUR_KEY, { step: 0, done: {} }));
   const [notes, setNotes] = useState(() => load(NOTES_KEY, []));
-  const [backend, setBackend] = useState({ online: false, checked: false });
+  const [backend, setBackend] = useState({ online: false, phase: 'checking', tries: 0 });
   const [probe, setProbe] = useState(null);
   const [checks, setChecks] = useState(null);
   const busy = useRef(false);
+  const asking = useRef(null);
+  const turn = useRef(0);
   const saving = useRef(null);
   const step = STEPS[tour.step] || STEPS[0];
   useEffect(() => store(TOUR_KEY, tour), [tour]);
@@ -963,33 +997,61 @@ export default function App() {
   const done = useCallback((task) => mark(`${step.id}.${task}`), [mark, step.id]);
 
   const connect = useCallback(async () => {
-    if (busy.current) return;
+    if (asking.current) asking.current.abort(); // pressed again while a prompt is open: ask again
+    else if (busy.current) return;
     busy.current = true;
+    turn.current += 1;
+    const mine = turn.current;
+    const { state } = await permission();
     try {
-      const health = await api('/api/health');
+      if (state === 'prompt') {
+        asking.current = new AbortController();
+        setBackend((b) => ({ ...b, online: false, phase: 'asking' }));
+      }
+      const health = await api('/api/health', asking.current ? { timeout: 300000, cancel: asking.current.signal } : {});
+      asking.current = null;
       // Send notes written offline before reading the server list, so none are lost.
       const { items: known } = await api('/api/checkpoints');
       const has = (n) => known.some((k) => k.note === n.note && Math.abs(Date.parse(k.created_at) - Date.parse(n.created_at)) < 120000);
       for (const n of load(NOTES_KEY, []).filter(unsent).reverse()) {
         if (!has(n)) await postNote(n.note);
-        const rest = load(NOTES_KEY, []).filter((x) => x.id !== n.id);
-        store(NOTES_KEY, rest);
-        setNotes(rest);
+        store(NOTES_KEY, load(NOTES_KEY, []).filter((x) => x.id !== n.id));
+        setNotes((prev) => prev.filter((x) => x.id !== n.id));
       }
-      setNotes((await api('/api/checkpoints')).items);
-      setBackend({ online: true, checked: true, ...health });
+      const { items } = await api('/api/checkpoints');
+      setNotes((prev) => [...prev.filter(unsent), ...items]); // keep one written during this sync
+      setBackend({ ...health, online: true, phase: 'online', tries: 0 });
       mark('backend.online');
-      const host = await api('/api/host/probe');
-      if (host.probed_at) { setProbe(host); mark('backend.probe'); }
+      try {
+        const host = await api('/api/host/probe');
+        if (host.probed_at) { setProbe(host); mark('backend.probe'); }
+      } catch (e) { setBackend((b) => ({ ...b, error: e.message })); } // the probe is optional
     } catch (e) {
-      setBackend((b) => (b.online && e.message.includes('/api/host/probe') ? b : { online: false, checked: true, error: e.message }));
-    } finally { busy.current = false; }
+      if (mine !== turn.current) return; // replaced by a newer attempt
+      const now = (await permission()).state;
+      setBackend((b) => ({ online: false, phase: now === 'denied' ? 'blocked' : 'offline', retry: now === 'granted', tries: b.tries + 1, error: e.message }));
+    } finally {
+      if (mine === turn.current) { busy.current = false; asking.current = null; }
+    }
   }, [mark]);
   useEffect(() => { connect(); }, [connect]);
+  // One failed request must not leave the page offline for good. Retry only where no prompt can appear.
+  useEffect(() => {
+    if (backend.phase !== 'offline' || !backend.retry) return undefined;
+    const id = setTimeout(connect, Math.min(30000, 1000 * 2 ** backend.tries));
+    return () => clearTimeout(id);
+  }, [backend, connect]);
+  // Allowed later in the browser's settings: connect without a reload.
+  useEffect(() => {
+    let status;
+    const changed = () => { if (status.state === 'granted' && !busy.current) connect(); };
+    permission().then((s) => { status = s; s.addEventListener?.('change', changed); });
+    return () => status?.removeEventListener?.('change', changed);
+  }, [connect]);
 
   const saveNote = async (note) => {
     let item = { id: `local-${Date.now()}`, note, created_at: new Date().toISOString(), pending: true };
-    if (backend.online) try { item = await postNote(note); } catch (e) { setBackend({ online: false, checked: true, error: e.message }); }
+    if (backend.online) try { item = await postNote(note); } catch (e) { setBackend({ online: false, phase: 'offline', retry: true, tries: 0, error: e.message }); }
     setNotes((prev) => [item, ...prev]);
     mark('notes.save');
   };
@@ -1042,7 +1104,8 @@ export default function App() {
         <h1>XLibre 25.3 Guided Explainer</h1>
         <p>XLibre 25.3.0 is a beta. Try its four new graphics features here before you try them on your desktop.</p>
         <p className="dim" data-testid="status">
-          Backend: <strong className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'connected' : backend.checked ? 'not connected, notes stay in this browser' : 'checking'}</strong>
+          Backend: <strong className={backend.online ? 'ok' : 'warn'}>{STATUS[backend.phase]}</strong>
+          {!backend.online && backend.phase !== 'checking' && <> <button type="button" onClick={connect}>Connect</button></>}
           {probe && <> · Your X server: <strong>{probe.x.vendor || 'not detected'} {release(probe.x)}</strong> · Graphics: <strong>{cards.map((c) => c.driver).join(', ') || 'none found'}</strong></>}
         </p>
       </header>
@@ -1338,7 +1401,7 @@ async function tour(page: Page) {
 test('local: full tour, notes and self-check against the backend', async ({ page }) => {
   test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
   const errors = await open(page, LOCAL_URL);
-  await expect(page.getByTestId('status')).toContainText('connected');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected'); // "not connected" also contains "connected"
   await tour(page);
   await step(page, 'Record and search');
   const note = `e2e ${Date.now()}`;
@@ -1366,6 +1429,33 @@ test('local: notes written offline reach the backend later', async ({ page }) =>
   const row = page.locator('.notes li', { hasText: note });
   await expect(row).toHaveCount(1);
   await expect(row).not.toContainText('not sent yet');
+});
+
+test('local: one failed request does not leave the page offline', async ({ page }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await page.route('**/api/health', (r) => r.abort(), { times: 1 });
+  await open(page, LOCAL_URL);
+  await expect(page.getByTestId('status')).toContainText('not connected');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected', { timeout: 15000 });
+});
+
+// The browser holds the request while its permission prompt is open. Stand in for a slow answer.
+test('GitHub Pages: a slow answer to the permission prompt still connects', async ({ page }) => {
+  const reply = (body: object) => ({ json: body, headers: { 'access-control-allow-origin': '*' } });
+  await page.route('http://127.0.0.1:8000/**', async (r) => {
+    if (r.request().url().endsWith('/api/health')) await new Promise((ok) => { setTimeout(ok, 10000); });
+    await r.fulfill(reply(r.request().url().endsWith('/api/checkpoints') ? { items: [] } : {}));
+  });
+  await open(page, PAGES_URL);
+  await expect(page.getByTestId('status')).toContainText('choose Allow');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected', { timeout: 15000 });
+});
+
+test('GitHub Pages: connects to the real backend once allowed', async ({ page, context }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await context.grantPermissions(['local-network-access'], { origin: new URL(PAGES_URL).origin });
+  await open(page, PAGES_URL);
+  await expect(page.getByTestId('status')).toContainText('Backend: connected');
 });
 
 test('GitHub Pages: tour works without a backend', async ({ page }) => {
@@ -1507,6 +1597,18 @@ keep_local_edits() {
     git update-index --add --cacheinfo "${mode},${blob},${f}" || return 2
     n=$((n + 1)); printf 'keeping your edit: %s\n' "$f"
   done
+  # backend/main.py reads /var/log/Xorg.*.log, so the compose file that mounts it must ship too.
+  # Only when that mount is the whole edit; anything else stays yours to commit.
+  f=docker-compose.yml
+  if ! git diff --quiet HEAD -- "$f"; then
+    if git diff -U0 HEAD -- "$f" | python3 -c '
+import re, sys
+changed = [l for l in sys.stdin.read().splitlines() if re.match(r"[+-](?![+-]{2} )", l)]
+mount = re.compile(r"\+\s*- [\"\x27]?/var/log(/[\w.-]+)?:/var/log(/[\w.-]+)?:ro[\"\x27]?\s*(#.*)?$")
+sys.exit(0 if any(mount.match(l) for l in changed) and all(mount.match(l) or re.match(r"\+\s*(#.*)?$", l) for l in changed) else 3)'
+    then git add -- "$f" || return 2; n=$((n + 1)); printf 'keeping your edit: %s (read-only /var/log mount)\n' "$f"
+    else printf 'left uncommitted: %s (more than the /var/log mount changed)\n' "$f"; fi
+  fi
   [ "$n" -eq 0 ] || git commit -m "chore: keep local edits made before upgrade_labs"
 }
 
@@ -1547,7 +1649,7 @@ commit() {
   git diff --cached --stat
   [ "$n" -le "$(( ${#FILES[@]} + 1 ))" ] || return 2
   [ "$n" -eq 0 ] && { echo "nothing new to commit"; return 0; }
-  git commit -m "feat: source-grounded labs, guided tasks, host probe, offline note sync"
+  git commit -m "fix: wait for the browser permission prompt, retry the backend, tests that can fail"
 }
 
 slug() {
@@ -1585,13 +1687,13 @@ deploy() {
   return 2
 }
 
-live() { # the deployed bundle must contain this version, not merely answer 200
+live() { # look for text that only this version has; grep -c reads to the end, so curl is not cut off
   local repo url i asset
   repo="$(slug)" || return 2
   url="https://${repo%%/*}.github.io/${repo##*/}/"
   for i in $(seq 1 24); do
     asset="$(curl -fsS "${url}?t=${STAMP}${i}" | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js')"
-    if [ -n "$asset" ] && curl -fsS "${url}${asset}" | grep -q 'hook-selection.c'; then printf 'live: %s%s\n' "$url" "$asset"; return 0; fi
+    if [ -n "$asset" ] && curl -fsS "${url}${asset}" | grep -c 'loopback-network'; then printf 'live: %s%s\n' "$url" "$asset"; return 0; fi
     sleep 5
   done
   return 2
@@ -1644,7 +1746,8 @@ work() {
   if command -v gh >/dev/null; then gate deploy deploy || return 2; else log_result deploy SKIP "gh is not installed"; fi
   gate "live site" live || return 2
   local repo; repo="$(slug)"
-  PAGES_URL="https://${repo%%/*}.github.io/${repo##*/}/" gate "e2e live" npx playwright test -g "GitHub Pages"
+  [ -z "${FRONTEND_PORT:-}" ] || printf '\nLocal copy, never needs permission: http://127.0.0.1:%s/\n' "$FRONTEND_PORT"
+  LOCAL_URL="${FRONTEND_PORT:+http://127.0.0.1:${FRONTEND_PORT}/}" PAGES_URL="https://${repo%%/*}.github.io/${repo##*/}/" gate "e2e live" npx playwright test -g "GitHub Pages"
 }
 
 evidence() {

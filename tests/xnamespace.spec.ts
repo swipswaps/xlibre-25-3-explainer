@@ -50,7 +50,7 @@ async function tour(page: Page) {
 test('local: full tour, notes and self-check against the backend', async ({ page }) => {
   test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
   const errors = await open(page, LOCAL_URL);
-  await expect(page.getByTestId('status')).toContainText('connected');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected'); // "not connected" also contains "connected"
   await tour(page);
   await step(page, 'Record and search');
   const note = `e2e ${Date.now()}`;
@@ -78,6 +78,33 @@ test('local: notes written offline reach the backend later', async ({ page }) =>
   const row = page.locator('.notes li', { hasText: note });
   await expect(row).toHaveCount(1);
   await expect(row).not.toContainText('not sent yet');
+});
+
+test('local: one failed request does not leave the page offline', async ({ page }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await page.route('**/api/health', (r) => r.abort(), { times: 1 });
+  await open(page, LOCAL_URL);
+  await expect(page.getByTestId('status')).toContainText('not connected');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected', { timeout: 15000 });
+});
+
+// The browser holds the request while its permission prompt is open. Stand in for a slow answer.
+test('GitHub Pages: a slow answer to the permission prompt still connects', async ({ page }) => {
+  const reply = (body: object) => ({ json: body, headers: { 'access-control-allow-origin': '*' } });
+  await page.route('http://127.0.0.1:8000/**', async (r) => {
+    if (r.request().url().endsWith('/api/health')) await new Promise((ok) => { setTimeout(ok, 10000); });
+    await r.fulfill(reply(r.request().url().endsWith('/api/checkpoints') ? { items: [] } : {}));
+  });
+  await open(page, PAGES_URL);
+  await expect(page.getByTestId('status')).toContainText('choose Allow');
+  await expect(page.getByTestId('status')).toContainText('Backend: connected', { timeout: 15000 });
+});
+
+test('GitHub Pages: connects to the real backend once allowed', async ({ page, context }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await context.grantPermissions(['local-network-access'], { origin: new URL(PAGES_URL).origin });
+  await open(page, PAGES_URL);
+  await expect(page.getByTestId('status')).toContainText('Backend: connected');
 });
 
 test('GitHub Pages: tour works without a backend', async ({ page }) => {

@@ -56,10 +56,16 @@ Facts that surprise people
 TROUBLESHOOTING
 
 Site says "not connected" on GitHub Pages
-  Chrome 142 and later asks before a site may reach your computer. Choose
-  Allow. If you chose Block, reset it in the site settings, then press
-  Connect now. A browser without that permission may refuse; use the local
-  address instead.
+  Firefox and Chrome ask before a site may reach your computer. Press
+  Connect, then Allow. If you chose Block, change it first:
+    Firefox  Settings, Privacy & Security, Permissions,
+             Device apps and services
+    Chrome   the icon left of the address, Site settings
+  Or use your local copy, which never needs to ask. Its address:
+    docker compose port frontend 80
+
+Site says "not connected" on your local copy
+  It retries by itself. Check:  docker compose ps
 
 Xmodesetting step says "No card detected"
   Run  python3 scripts/host_probe.py  on the host, then press Connect now.
@@ -104,4 +110,5 @@ SOURCES
   https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
   https://github.com/X11Libre/xserver/tree/xlibre-xserver-25.3.0
   https://developer.chrome.com/blog/local-network-access
+  https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
   https://www.sqlite.org/fts5.html

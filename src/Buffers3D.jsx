@@ -22,7 +22,7 @@ export default function Buffers3D({ frames, buffers, time }) {
     mount.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 320 / 150, 0.1, 50);
-    camera.position.set(0, 1.6, 7);
+    camera.position.set(0, 1, 4.6);
     camera.lookAt(0, 0, 0);
     scene.add(new THREE.AmbientLight(0xffffff, 1.4));
     const light = new THREE.DirectionalLight(0xffffff, 2);
@@ -59,7 +59,9 @@ export default function Buffers3D({ frames, buffers, time }) {
   return (
     <figure>
       <div ref={mount} role="img" aria-label="Buffers moving from free to rendering, queued and on screen" />
-      <figcaption>free → rendering → queued → on screen</figcaption>
+      <figcaption style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', width: 320, maxWidth: '100%', textAlign: 'center' }}>
+        {['free', 'rendering', 'queued', 'on screen'].map((s) => <span key={s}>{s}</span>)}
+      </figcaption>
     </figure>
   );
 }
