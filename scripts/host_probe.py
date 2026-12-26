@@ -8,13 +8,17 @@ Ref: ioctl numbers and struct layouts: include/uapi/drm/drm.h (Linux UAPI header
 """
 import ctypes
 import ctypes.util
+import configparser
 import datetime
 import errno
 import fcntl
+import getpass
 import json
 import os
 import pathlib
+import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -140,11 +144,86 @@ def probe_x():
     return info
 
 
+REPO = pathlib.Path(__file__).resolve().parent.parent
+# Small programs with one window come first: they are the easiest to try.
+KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "TerminalEmulator", "WebBrowser")
+
+
+def programs():
+    """Graphical programs in this computer's menus.
+
+    Ref: https://specifications.freedesktop.org/desktop-entry-spec/latest/
+    """
+    found = {}
+    dirs = [pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")]
+    dirs += [pathlib.Path(d) for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+    for path in (p for d in dirs for p in sorted((d / "applications").glob("*.desktop"))):
+        ini = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            ini.read_string(path.read_text(errors="replace"))
+            entry = ini["Desktop Entry"]
+            words = [w for w in shlex.split(entry.get("Exec", "")) if not w.startswith("%")]
+        except (OSError, KeyError, ValueError, configparser.Error):
+            continue
+        hidden = any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden", "Terminal"))
+        # Flatpak and env wrappers are left out: they have not been tested with xlab.sh.
+        if hidden or entry.get("Type") != "Application" or not words or words[0] in ("env", "flatpak", "sh", "bash"):
+            continue
+        if not shutil.which(words[0]) or path.name in found:
+            continue
+        kinds = entry.get("Categories", "").split(";")
+        rank = next((i for i, k in enumerate(KINDS) if k in kinds), len(KINDS))
+        if "Settings" in kinds or "System" in kinds and rank > 3:
+            rank += 20
+        command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
+        if command[0].startswith("firefox"):
+            command += ["--no-remote", "-P"]  # otherwise it opens in the Firefox you already have
+        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command))
+    return [{"name": n, "command": c} for _, n, c in sorted(found.values())]
+
+
+def in_use(number):
+    with socket.socket(socket.AF_UNIX) as s:
+        try:
+            s.connect(f"/tmp/.X11-unix/X{number}")
+        except OSError:
+            return False
+    return True
+
+
+def probe_xlab():
+    """What scripts/xlab.sh has open, so the page can show it and tick its tasks."""
+    base = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
+    windows = [{"name": p.stem, "display": read(p), "title": read(p.with_suffix(".title"))}
+               for p in sorted(base.glob("*.display")) if in_use(read(p))]
+    return {"windows": windows, "used": [k for k in ("window", "terminal") if (base / f"used-{k}").exists()]}
+
+
+def address():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # picks a route; sends nothing
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return os.uname().nodename
+
+
 def main():
+    if sys.argv[1:] == ["--programs"]:
+        for p in programs():
+            print(p["command"], p["name"], sep="\t")
+        return
     target = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "data/host_probe.json")
     cards = [c for c in sorted(pathlib.Path("/sys/class/drm").glob("card*")) if c.name[4:].isdigit()]
     result = {"probed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "kernel": os.uname().release, "cards": [probe_card(c) for c in cards], "x": probe_x()}
+              "kernel": os.uname().release, "cards": [probe_card(c) for c in cards], "x": probe_x(),
+              "programs": programs(), "xlab": probe_xlab(), "repo": str(REPO), "login": f"{getpass.getuser()}@{address()}"}
+    # Over ssh there is no DISPLAY. Keep what is known about the desktop instead of erasing it.
+    if not result["x"]["display"] and target.exists():
+        try:
+            result["x"] = json.loads(target.read_text())["x"]
+        except (ValueError, KeyError) as exc:
+            print("previous probe not usable:", exc, file=sys.stderr)
     body = json.dumps(result, indent=2) + "\n"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(body)

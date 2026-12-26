@@ -16,27 +16,30 @@ Port 8080 taken?  FRONTEND_PORT=8081 docker compose up -d --build
 The ship script reuses whichever port your frontend already has.
 
 
-THE SIX STEPS
+THE SEVEN STEPS
 
 Each step lists tasks. They tick themselves off when you do them. Press
 Show me to see which control to use.
 
-1. Explicit Sync
+1. Use it
+   Choose what you want to do and one of your own programs. The page gives
+   you the command, says what you should see, and shows what is running.
+2. Explicit Sync
    Remove the fence and watch an unfinished frame reach the screen. Then
    switch to PresentPixmapSynced at the same GPU load.
-2. Xsixel
+3. Xsixel
    Encodes real SIXEL bytes. Download the file and view it in a SIXEL
    terminal:   xterm -ti vt340     then     cat xsixel-window.six
    It also gives commands to run the real Xsixel (see USE XLIBRE 25.3).
-3. Xnamespace
+4. Xnamespace
    Shows what one client may do to another, and generates a test you can
    run on a real 25.3.0 server.
-4. Xmodesetting
+5. Xmodesetting
    Builds a launch command from what your card supports. Run it from a text
    console, never inside your desktop.
-5. Backend
+6. Backend
    Connects SQLite storage and your host probe.
-6. Record and search
+7. Record and search
    Notes go to SQLite. Without a backend they stay in the browser and are
    sent when it next connects. You can delete notes, one at a time or all
    those left by this project's own tests.
@@ -47,22 +50,24 @@ USE XLIBRE 25.3 WITH YOUR OWN PROGRAMS
 Your desktop keeps its own X server. The first command builds the 25.3.0
 servers in a container, which takes a few minutes.
 
-  scripts/xlab.sh run work gedit        a separate window named work
-  scripts/xlab.sh run web firefox --no-remote -P
-  scripts/xlab.sh sixel xterm           inside this terminal, also over ssh
+  scripts/xlab.sh apps                  programs you have
+  scripts/xlab.sh run work PROGRAM      a separate window named work
+  scripts/xlab.sh run work              the same; it picks a program
+  scripts/xlab.sh sixel PROGRAM         inside a terminal
+  ssh -t YOU@COMPUTER 'FOLDER/scripts/xlab.sh sixel PROGRAM'
   scripts/xlab.sh list
   scripts/xlab.sh stop                  close them all
 
 Each name is its own X server, with its own clipboard and keyboard. Use one
 name per project, or to try a program on 25.3 before you upgrade.
-Bigger window:   XLAB_SIZE=1600x900 scripts/xlab.sh run work gedit
+Bigger window:   XLAB_SIZE=1600x900 scripts/xlab.sh run work PROGRAM
 
 It is not a sandbox for malware. Programs still run as you, with your files
 and network.
 
 Why not Xnamespace? On a real 25.3.0 server GTK 3 programs stop with
 BadAccess, and a window manager cannot see windows in other namespaces.
-xterm works. To see it yourself, press Copy test in step 3.
+xterm works. To see it yourself, press Copy test in step 4.
 
 Xmodesetting is not included. It takes over the real display, so it needs
 XLibre 25.3 installed on the computer itself.
@@ -101,12 +106,15 @@ Xmodesetting step says "No card detected"
   "Permission denied" means your user cannot open /dev/dri.
 
 A program does not appear in its xlab window
-  If it is already open on your desktop it may open there instead. Close it
-  first. Its messages are in the file that xlab.sh names.
+  xlab.sh prints its last messages. If it is already open on your desktop,
+  close it there and try again.
 
 xlab.sh sixel opens another terminal
-  Yours does not support SIXEL, so it starts xterm. Without a desktop, use a
-  terminal that does, such as foot or WezTerm.
+  Yours cannot show pictures, so it opens one from the container. Over ssh,
+  use a terminal that can, such as Konsole, foot or WezTerm.
+
+3D is slow in these windows
+  They are drawn by the processor, not your graphics card.
 
 "port is already allocated"
   See which program has it:   ss -ltnp 'sport = :8080'
@@ -142,7 +150,8 @@ OTHER SCRIPTS
 
 PRIVACY
 
-data/host_probe.json describes your hardware. It is ignored by git and is
+data/host_probe.json describes your hardware, lists the programs in your
+menus and names this folder and your login. It is ignored by git and is
 served only on 127.0.0.1.
 
 

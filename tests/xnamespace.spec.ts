@@ -23,6 +23,10 @@ test.afterEach(async ({ request }) => {
 const step = (page: Page, name: string) => page.locator('nav').getByRole('button', { name }).click();
 
 async function tour(page: Page) {
+  await step(page, 'Use it');
+  await page.getByLabel('What do you want to do?').selectOption('apart');
+  await expect(page.getByTestId('use-command')).toContainText('check work private');
+  await step(page, 'Explicit Sync');
   const verdict = page.getByTestId('sync-verdict');
   await page.getByLabel('Synchronization').selectOption('unfenced');
   await expect(verdict).not.toContainText(/^0 incomplete/);
@@ -46,9 +50,6 @@ async function tour(page: Page) {
   await page.getByLabel('Rotation').selectOption('90');
   await expect(page.getByTestId('kms-command')).toContainText('-notile -screen 0x0@90');
 
-  await page.getByLabel('Program').fill('gedit notes.txt');
-  await expect(page.getByTestId('use-window')).toHaveText('scripts/xlab.sh run gedit gedit notes.txt');
-  await expect(page.getByTestId('use-terminal')).toHaveText('scripts/xlab.sh sixel gedit notes.txt');
 }
 
 test('local: full tour, notes and self-check against the backend', async ({ page }) => {
@@ -94,7 +95,15 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await (await showMe('Search notes')).fill(note);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByTestId('notes-status')).toHaveText('1 found, searched with fts5.');
-  await page.getByRole('button', { name: 'Go back to: Explicit Sync' }).click();
+  await page.getByRole('button', { name: 'Go back to: Use it' }).click();
+  // Stand in for scripts/xlab.sh reporting that a program is open.
+  await page.route('**/api/host/probe', async (r) => {
+    const body = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt' }], used: ['window', 'terminal'] } }, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh run try kate -b');
+  await expect(page.getByTestId('use-status')).toContainText('notes.txt');
+  await page.getByRole('button', { name: 'Next: Explicit Sync' }).click();
   await (await showMe('Synchronization')).selectOption('unfenced');
   await page.getByLabel('Synchronization').selectOption('explicit');
   await page.getByRole('button', { name: 'Next: Xsixel' }).click();
@@ -107,7 +116,7 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await page.getByRole('button', { name: 'Next: Xmodesetting' }).click();
   await (await showMe('Rotation')).selectOption('90');
   await (await showMe('Copy command')).click();
-  await expect(page.getByText('All six steps complete')).toBeVisible();
+  await expect(page.getByText('All steps complete')).toBeVisible();
 });
 
 test('local: notes written offline reach the backend later', async ({ page }) => {

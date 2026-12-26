@@ -74,8 +74,10 @@ test('generated ns.conf and Xmodesetting command', () => {
   const ready = { opened: true, timeline: true, eventfd: true };
   assert.match(L.explicitSyncSupport(ready, { present: { version: '1.4', syncobj: true } }).text, /server offers it/);
   assert.match(L.explicitSyncSupport(ready, { present: { version: '1.2', syncobj: false } }).text, /does not offer it.*kernel side is ready/);
-  assert.deepEqual(L.useCommands('/usr/bin/Gimp-3.0 a.png'), { window: 'scripts/xlab.sh run gimp-3-0 /usr/bin/Gimp-3.0 a.png', terminal: 'scripts/xlab.sh sixel /usr/bin/Gimp-3.0 a.png' });
-  assert.equal(L.useCommands(' ').window, 'scripts/xlab.sh run xterm xterm');
+  assert.equal(L.useCommands('window', ''), 'scripts/xlab.sh run try');
+  assert.equal(L.useCommands('terminal', 'kate -b', { repo: '/home/me/my repo' }), "'/home/me/my repo/scripts/xlab.sh' sixel kate -b");
+  assert.equal(L.useCommands('ssh', 'kate', { repo: '/r', login: 'me@10.0.0.2' }), "ssh -t me@10.0.0.2 '/r/scripts/xlab.sh sixel kate'");
+  assert.equal(L.useCommands('apart', 'kate').split('\n').length, 3);
   const cookies = { root: '01', work: '02', ssh: '03' };
   assert.match(L.namespaceCommands(L.NS_DEFAULT, cookies, 'docker'), /^docker build [^\n]+\ndocker run [^\n]+ <<'LAB'\n[^]*\nkill %1\nLAB$/);
 });

@@ -269,12 +269,28 @@ export function namespaceConfig(table, cookies) {
 
 // The lab container (lab/Dockerfile) is the 25.3.0 tag, so this works whatever X server you run.
 export const LAB_BUILD = 'docker build -t xlibre-lab lab';
-// Commands for using 25.3.0 with the reader's own programs. Ref: scripts/xlab.sh
-export const useCommands = (program) => {
-  const run = program.trim() || 'xterm';
-  const name = run.split(/\s/)[0].split('/').pop().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
-  return { window: `scripts/xlab.sh run ${name} ${run}`, terminal: `scripts/xlab.sh sixel ${run}` };
+// Ways to use 25.3.0 with the reader's own programs. Ref: scripts/xlab.sh
+const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const USES = {
+  window: { label: 'Try a program on 25.3', why: 'Find out whether a program you rely on works before you upgrade your desktop.',
+    see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
+  apart: { label: 'Keep two things apart', why: 'Two windows, two clipboards. What you copy in “work” cannot be pasted or read in “private”.',
+    see: 'Two windows. Copy text in one, paste in the other: nothing arrives. The last line proves it: “private key on work: refused”.' },
+  terminal: { label: 'Run it inside a terminal', why: 'A graphical program drawn as text-terminal output (SIXEL), with keyboard and mouse.',
+    see: 'The program appears inside the terminal. If yours cannot show pictures, a terminal that can opens by itself. Close the program to get your prompt back.' },
+  ssh: { label: 'Use it from another computer', why: 'Run a program that is on this computer from any terminal that shows pictures. No remote desktop needed.',
+    see: 'Type this on the other computer. The program runs here and appears there. This computer must accept ssh logins, and the terminal there must support SIXEL (Konsole, foot, WezTerm, xterm -ti vt340).' }
 };
+export function useCommands(use, program, { repo = '', login = 'you@this-computer' } = {}) {
+  const run = program.trim();
+  const tool = repo ? quote(`${repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
+  return {
+    window: `${tool} run try ${run}`,
+    apart: `${tool} run work ${run}\n${tool} run private ${run}\n${tool} check work private`,
+    terminal: `${tool} sixel ${run}`,
+    ssh: `ssh -t ${login} ${quote(`${tool} sixel ${run}`)}`
+  }[use].trimEnd();
+}
 export function namespaceCommands(table, cookies, where = 'host') {
   const names = Object.keys(table);
   const body = [
