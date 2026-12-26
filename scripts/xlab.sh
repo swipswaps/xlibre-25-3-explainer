@@ -6,7 +6,9 @@
 #                                      Without PROGRAM it picks one that you have
 #   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
 #                                      close them. Quote a program that has arguments: "kate a.txt".
-#                                      Without PROGRAM it takes the first 6 of xlab.sh apps
+#                                      Without PROGRAM it takes the next 6 that were not tested yet
+#   xlab.sh menu PROGRAM               add "PROGRAM (XLibre 25.3.0)" to your desktop's menu
+#   xlab.sh menu --remove PROGRAM      take it out again; without PROGRAM, menu lists them
 #   xlab.sh apps                       list the programs you have
 #   xlab.sh log                        what happened, with times; the page shows it too
 #   xlab.sh sixel PROGRAM [ARGS]       run a program inside this terminal (works over ssh)
@@ -48,10 +50,13 @@ PY
 # The page reads this file through the backend: open windows, finished tasks, your programs.
 report() { python3 "$HERE/scripts/host_probe.py" --xlab "$HERE/data/host_probe.json" >/dev/null || say "the page was not updated"; }
 # Every step leaves one line: UTC time, INFO|SUCCESS|FAILURE, what happened.
-event() { printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" >> "$DIR/xlab.log"; say "[$1] $2"; }
+event() { printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" >> "$DIR/xlab.log"; say "[$1] $2"
+  # Started from the menu, there is no terminal to read this in.
+  if [ "$1" = FAILURE ] && [ ! -t 2 ] && [ -z "${TESTING:-}" ] && command -v notify-send >/dev/null; then notify-send "XLibre 25.3.0 window" "$2" || say "no notification shown"; fi
+}
 forget() { # name: remove the small state files of one window
   local n="${1:?}" d="${DIR:?}"
-  rm -f -- "${d:?}/${n:?}.display" "${d:?}/${n:?}.xauth" "${d:?}/${n:?}.title" "${d:?}/${n:?}.program" "${d:?}/${n:?}.bus"
+  rm -f -- "${d:?}/${n:?}.display" "${d:?}/${n:?}.xauth" "${d:?}/${n:?}.title" "${d:?}/${n:?}.program" "${d:?}/${n:?}.bus" "${d:?}/${n:?}.pid"
 }
 program() { command -v "$1" >/dev/null || { say "no such program: $1"; exit 2; }; }
 
@@ -204,19 +209,30 @@ attend() { # name: give a window its message bus and its watcher
   setsid bash "$HERE/scripts/xlab.sh" _watch "$1" >>"$DIR/tools.log" 2>&1 </dev/null &
 }
 
+# Two windows that open at the same moment would pick the same display number, so they take turns.
 start_window() { # name
+  local rc
+  exec 9>"$DIR/start.lock"
+  if command -v flock >/dev/null; then flock 9; fi
+  open_window "$1"; rc=$?
+  if command -v flock >/dev/null; then flock -u 9; fi
+  exec 9>&-
+  return "$rc"
+}
+
+open_window() { # name
   if running "$1"; then
     [ -e "$DIR/$1.bus" ] || attend "$1"  # opened by an earlier version of this script
     return 0
   fi
   need docker docker-cli
-  [ -n "${DISPLAY:-}" ] || { say "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
+  [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
   build || return 2
   local n i auth="$DIR/$1.xauth"
   n="$(free_display)" && new_key "$auth" "$n" || return 2
   : > "$DIR/tools.log"; SECONDS=0
   desktop -d --name "xlab-$1" "$IMAGE" \
-    Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth" >/dev/null || return 2
+    Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth" >/dev/null || { event FAILURE "docker could not start the 25.3.0 window $1; the reason is above"; return 2; }
   echo "$n" > "$DIR/$1.display"
   for i in $(seq 1 60); do inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break; sleep 0.25; done
   if [ "$i" -eq 60 ]; then event FAILURE "the 25.3.0 window $1 did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
@@ -233,7 +249,7 @@ first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 |
 ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
   local how="stopped with code $1" why
   if [ "$1" -gt 128 ]; then how="crashed (signal $(kill -l $(($1 - 128))))"; fi
-  why="$(grep -iE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$2" | tail -n 1 | cut -c1-200)"
+  why="$(grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$2" | tail -n 1 | cut -c1-200)"
   if [ -n "$why" ]; then printf '%s: %s' "$how" "$why"
   elif [ -s "$2" ]; then printf '%s before it showed a window' "$how"
   else printf '%s before it showed a window, without a message' "$how"; fi
@@ -246,7 +262,18 @@ belongs() { # program, command that prints a WM_CLASS: is that window the progra
   [ -n "$class" ] && [[ "$class" == *"$base"* || "$base" == *"$class"* ]]
 }
 
+# Each start has its own log and its own file for the exit code. A program that is still ending must
+# not write into those of the next one: that made Chromium and Firefox look as if they had failed.
 run() { # name, program
+  local LOG CODE rc
+  STARTS=$((${STARTS:-0} + 1)); CODE="$DIR/${1:-}.$$.$STARTS.exit"; LOG="$DIR/${1:-}.log"
+  if [ -n "${2:-}" ]; then LOG="$DIR/$1-$(basename -- "$2").log"; fi
+  start_program "$@"; rc=$?
+  rm -f -- "${CODE:?}"
+  return "$rc"
+}
+
+start_program() { # name, program
   valid "${1:-}" || return 2
   local name="$1" i id t before desk code=""; shift
   if [ "$#" -eq 0 ]; then
@@ -256,7 +283,7 @@ run() { # name, program
   if [ "$#" -gt 0 ]; then program "$1"; set -- "$(command -v "$1")" "${@:2}"; fi
   start_window "$name" || return 2
   before="$(windows_in "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
-  : > "$DIR/$name.exit"; SECONDS=0
+  rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
   local limit="${LIMIT:-60}" tell=15
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
@@ -267,7 +294,8 @@ run() { # name, program
     program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
     event INFO "starting in $name: $* ${EXTRA[*]}"
     # All output goes to the file, so "xlab.sh ... | tee" ends when this script does, not with the program.
-    ( "${ENV[@]}" setsid "$@" "${EXTRA[@]}"; echo $? > "$DIR/$name.exit" ) >"$DIR/$name.log" 2>&1 </dev/null &
+    ( "${ENV[@]}" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/$name.pid" "$@" "${EXTRA[@]}"
+      rc=$?; if [ -e "$CODE" ]; then echo "$rc" > "$CODE"; fi ) >"$LOG" 2>&1 </dev/null &
   fi
   # Success means that a window appeared, not that a process exists: launchers such as "code" exit at once.
   for i in $(seq 1 999); do
@@ -290,10 +318,11 @@ run() { # name, program
         return 1
       fi
     done < <(windows_on "xlab-$name")
-    if [ -s "$DIR/$name.exit" ]; then code="$(cat "$DIR/$name.exit")"; fi
+    if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
     if [ -n "$code" ] && [ "$code" != 0 ] && [ "$i" -gt 3 ]; then break; fi
-    # Many programs keep one copy: started again, they hand over to it and end without a new window.
-    if [ "$code" = 0 ] && [ "$i" -ge 6 ] && [ "$before" -gt 0 ]; then
+    # Many programs keep one copy: started again, they hand over to it without a new window. Most end
+    # then; some, such as "kate -b", stay until you close the file.
+    if [ "$before" -gt 0 ] && { { [ "$code" = 0 ] && [ "$i" -ge 6 ]; } || [ "$SECONDS" -ge 10 ]; }; then
       while read -r id t; do
         if belongs "$1" inside "$name" xprop -id "$id" WM_CLASS; then
           echo "${1##*/}" > "$DIR/$name.program"
@@ -303,10 +332,10 @@ run() { # name, program
     fi
     if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for ${label}: ${SECONDS} s of ${limit}"; tell=$((SECONDS + 15)); fi
   done
-  if [ -n "$code" ] && [ "$code" != 0 ]; then sleep 0.5; event FAILURE "${1##*/} $(ending "$code" "$DIR/$name.log")"
+  if [ -n "$code" ] && [ "$code" != 0 ]; then sleep 0.5; event FAILURE "${1##*/} $(ending "$code" "$LOG")"
   else event FAILURE "${label} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
   report
-  if [ -s "$DIR/$name.log" ]; then say "Its last messages, from $DIR/$name.log:"; tail -n 8 "$DIR/$name.log" >&2; fi
+  if [ -s "$LOG" ]; then say "Its last messages, from $LOG:"; tail -n 8 "$LOG" >&2; fi
   say "To try another program: xlab.sh apps"
   return 1
 }
@@ -326,12 +355,25 @@ settle() { # name, file
   echo "$found"
 }
 
+# After a test: wait until the program has ended, so that it does not slow down or disturb the next one.
+# It was started in a session of its own, so this cannot reach anything else.
+finish_program() { # name
+  local sid i; sid="$(cat "$DIR/$1.pid")"
+  [ -n "$sid" ] && command -v pgrep >/dev/null || return 0
+  for i in $(seq 1 40); do
+    pgrep -s "$sid" >/dev/null || return 0
+    if [ "$i" -eq 20 ]; then say "still ending; asking it to stop"; pkill -TERM -s "$sid"; fi
+    if [ "$i" -eq 36 ]; then pkill -KILL -s "$sid"; fi
+    sleep 0.5
+  done
+}
+
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
   local TESTING=1 LIMIT=120 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told
-  if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --programs | head -n 6 | cut -f1); set -- "${words[@]}"; fi
-  [ "$#" -gt 0 ] || { say "no graphical programs found in your menus; name some: xlab.sh test PROGRAM ..."; return 2; }
+  if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n 6 | cut -f1); set -- "${words[@]}"; fi
+  [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found; name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
   for cmd in "$@"; do
@@ -346,7 +388,8 @@ try_all() { # programs
       status=opened; text="$(titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
       found="$(settle "$name" "$shot")"; text="$(titles "$name" | tail -n 1)"
       if [ -z "$text" ]; then status=failed; text="its window closed again"
-      elif [ "$found" -le 1 ]; then status=empty; text="its window stayed empty"; fi
+      elif [ "$found" -eq 0 ]; then text="$text (no picture could be taken)"
+      elif [ "$found" -eq 1 ]; then status=empty; text="its window stayed empty"; fi
     fi
     python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" || say "this result was not saved"
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
@@ -357,6 +400,7 @@ try_all() { # programs
       for id in $ids; do inside "$name" xkill -id "$id" >>"$DIR/tools.log" 2>&1; done
       sleep 0.5
     done
+    finish_program "$name"
   done
   rm -f -- "${shot:?}"
   stop "$name"
@@ -470,6 +514,11 @@ case "$cmd" in
   check) check "$@" ;;
   list) list ;;
   test) try_all "$@" ;;
+  menu) case "${1:-}" in
+      '') python3 "$HERE/scripts/menu_entry.py" list ;;
+      --remove) entry="$(python3 "$HERE/scripts/menu_entry.py" remove "${*:2}")" && event SUCCESS "removed from your menu: $entry" ;;
+      *) entry="$(python3 "$HERE/scripts/menu_entry.py" add "$*")" && event SUCCESS "added to your menu: $entry" ;;
+    esac; report ;;
   apps) apps ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" ;;

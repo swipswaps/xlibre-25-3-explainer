@@ -428,7 +428,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const program = choice === 'other' ? typed : choice;
   const command = L.useCommands(use, program, probe || {}, several);
   const stop = L.useCommands('window', '', probe || {}).replace(/ run try$/, ' stop');
-  const needs = use === 'terminal' || use === 'ssh';
+  const needs = use === 'terminal' || use === 'ssh' || use === 'menu';
   return (
     <>
       <div className="row">
@@ -438,9 +438,10 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           : <label>Your program<input aria-label="Command" value={typed} onChange={(e) => { setPicked('other'); setTyped(e.target.value); }} placeholder={needs ? 'for example kate' : 'empty: picks one you have'} spellCheck="false" /></label>)}
         {use !== 'many' && programs.length > 0 && choice === 'other' && <label>Command<input aria-label="Command" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="for example kate notes.txt" spellCheck="false" /></label>}
       </div>
+      {use === 'menu' && program.trim() && <p className="dim">To take it out again: <code>{command.replace(/ menu /, ' menu --remove ')}</code></p>}
       {!programs.length && <p className="warn">{online ? 'Your list of programs is not loaded. Run python3 scripts/host_probe.py in the repository folder, or type a command.' : 'Connect the backend to choose from the programs on this computer. '}{!online && <button type="button" className="small" onClick={goTo}>Go to Backend</button>}</p>}
       <p>{L.USES[use].why}</p>
-      {use === 'many' && programs.length > 0 && <fieldset><legend>Programs to test ({several.length || 'the first 6'})</legend>
+      {use === 'many' && programs.length > 0 && <fieldset><legend>Programs to test ({several.length || 'the next 6 that were not tested yet'})</legend>
         <div className="row pick">{programs.map((p) => <label key={p.command} className="check"><input type="checkbox" checked={several.includes(p.command)}
           onChange={(e) => setSeveral(e.target.checked ? [...several, p.command] : several.filter((c) => c !== p.command))} />{p.name}</label>)}</div>
         <p className="dim">Settings and log-out entries are left out, because they control your own desktop.</p>

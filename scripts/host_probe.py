@@ -149,7 +149,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "TerminalEmulator", "WebBrowser")
 
 
-def programs():
+def programs(files=False):
     """Graphical programs in this computer's menus.
 
     Ref: https://specifications.freedesktop.org/desktop-entry-spec/latest/
@@ -158,6 +158,8 @@ def programs():
     dirs = [pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")]
     dirs += [pathlib.Path(d) for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
     for path in (p for d in dirs for p in sorted((d / "applications").glob("*.desktop"))):
+        if path.name.startswith("xlab-"):  # made by scripts/menu_entry.py
+            continue
         ini = configparser.ConfigParser(interpolation=None, strict=False)
         try:
             ini.read_string(path.read_text(errors="replace"))
@@ -182,11 +184,17 @@ def programs():
         if "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
-        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command))
+        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command), str(path))
     first = {}  # two entries may start the same program
-    for _, name, command in sorted(found.values()):
-        first.setdefault(command, name)
-    return [{"name": n, "command": c} for c, n in first.items()]
+    for _, name, command, path in sorted(found.values()):
+        first.setdefault(command, {"name": name, "command": command, **({"file": path} if files else {})})
+    return list(first.values())
+
+
+def label(command):
+    """The name that xlab.sh test gives a result: libreoffice --draw is not libreoffice."""
+    words = command.split()
+    return " ".join([os.path.basename(words[0])] + [w for w in words[1:2] if w.startswith("--")])
 
 
 def in_use(number):
@@ -234,8 +242,11 @@ def save(target, result):
 
 
 def main():
-    if sys.argv[1:] == ["--programs"]:
+    if sys.argv[1:] in (["--programs"], ["--untested"]):
+        tested = {t["program"] for t in probe_xlab()["tests"]} if sys.argv[1] == "--untested" else ()
         for p in programs():
+            if label(p["command"]) in tested:
+                continue
             print(p["command"], p["name"], sep="\t")
         return
     if sys.argv[1:2] == ["--xlab"]:  # only refresh what xlab.sh has open; the rest has not changed

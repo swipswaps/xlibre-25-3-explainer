@@ -55,7 +55,7 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh apps                  programs you have
   scripts/xlab.sh run work PROGRAM      a separate window named work
   scripts/xlab.sh run work              the same; it picks a program
-  scripts/xlab.sh test                  try 6 of your programs in a row
+  scripts/xlab.sh test                  try the next 6 programs not yet tested
   scripts/xlab.sh test firefox "kate a.txt"     or the ones you name
   scripts/xlab.sh sixel PROGRAM         inside a terminal
   ssh -t YOU@COMPUTER 'FOLDER/scripts/xlab.sh sixel PROGRAM'
@@ -67,6 +67,10 @@ A test opens each program, checks that it draws something, takes a small
 picture and closes it. The results are on the page. VS Code and browsers are
 tested with an empty profile. A test cannot tell whether a program works well:
 look at the picture, then press "It works" or "It has a problem".
+
+To use a program on 25.3 every day, put it in your menu:
+  scripts/xlab.sh menu PROGRAM            adds "PROGRAM (XLibre 25.3.0)"
+  scripts/xlab.sh menu --remove PROGRAM
 
 Each name is its own X server, with its own clipboard and keyboard. Use one
 name per project, or to try a program on 25.3 before you upgrade.
@@ -171,6 +175,7 @@ OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
   scripts/xlab.sh             use 25.3.0 with your own programs
+  scripts/menu_entry.py       menu entries, used by xlab.sh menu
   scripts/program_tests.py    keeps the results of xlab.sh test
   scripts/ship.sh             apply a patch, test it, publish it
   scripts/xlibre_deps.sh      install or remove XLibre on Fedora. This

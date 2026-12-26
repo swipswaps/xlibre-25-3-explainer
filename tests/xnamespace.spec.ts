@@ -107,6 +107,9 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await expect(page.getByTestId('use-log')).toContainText('Failed kate opened on your desktop');
   await expect(page.getByTestId('use-tests')).toContainText('okular opened, but stayed empty');
   await page.getByLabel('What do you want to do?').selectOption('many');
+  await page.getByLabel('What do you want to do?').selectOption('menu');
+  await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh menu kate -b');
+  await page.getByLabel('What do you want to do?').selectOption('many');
   await page.getByLabel('Kate').check();
   await expect(page.getByTestId('use-command')).toHaveText("/r/scripts/xlab.sh test 'kate -b'");
   const verdict = page.getByTestId('use-status');

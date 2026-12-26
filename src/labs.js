@@ -274,6 +274,8 @@ const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\
 export const USES = {
   window: { label: 'Try a program on 25.3', why: 'Find out whether a program you rely on works before you upgrade your desktop.',
     see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
+  menu: { label: 'Start it from my menu', why: 'Adds an entry to your desktop’s menu, so that you can use the program on 25.3 every day without a terminal. Your normal entry stays.',
+    see: '“added to your menu”. Then open your menu and look for the program’s name followed by “(XLibre 25.3.0)”. If it cannot start, a notification says why.' },
   many: { label: 'Test several programs', why: 'Opens your programs one after another, notes which ones show a picture, and closes them. Programs that are open on your desktop are left alone.',
     see: 'A window titled “test (XLibre 25.3.0)” in which programs appear and close. Leave it alone until it closes. The results appear below, with a picture of each.' },
   apart: { label: 'Keep two things apart', why: 'Two windows, two clipboards. What you copy in “work” cannot be pasted or read in “private”.',
@@ -288,6 +290,7 @@ export function useCommands(use, program, { repo = '', login = 'you@this-compute
   const tool = repo ? quote(`${repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
   return {
     window: `${tool} run try ${run}`,
+    menu: `${tool} menu ${run}`,
     many: `${tool} test ${several.map(quote).join(' ')}`,
     apart: `${tool} run work ${run}\n${tool} run private ${run}\n${tool} check work private`,
     terminal: `${tool} sixel ${run}`,
