@@ -28,6 +28,8 @@ jobs:
           enablement: true
       - name: Install dependencies
         run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - name: Test Xnamespace logic
+        run: node scripts/test_xnamespace_logic.mjs
       - name: Build
         run: npm run build
       - name: Upload Pages artifact
