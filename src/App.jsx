@@ -486,7 +486,8 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
           <small>{t.text}{t.needs && `. It crashed without ${t.needs}, so xlab.sh now adds that by itself.`}</small>
           {t.keys === 'yes' && <div className="ok">Answers the keyboard.</div>}
-          {t.keys === 'no' && <div className="dim">No reaction to Tab or F10 seen.</div>}
+          {t.keys === 'no' && <div className="dim">No reaction to F10 or Shift+Tab seen.</div>}
+          {t.keys === 'moves' && <div className="dim">Keyboard not tested: the picture changes all the time.</div>}
           {L.CAUSES[t.cause] && <div className={L.CAUSES[t.cause][0]}>{L.CAUSES[t.cause][1]}.</div>}
           {['opened', 'admin'].includes(t.status) && <div><button type="button" className="small" aria-label={`Use ${t.program} on 25.3`} onClick={() => useIt(t.command || t.program)}>Use it</button></div>}
           {t.status === 'opened' && <Verdict name={t.program} record={record} said={verdicts.find((v) => v.name === t.program)} />}

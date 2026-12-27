@@ -36,7 +36,7 @@ Then open a program on 25.3.0. The first time builds the servers, which takes 2 
 | close the windows; programs may ask to save | `scripts/xlab.sh stop` |
 
 Step 1 of the page builds these commands for you, shows what is running, and keeps a picture of every tested program.
-A test shows that a program opens, draws something and answers the keyboard (Tab, F10, Escape). Whether it works well is for
+A test shows that a program opens, draws something and answers the keyboard (F10, Shift+Tab, Escape). Whether it works well is for
 you to say, on the page.
 
 ## Where we are

@@ -44,8 +44,9 @@ screen() { local i; i="$(wc -l < "$work/n")"; echo >> "$work/n"; case "$mode" in
 sleep() { :; }
 : > "$work/n"; : > "$work/keys"; mode=blink answers=1; is "keys: a menu opens" "$(reacts x f)" yes
 : > "$work/n"; : > "$work/keys"; mode=blink answers=""; is "keys: a blinking cursor is not an answer" "$(reacts x f)" no
-: > "$work/n"; : > "$work/keys"; mode=clock; is "keys: a clock tells nothing" "$(reacts x f)" ""
+: > "$work/n"; : > "$work/keys"; mode=clock; is "keys: a clock tells nothing" "$(reacts x f)" moves
 is "keys: and nothing is pressed then" "$(cat "$work/keys")" ""
+is "keys: nothing that an editor would write down" "$(declare -f reacts | grep -cE 'in F10 Shift\+Tab;')" 1
 unset -f sleep
 
 mkdir -p "$work/data/applications"

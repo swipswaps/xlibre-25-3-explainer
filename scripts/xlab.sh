@@ -540,16 +540,16 @@ close_windows() { # name, patience, "keep" to leave them open after that
   done
 }
 
-# Does the program answer the keyboard? Presses Tab, then F10 (menu), then Escape. None of these starts or
-# deletes anything, unlike letters, which are commands in some mail programs. Prints yes, no, or nothing when
-# the picture changes by itself.
+# Does the program answer the keyboard? Presses F10 (menu), then Shift+Tab (the field before), then Escape. None
+# of these starts, deletes or writes anything. Letters are commands in some mail programs, and Tab is text in an
+# editor: GNOME Text Editor kept it as a draft. Prints yes, no, moves (the picture changes by itself) or error.
 reacts() { # name, file
   local seen=() key i
   for i in 1 2 3 4 5 6; do seen+=("$(screen "$1" "$2")"); sleep 0.4; done
   # A blinking cursor gives two pictures. More than two means a clock, a game or a video.
-  [ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -le 2 ] || return 0
-  for key in Tab F10; do
-    keys "$1" "$key" || return 0
+  [ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -le 2 ] || { echo moves; return 0; }
+  for key in F10 Shift+Tab; do
+    keys "$1" "$key" || { echo error; return 0; }
     sleep 1
     i="$(screen "$1" "$2")"
     if ! printf '%s\n' "${seen[@]}" | grep -qxF -- "$i"; then keys "$1" Escape; echo yes; return 0; fi
@@ -676,7 +676,8 @@ try_all() { # programs
     # Never press keys in a program that runs as administrator.
     if [ "$status" = opened ] && [ -z "$AS_ROOT" ]; then
       typed="$(reacts "$name" "$shot")"
-      case "$typed" in yes) event INFO "$label answers the keyboard" ;; no) event INFO "$label showed no reaction to Tab or F10; some programs do not use them" ;; esac
+      case "$typed" in yes) event INFO "$label answers the keyboard" ;; no) event INFO "$label showed no reaction to F10 or Shift+Tab; some programs do not use them" ;;
+        moves) event INFO "$label: keyboard not tested, because its picture changes all the time" ;; *) event INFO "$label: keyboard not tested: $(tail -n 1 "$DIR/tools.log" | cut -c1-150)"; typed="" ;; esac
     fi
     python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" "$typed" || say "this result was not saved"
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi

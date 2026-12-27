@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Press and release keys on a display, one after another, as the keyboard would.
 
-  DISPLAY=:90 XAUTHORITY=FILE press_keys.py Tab F10 Escape
+  DISPLAY=:90 XAUTHORITY=FILE press_keys.py F10 Shift+Tab Escape
 
 The key events come from the X server itself (XTEST), so a program cannot tell them from typing.
 Only for the windows of xlab.sh: use the display of the window, never your desktop's.
@@ -10,6 +10,8 @@ Ref: https://www.x.org/releases/current/doc/libXtst/xtestlib.html
 import ctypes
 import ctypes.util
 import sys
+
+NAMES = {"Shift": "Shift_L"}
 
 
 def main(names):
@@ -23,11 +25,13 @@ def main(names):
     if not display:
         raise SystemExit("cannot open this display")
     for name in names:
-        code = x.XKeysymToKeycode(display, x.XStringToKeysym(name.encode()))
-        if not code:
+        codes = [x.XKeysymToKeycode(display, x.XStringToKeysym(NAMES.get(k, k).encode())) for k in name.split("+")]
+        if not all(codes):
             raise SystemExit("no such key: " + name)
-        test.XTestFakeKeyEvent(display, code, 1, 0)
-        test.XTestFakeKeyEvent(display, code, 0, 0)
+        for code in codes:
+            test.XTestFakeKeyEvent(display, code, 1, 0)
+        for code in reversed(codes):
+            test.XTestFakeKeyEvent(display, code, 0, 0)
     x.XCloseDisplay(display)  # sends what is waiting
 
 

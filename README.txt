@@ -71,8 +71,8 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh compare               is 25.3.0 to blame for the failures?
                                         opens them on your own desktop too
 
-A test opens each program, checks that it draws something and answers Tab or
-F10, takes a small picture and closes it. It never types in a program that
+A test opens each program, checks that it draws something and answers F10 or
+Shift+Tab, takes a small picture and closes it. It never types in a program that
 runs as administrator. The results are on the page. VS Code and browsers are
 tested with an empty profile. A test cannot tell whether a program works well:
 look at the picture, then press "It works" or "It has a problem".
