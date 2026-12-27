@@ -247,6 +247,28 @@ class Image(ctypes.Structure):  # the start of XImage. Ref: https://www.x.org/re
                 ("line", ctypes.c_int), ("bits", ctypes.c_int)]
 
 
+class Shared(ctypes.Structure):  # XShmSegmentInfo. Ref: https://www.x.org/releases/current/doc/xextproto/shm.html
+    _fields_ = [("name", ctypes.c_ulong), ("id", ctypes.c_int), ("place", ctypes.c_void_p), ("closed", ctypes.c_int)]
+
+
+def bands(rects, size):
+    """Rectangles as parts on the grid of 64 dots: for each row of squares from the first to the last one, and equal rows together."""
+    rows = {}
+    for x, y, w, h in rects:
+        left, top, right, bottom = max(0, x), max(0, y), min(x + w, size[0]), min(y + h, size[1])
+        for r in range(top // TILE, (bottom + TILE - 1) // TILE) if right > left and bottom > top else ():
+            old = rows.get(r, (left, right))
+            rows[r] = min(left, old[0]), max(right, old[1])
+    out = []
+    for r in sorted(rows):
+        left, right, tall = rows[r][0] // TILE * TILE, min(size[0], (rows[r][1] + TILE - 1) // TILE * TILE), min(TILE, size[1] - r * TILE)
+        if out and out[-1][0] == left and out[-1][2] == right - left and out[-1][1] + out[-1][3] == r * TILE:
+            out[-1][3] += tall
+        else:
+            out.append([left, r * TILE, right - left, tall])
+    return out
+
+
 class Screen:
     def __init__(self):
         x = self.x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
@@ -264,7 +286,12 @@ class Screen:
         x.XkbKeycodeToKeysym.argtypes, x.XkbKeycodeToKeysym.restype = [ptr, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int], num
         x.XkbGetState.argtypes = [ptr, ctypes.c_uint, ptr]
         x.XChangeKeyboardMapping.argtypes = [ptr, ctypes.c_int, ctypes.c_int, ptr, ctypes.c_int]
-        self.quiet = ctypes.CFUNCTYPE(ctypes.c_int, ptr, ptr)(lambda *_: 0)  # the size may change while we ask
+        self.failed, self.shared, self.shape = 0, None, None
+
+        def note(*_):  # the size may change while we ask
+            self.failed += 1
+            return 0
+        self.quiet = ctypes.CFUNCTYPE(ctypes.c_int, ptr, ptr)(note)
         x.XSetErrorHandler(self.quiet)
         self.root = x.XDefaultRootWindow(self.d)
         try:
@@ -306,15 +333,14 @@ class Screen:
         return some
 
     def where(self):
-        """The part of the screen that changed since the last call: x, y, width, height."""
+        """The parts of the screen that changed since the last call: x, y, width, height."""
         self.dm.XDamageSubtract(self.d, self.damage, 0, self.region)
         count, box = ctypes.c_int(), (ctypes.c_short * 4)()
         rows = self.fx.XFixesFetchRegionAndBounds(self.d, self.region, ctypes.byref(count), box)
+        found = [struct.unpack("=hhHH", ctypes.string_at(rows + n * 8, 8)) for n in range(min(count.value, 500))] if rows else []
         if rows:
             self.x.XFree(rows)
-        x, y, w, h = box[0], box[1], box[2] & 0xFFFF, box[3] & 0xFFFF
-        left, top = max(0, x), max(0, y)
-        return left, top, min(x + w, self.size[0]) - left, min(y + h, self.size[1]) - top
+        return bands(found if count.value <= 500 else [struct.unpack("=hhHH", bytes(box))], self.size)
 
     def measure(self):
         a, b, w, h = (ctypes.c_uint() for _ in range(4))
@@ -322,9 +348,54 @@ class Screen:
         self.x.XGetGeometry(self.d, self.root, *(ctypes.byref(v) for v in (root, a, b, w, h, border, depth)))
         return w.value, h.value
 
+    def share(self, w, h):
+        """Memory that the X server writes to and we read. Without it each picture goes through a socket in many small pieces, and
+        on a busy computer both sides wait for their turn at every one of them."""
+        self.shape = w, h
+        try:
+            c, e = ctypes.CDLL(None), ctypes.CDLL(ctypes.util.find_library("Xext") or "libXext.so.6")
+        except OSError:
+            return
+        ptr, num, flags, long = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong
+        c.shmget.argtypes, c.shmat.argtypes, c.shmat.restype, c.shmdt.argtypes = [num, ctypes.c_size_t, num], [num, ptr, num], ptr, [ptr]
+        e.XShmCreateImage.argtypes, e.XShmCreateImage.restype = [ptr, ptr, flags, num, ptr, ptr, flags, flags], ctypes.POINTER(Image)
+        e.XShmGetImage.argtypes, e.XShmAttach.argtypes, e.XShmDetach.argtypes = [ptr, long, ptr, num, num, long], [ptr, ptr], [ptr, ptr]
+        self.x.XDefaultVisual.argtypes, self.x.XDefaultVisual.restype, self.x.XDefaultDepth.argtypes = [ptr, num], ptr, [ptr, num]
+        if self.shared:
+            old, self.shared = self.shared, None
+            e.XShmDetach(self.d, ctypes.byref(old[1]))
+            self.x.XSync(self.d, 0)
+            c.shmdt(old[1].place)
+        if not e.XShmQueryExtension(ptr(self.d)):
+            return
+        part = Shared()
+        part.id = c.shmget(0, w * h * 4, 0o1600)
+        part.place = c.shmat(part.id, None, 0) if part.id >= 0 else None
+        if part.id < 0 or part.place == ctypes.c_void_p(-1).value:
+            return
+        image = e.XShmCreateImage(self.d, self.x.XDefaultVisual(self.d, 0), self.x.XDefaultDepth(self.d, 0), 2, None, ctypes.byref(part), w, h)
+        before = self.failed
+        e.XShmAttach(self.d, ctypes.byref(part))
+        self.x.XSync(self.d, 0)
+        c.shmctl(part.id, 0, None)  # it goes away with the last one that uses it, also after a crash
+        if image and self.failed == before and image.contents.bits == 32 and image.contents.byte_order == 0:
+            image.contents.data = part.place
+            self.shared = e, part, image, (ctypes.c_char * (w * h * 4)).from_address(part.place)
+
     def grab(self, part=None):
-        """The dots of the desktop or of one part, or nothing while its size changes."""
+        """The dots of the desktop or of one part, or nothing while its size changes. Good until the next call."""
         x, y, w, h = part or (0, 0, *self.measure())
+        if not part and self.shape != (w, h):
+            self.share(w, h)
+        if self.shared:
+            e, _, image, dots = self.shared
+            image.contents.width, image.contents.height, image.contents.line = w, h, w * 4
+            before = self.failed
+            if not e.XShmGetImage(self.d, self.root, image, x, y, 0xFFFFFFFF) or self.failed != before:
+                return None
+            if not part:
+                self.size = w, h
+            return memoryview(dots).cast("B")[:w * h * 4]
         image = self.x.XGetImage(self.d, self.root, x, y, w, h, 0xFFFFFFFF, 2)
         if not image:
             return None
@@ -507,28 +578,21 @@ class Stream:
             if parts:
                 self.now = bytearray(new)
             return parts
-        x, y, w, h = part = self.screen.where()
-        if w <= 0 or h <= 0:
-            return []
-        wide = self.size[0]
-        if w > wide // 2:  # whole rows, which can be compared and kept without copying the rest of the desktop
-            top = y // TILE * TILE
-            part = 0, top, wide, min(self.size[1], (y + h + TILE - 1) // TILE * TILE) - top
-            data, place = self.screen.grab(part), slice(top * wide * 4, (top + part[3]) * wide * 4)
+        wide, out = self.size[0], []
+        for x, y, w, h in self.screen.where():
+            data = self.screen.grab((x, y, w, h))
             if data is None:
-                return []
-            parts = changed(memoryview(self.now)[place], data, wide, part[3])
-            self.now[place] = data
-            return [[left, top + down, *size] for left, down, *size in parts]
-        data = self.screen.grab(part)
-        if data is None:
-            return []
-        new = bytearray(self.now)
-        for r in range(h):
-            new[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
-        parts = changed(self.now, new, *self.size, y, y + h)
-        self.now = new
-        return parts
+                return out
+            if w == wide:
+                place = slice(y * wide * 4, (y + h) * wide * 4)
+                parts = changed(memoryview(self.now)[place], data, wide, h)
+                self.now[place] = data
+            else:
+                parts = changed(cut(self.now, wide, (x, y, w, h)), data, w, h)
+                for r in range(h) if parts else ():
+                    self.now[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
+            out += [[x + left, y + down, *size] for left, down, *size in parts]
+        return out
 
     def pack(self, parts, exact=False):
         rows, now = [], time.monotonic()
@@ -584,6 +648,7 @@ def serve():
     screen, out = Screen(), sys.stdout.buffer
     stream, rest = Stream(screen), b""
     ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))] if stream.damage else [0]
+    used = time.process_time()
     dirty, due, full, pause, spoke = True, 0.0, 0.0, 0.05, time.monotonic()
 
     def send(head, parts=()):
@@ -642,8 +707,9 @@ def serve():
                 pause = 1 / 60
             elif not stream.damage:
                 pause = min(0.4, pause * 1.2)
-            # At most 60 for each second, and at most 4/5 of one processor of that computer.
-            due = now + max(pause if rows or not stream.damage else 1 / 60, took * 1.25)
+            # At most 60 for each second, and at most 4/5 of one processor of that computer. Time in which others work does not count.
+            work, used = time.process_time() - used, time.process_time()
+            due = now + max(pause if rows or not stream.damage else 1 / 60, work * 1.25)
     finally:
         screen.end()
 
@@ -665,12 +731,15 @@ def speed():
             work()
         return round((time.monotonic() - since) * 1000 / times, 1)
     tell["read"], data = each(screen.grab), bytearray(screen.grab() or b"")
+    if screen.shared:  # and without shared memory, as before
+        keep, screen.shared = screen.shared, None
+        tell["socket"], screen.shared = each(screen.grab, 4), keep
     wide, high = screen.size
     whole = [0, 0, wide, high]
     tell["size"] = [wide, high]
     try:
         film = Film(wide, high)
-        tell["film"] = each(lambda: film.make(data, wide, [whole]))
+        tell["film"], tell["libyuv"] = each(lambda: film.make(data, wide, [whole])), bool(film.quick)
     except (OSError, AttributeError) as exc:
         tell["no film"] = str(exc)
     if stream.jpeg:

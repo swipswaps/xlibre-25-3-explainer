@@ -53,6 +53,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 XLAB = str(HERE / "xlab.sh")
 DIR = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 CARD = DIR / "control.json"  # port, key and process id; only you can read it
+LAST = DIR / "control.last"  # the same from a helper that an update has just replaced, until the new one has read it
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 SIZE = re.compile(r"[1-9]\d{2,3}x[1-9]\d{2,3}")
 TITLE = " (XLibre 25.3.0)"
@@ -629,6 +630,9 @@ def handler(control, key, port, origins):
                 want = json.loads(self.rfile.read(int(size)))
                 if not isinstance(want, dict):
                     raise Refused("not a request that I know")
+                if "waiting" in want and self.path == "/code":  # has the page with this code connected?
+                    self.reply(200, {"waiting": want["waiting"] in codes})
+                    return
                 if self.path == "/code":
                     code = secrets.token_urlsafe(24)
                     codes[code] = time.monotonic() + 120
@@ -651,8 +655,17 @@ def handler(control, key, port, origins):
 
 
 def serve():
-    key = secrets.token_urlsafe(32)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), None)
+    key, port = secrets.token_urlsafe(32), 0
+    try:  # after an update: the same key and port, so that pages that are open go on working
+        last = json.loads(LAST.read_text())
+        LAST.unlink()
+        key, port = str(last["key"]), int(last["port"])
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), None)
+    except OSError:  # somebody else has it now
+        key, server = secrets.token_urlsafe(32), http.server.ThreadingHTTPServer(("127.0.0.1", 0), None)
     server.daemon_threads = True
     port, here = server.server_address[1], page()
     server.RequestHandlerClass = handler(Control(), key, port, {here, here.replace("127.0.0.1", "localhost")})
@@ -725,6 +738,9 @@ def start(public=""):
     info = card()
     if info and (info["version"], info["page"]) != (version(), page()):
         stop()
+        if info["page"] == page():
+            with os.fdopen(os.open(LAST, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump(info, f)
         info = None
     if not info:
         DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -739,18 +755,29 @@ def start(public=""):
             fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
-        subprocess.Popen([opener, address(info, public)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print(f"opened {public or info['page'] + '/'} in your browser. Its buttons work now. " + ("If the browser asks, choose Allow. " if public else "") + "If no page opened: scripts/xlab.sh control url")
+        url = address(info, public)
+        subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print(f"opening {public or info['page'] + '/'} in your browser" + (". If it asks, choose Allow" if public else ""), flush=True)
+        for _ in range(80):  # say that the buttons work only when they do
+            time.sleep(0.5)
+            if not tell(info, "/code", {"waiting": url.rsplit(".", 1)[1]})["waiting"]:
+                print("[SUCCESS] that page is connected, so its buttons work")
+                return
+        print("[INFO] no page has connected in 40 s. Allow the site to reach this device, or run again: scripts/xlab.sh control" + (" site" if public else ""))
     else:
         print("no desktop here. The page's address: scripts/xlab.sh control url")
+
+
+def tell(info, path, body):
+    ask = urllib.request.Request(f"http://127.0.0.1:{info['port']}{path}", data=json.dumps(body).encode(), headers={"Origin": info["page"], "Authorization": "Bearer " + info["key"]})
+    with urllib.request.urlopen(ask, timeout=10) as res:
+        return json.loads(res.read())
 
 
 def address(info, public=""):
     """The page's address with a new one-time code. What follows # is never sent to a server. The public site passes the
     code on to your page; it cannot use it itself, because the helper refuses every request from its address."""
-    ask = urllib.request.Request(f"http://127.0.0.1:{info['port']}/code", data=b"{}", headers={"Origin": info["page"], "Authorization": "Bearer " + info["key"]})
-    with urllib.request.urlopen(ask, timeout=10) as res:
-        code = f"control={info['port']}.{json.loads(res.read())['code']}"
+    code = f"control={info['port']}.{tell(info, '/code', {})['code']}"
     return f"{public}?now={int(time.time())}#own={info['page'].rsplit(':', 1)[1]}&{code}" if public else f"{info['page']}/#{code}"
 
 

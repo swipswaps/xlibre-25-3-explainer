@@ -76,6 +76,13 @@ export default function Desk({ probe }) {
       .catch((e) => { setLink(saved(LINK, null)); setSaid(e.message); });
   }, []);
 
+  // Another tab got a key: this one can use it too.
+  useEffect(() => {
+    const got = (e) => { if (LOCAL && e.key === LINK && e.newValue) { setLink(JSON.parse(e.newValue)); setSaid(''); } };
+    window.addEventListener('storage', got);
+    return () => window.removeEventListener('storage', got);
+  }, []);
+
   // The helper answers when something has changed, or after 25 s. So changes show at once, and nothing runs in between.
   useEffect(() => {
     if (!link) return undefined;
@@ -87,14 +94,18 @@ export default function Desk({ probe }) {
         try {
           const now = await ask(link, `/state${since && `?since=${since}`}`, undefined, stop.signal);
           if (stop.signal.aborted) return;
+          if (missed > 2) setSaid('');
           since = now.now; missed = 0;
           setState(now);
           await wait(150); // several changes in a row are one redraw
         } catch (e) {
           if (stop.signal.aborted) return;
           missed += 1; since = '';
-          if (e.refused || missed > 2) { setState(null); setMenus(null); setLink(null); keep(LINK, null); setSaid('The helper has ended, so buttons copy commands again.'); return; }
-          await wait(1000); // the computer may just have woken up
+          const other = saved(LINK, null); // another tab may have a newer key. Never throw that one away
+          if (other && other.key !== link.key) { setLink(other); return; }
+          if (e.refused) { setState(null); setMenus(null); setLink(null); keep(LINK, null); setSaid('The helper has ended, so buttons copy commands again.'); return; }
+          if (missed === 3) { setState(null); setMenus(null); setSaid('The helper does not answer, so buttons copy commands. They work again when it is back.'); }
+          await wait(missed > 2 ? 5000 : 1000); // it is being updated, or the computer has just woken up
         }
       }
     })();

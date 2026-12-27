@@ -446,13 +446,13 @@ def speed(node, nodes):
         said = err.read().decode(errors="replace").strip()
     if not found:
         raise Problem(f"{node['name']}: {why(said)[1] if proc.returncode == 255 else said[-250:] or 'the connection ended'}")
-    pack = next(k for k in ("film", "jpeg", "png") if k in found)
-    most = min(60, 1000 / 1.25 / (found["read"] + found[pack]))
+    names = {"film": "a film" + ("" if found.get("libyuv") else " (quicker with libyuv)"), "jpeg": "a JPEG", "png": "a PNG"}
+    packs = [(names[k], found[k], min(60, 1000 / max(1, found["read"] + found[k]))) for k in names if k in found]
     print(f"[INFO] {node['name']}: connection {size * 8 / 1e6 / max(seconds, 0.001):.1f} Mbit/s, there and back {min(way) * 1000:.0f} ms. "
-          f"Its processor (load {found['load']} on {found['cores']} cores) reads the whole desktop, {found['size'][0]}x{found['size'][1]}, in {found['read']} ms, "
-          + ", ".join(f"{name} {found[k]} ms" for k, name in (("film", "packs it as a film (VP8) in"), ("jpeg", "as a JPEG in"), ("png", "as a PNG in")) if k in found)
+          f"Its processor (load {found['load']} on {found['cores']} cores) reads the whole desktop, {found['size'][0]}x{found['size'][1]}, in {found['read']} ms"
+          + (f" ({found['socket']} ms without shared memory)" if "socket" in found else " (no shared memory)") + "".join(f", packs it as {name} in {ms} ms" for name, ms, _ in packs)
           + (f". No film: {found['no film']}" if "no film" in found else "") + ("" if found["notice"] else ". Its X server does not say what changed")
-          + f". So at most {most:.0f} pictures/s if everything moves", flush=True)
+          + ". If everything moves, at most " + " or ".join(f"{most:.0f} pictures/s as {name.split(' (')[0]}" for name, _, most in packs), flush=True)
 
 
 def main(args):

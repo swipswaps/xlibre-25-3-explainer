@@ -139,6 +139,8 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control`, or `scripts/xlab.sh control site` |
 | the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
 | "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
+| "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
+| "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
 | "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
 | **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
 | **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
@@ -179,7 +181,17 @@ As of 2026-12-27.
   | 25 Mbit/s, 8 ms each way | not measured | 19 to 27 pictures/s |
   | 4 Mbit/s, 40 ms each way | not measured | up to 9 pictures/s |
 
-  On a real node (Darkhouse, a video in Firefox) the page showed 10 pictures/s at 6 Mbit/s. A slow connection does the same to single pictures here (below), but the cause there is not measured yet.
+  On a real node (Darkhouse, a video in Firefox) the page showed 10 pictures/s at 6 Mbit/s. `node speed` found the reason there on 27 Dec at 22:45 (UTC):
+
+  | Real node | Connection | Reads its desktop in | Single picture | Film |
+  | --- | --- | --- | --- | --- |
+  | Darkhouse, load 6.2 on 4 cores, 1280x720 | 10.3 Mbit/s | 46 ms | 12 ms | 34 ms |
+  | ws24, load 6.8 on 4 cores, 1600x900 | 3.3 Mbit/s | 98 ms | 19 ms | 72 ms |
+
+  So reading was slowest on both, and at ws24 the connection is slow as well. Since then the X server writes the picture into shared memory ([MIT-SHM][s-shm]) instead of
+  sending it through a socket. Here, with three more programs that kept a node's two processors busy: 10 to 22 pictures/s before, 26 to 35 now. The real nodes were not measured again yet.
+
+  The effect of a slow connection alone, before shared memory.
   Measured one after the other on the same crowded computer, which also played and showed the video:
 
   | Connection | Single pictures | Film, chosen by the node |
@@ -228,7 +240,8 @@ As of 2026-12-27.
 | 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
 | 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
 | 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
-| 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gives the same numbers here, so it is the likely cause, not a proven one. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
+| 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gave the same numbers here, so it looked like the cause. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
+| 28 Dec, 00:00 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
 
 Five rules came out of the mistakes on the way:
 
@@ -337,6 +350,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt
+[s-shm]: https://www.x.org/releases/current/doc/xextproto/shm.html
 [s-vp8]: https://www.rfc-editor.org/rfc/rfc6386
 [s-jpeg]: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.1.3/README.md
 [s-monitor]: https://github.com/pulseaudio/pulseaudio/blob/master/man/pacat.1.xml.in

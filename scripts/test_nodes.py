@@ -103,6 +103,8 @@ def main(folder):
     same("its colours", (len(raw), raw[6 * 193 + 1 + 2 * 3:][:3]), (36 * 193, b"\0\0\xff"))
     same("only the rows asked for", screen.changed(old, bytes(new), 200, 100, 0, 60), [])
 
+    same("changes become rows of squares", screen.bands([(10, 10, 5, 5), (130, 20, 20, 60), (0, 300, 9, 9), (-5, 90, 3, 3)], (200, 270)), [[0, 0, 192, 64], [128, 64, 64, 64]])
+
     class Fake:  # a desktop of 640 x 256 dots without an X server
         size, dots = (640, 256), bytes(640 * 256 * 4)
         watch, measure, grab = (lambda s: False), (lambda s: s.size), (lambda s: s.dots)

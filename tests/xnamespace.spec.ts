@@ -284,6 +284,12 @@ test('local: the control desk asks its helper, and copies commands without one',
     { do: 'run', node: 'attic', command: 'farp', where: 'desktop' }, { do: 'run', node: 'attic', command: 'farp', where: 'theirs' },
     { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' },
     { do: 'run', command: 'kate -b', where: '@attic' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }]);
+  // Another tab gets a newer key, as after an update: this one takes it over, and goes on when the old one is refused.
+  const second = await page.context().newPage();
+  await second.goto(LOCAL_URL);
+  await second.evaluate(() => localStorage.setItem('xlibre_25_3_control', JSON.stringify({ port: 45678, key: 'k', from: 'another tab' })));
+  await second.close();
+  await expect(page.getByTestId('desk-status')).toHaveText('Buttons work directly');
   on = false;
   endless.closeAllConnections(); endless.close();
   await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands', { timeout: 8000 });

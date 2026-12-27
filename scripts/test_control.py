@@ -28,18 +28,25 @@ def main(folder):
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"),
            "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work)}
-    with subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], env=env, stdout=subprocess.DEVNULL) as proc:
-        card = work / "xlab/control.json"
-        for _ in range(100):
-            if card.exists() and card.read_text().endswith("}"):
-                break
-            time.sleep(0.1)
-        me = json.loads(card.read_text())
-        try:
-            check(me, card, work)
-        finally:
-            proc.terminate()
-    same("it tidies up when it ends", card.exists(), False)
+    card, last = work / "xlab/control.json", work / "xlab/control.last"
+
+    def run(test):
+        with subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], env=env, stdout=subprocess.DEVNULL) as proc:
+            for _ in range(100):
+                if card.exists() and card.read_text().endswith("}"):
+                    break
+                time.sleep(0.1)
+            me = json.loads(card.read_text())
+            try:
+                test(me)
+            finally:
+                proc.terminate()
+        same("it tidies up when it ends", card.exists(), False)
+        return me["port"], me["key"]
+    first = run(lambda me: check(me, card, work))
+    last.write_text(json.dumps({"port": first[0], "key": first[1]}))
+    same("open pages go on after an update", run(lambda me: same("the old key is read once", last.exists(), False)) == first, True)
+    same("but not after you ended it", run(lambda me: None)[1] != first[1], True)
     print("fine" if not BAD else "; ".join(BAD))
 
 
@@ -69,7 +76,9 @@ def check(me, card, work):
         same(name, (call("/state", **change)[0], call("/do", {"do": "run", "command": "touch " + str(work / "bad"), "where": "desktop"}, **change)[0]), (403, 403))
     same("a new code needs the key", call("/code", {}, Authorization="")[0], 403)
     code = call("/code", {})[1]["code"]
+    same("no page has used it yet", call("/code", {"waiting": code})[1], {"waiting": True})
     same("a code gives the key", call("/key", {"code": code}, Authorization="")[1].get("key") == me["key"], True)
+    same("now one has", call("/code", {"waiting": code})[1], {"waiting": False})
     same("but only once", call("/key", {"code": code}, Authorization="")[0], 400)
     same("and not to another site", call("/key", {"code": call("/code", {})[1]["code"]}, Authorization="", Origin="https://evil.example")[0], 403)
 
