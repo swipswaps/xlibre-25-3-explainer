@@ -7,6 +7,7 @@ Operations, chosen by nodes.py:
   start COMMAND...       on the desktop of the person who is logged in there, which must be you
   plan COMMAND...        how to start it so that its window can open on another node
   screen                 the display of that desktop and its key, so that a window from another node can open on it
+  view                   show that desktop to the page, and pass its mouse and keyboard on: screen.py
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
@@ -24,6 +25,7 @@ import threading
 import time
 
 import menus
+import screen as screens
 import windows
 
 # The programs that make up a desktop. Their environment says which display it has.
@@ -251,6 +253,14 @@ def main(op, rest):
         setup(*rest)
     elif op == "plan" and rest:
         print(json.dumps(plan([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])))
+    elif op == "view" and not rest:
+        env = desktop()
+        if not env:
+            raise SystemExit("nobody is logged in at that node's screen as you, so there is nothing to see")
+        if env.get("XDG_SESSION_TYPE") == "wayland":
+            raise SystemExit("that desktop uses Wayland, which does not let other programs see the screen. Log in there with an X11 session")
+        os.environ.update(env)
+        screens.serve()
     elif op == "screen" and not rest:
         print(json.dumps(screen()))
     elif op == "window" and len(rest) == 2 and rest[0] in windows.ACTIONS:

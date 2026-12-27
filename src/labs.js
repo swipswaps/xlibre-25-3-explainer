@@ -335,6 +335,7 @@ export const duration = (seconds) => {
 export function deskCommand(want, tool) {
   const { command = '', screen = '' } = want;
   if (want.do === 'control') return `${tool} control`;
+  if (want.do === 'copy') return `${tool} node copy ${quote(want.from)} ${quote(want.to)}`;
   // FROM runs it, TO shows it: "desktop" is the desktop of this computer, "@name" that of another node.
   const to = want.do !== 'run' ? '' : /^@/.test(want.where) ? want.where.slice(1) : want.node && want.where === 'desktop' ? 'here' : '';
   if (to) return `${tool} node open ${want.node || 'here'} ${to} ${command}`;

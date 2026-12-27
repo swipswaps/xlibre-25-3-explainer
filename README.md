@@ -79,6 +79,11 @@ on its screen, its load, memory and disk. The second row says where the window o
 | another node | a 25.3.0 screen here | `scripts/xlab.sh node show attic try kate` |
 | another node | nowhere: what it prints is shown here | `scripts/xlab.sh node text attic df -h` |
 
+**See its desktop** shows the whole desktop of a node in the page, live. "Use mouse and keyboard" lets you work there, also
+in windows that are open already. "Type what I copied" types your clipboard there. **Copy files** copies a file or folder
+between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
+there** comes back to the same session after a dropped connection, if `tmux` is installed on that node.
+
 "Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
@@ -87,13 +92,16 @@ on its screen, its load, memory and disk. The second row says where the window o
 - A node needs an ssh server and Python 3. To show its windows here it also needs `xauth`. Your list is in `~/.config/xlab/nodes.json`, not in this repository.
 - Between two other nodes, everything goes through the computer that you sit at, so they need no keys for each other.
 - A window needs its connection. It closes when the network drops for a minute or a computer in between sleeps, so save first.
-- A window that is open already cannot move to another node. X11 has no way to do that; close the program and open it there.
+- A window that is open already cannot move to another node, because X11 has no way to do that. Use it with "See its desktop".
+- Whoever sits at that node sees what you do there. The view needs an X11 session; Wayland does not let other programs see the screen. It has no sound.
+- Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them.
 - A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
 - Sound stays on the node that runs the program, and pictures are drawn without a graphics card, so video is slow.
 - Whoever controls the desk can start programs on every node that you have signed in to.
 
-The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything.
-No code was taken from it, because its license, the AGPL, would then apply to this whole project.
+The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything;
+and from [Haven][haven], an Android app: a node's desktop and files inside the app that lists the nodes, and terminals that
+survive a dropped connection. No code was taken from either, because their license, the AGPL, would then apply to this whole project.
 
 ### Who may press the buttons
 
@@ -156,6 +164,7 @@ As of 2026-12-27.
 | 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
 | 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
 | 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
+| 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
 
 Five rules came out of the mistakes on the way:
 
@@ -234,6 +243,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
 [detour]: https://github.com/INotSleep/Detour
+[haven]: https://github.com/GlassHaven/Haven
 [amiwm]: https://github.com/sdomi/amiwm
 [ewmh]: https://specifications.freedesktop.org/wm-spec/latest/
 [amiwmlic]: https://github.com/sdomi/amiwm/blob/master/LICENSE.md

@@ -53,6 +53,9 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node show NAME SCREEN PROGRAM    runs there, shows in a 25.3.0
                                                    screen here
   scripts/xlab.sh node text NAME COMMAND           prints what it says
+  scripts/xlab.sh node copy FROM:PATH TO:FOLDER    copies a file or folder
+  scripts/xlab.sh node terminal NAME               a shell there; with tmux it
+                                                   survives a dropped connection
   scripts/xlab.sh node setup NAME                  put this project there too
   scripts/xlab.sh node help                        everything else
 
@@ -253,6 +256,7 @@ OTHER SCRIPTS
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/control.py          the helper behind the page's buttons
   scripts/nodes.py            your other computers, through ssh
+  scripts/screen.py           shows a node's desktop to the page
   scripts/node_agent.py       what it runs there; nothing is installed
   scripts/menus.py            lists programs and settings with pictures
   scripts/test_nodes.py       tests for these

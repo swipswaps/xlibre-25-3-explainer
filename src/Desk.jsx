@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as L from './labs.js';
+import Screen from './Screen.jsx';
 
 // The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
 // the open screens with their windows.
@@ -52,6 +53,8 @@ export default function Desk({ probe }) {
   const { name, size } = place;
   const [chosenNode, setChosenNode] = useState(() => saved(NODE, ''));
   const [adding, setAdding] = useState(false);
+  const [seen, setSeen] = useState(''); // the node whose desktop is shown
+  const [files, setFiles] = useState(null); // the form that copies
   const [draft, setDraft] = useState({ name: '', address: '' });
   const choose = (change) => setPlace((old) => { const now = { ...old, ...change }; keep(PLACE, now); return now; });
 
@@ -96,7 +99,7 @@ export default function Desk({ probe }) {
   const far = nodes.find((n) => n.name === chosenNode && n.state !== 'here'); // nothing when it is this computer
   const node = far?.name || '';
   const stamp = node ? far.state === 'ok' && far.menus : state?.menus;
-  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); };
+  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
   useEffect(() => {
     if (!link || !stamp) return undefined;
     const stop = new AbortController();
@@ -206,9 +209,17 @@ export default function Desk({ probe }) {
         <span className="tools">
           {['new', 'key'].includes(far.state) && <button type="button" className="primary" onClick={() => act({ do: 'signin', node })}>Set up sign-in</button>}
           {far.state !== 'ok' && far.state !== 'checking' && <button type="button" onClick={() => act({ do: 'retry', node })}>Try again</button>}
-          {far.state === 'ok' && <><button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
+          {far.state === 'ok' && <>{far.desktop && <button type="button" className="small primary" aria-expanded={seen === node} onClick={() => setSeen(seen === node ? '' : node)}>See its desktop</button>}
+            <button type="button" className="small" aria-expanded={Boolean(files)} onClick={() => setFiles(files ? null : { from: home, path: '', to: node, folder: '' })}>Copy files</button>
+            <button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
             <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={() => { if (window.confirm(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
           <button type="button" className="small" onClick={() => { if (window.confirm(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
+      {far && files && <form className="copy" data-testid="desk-copy" onSubmit={(e) => { e.preventDefault(); const end = (n) => (n === home ? 'here' : n); act({ do: 'copy', from: `${end(files.from)}:${files.path.trim()}`, to: `${end(files.to)}:${files.folder.trim()}` }); }}>
+        {[['from', 'path', 'Copy from', 'File or folder', 'Documents/notes.txt'], ['to', 'folder', 'to', 'Into this folder', 'empty: the home folder']].map(([end, what, label, title, hint]) => <React.Fragment key={end}>
+          <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>
+          <label>{title}<input value={files[what]} placeholder={hint} required={what === 'path'} spellCheck="false" onChange={(e) => setFiles({ ...files, [what]: e.target.value })} /></label></React.Fragment>)}
+        <button>Copy</button><small>Nothing is replaced: if it is there already, it is not copied.</small></form>}
+      {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} onClose={() => setSeen('')} />}
 
       <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
         {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>

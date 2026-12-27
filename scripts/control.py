@@ -233,6 +233,48 @@ def screen_env(name):
     return {"DISPLAY": ":" + display, "XAUTHORITY": str(DIR / f"{name}.xauth")} if display and host_probe.in_use(display) else None
 
 
+class Look:
+    """The desktop of a node, as one page sees it. It ends when that page has not asked for 40 s."""
+
+    def __init__(self, node, every):
+        self.note, self.using, self.typing, self.asked = DIR / f"view-{node['name']}.err", threading.Lock(), threading.Lock(), time.monotonic()
+        argv, text = nodes.agent(node, every, "view")
+        with open(self.note, "wb") as err:
+            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
+        self.write(text)
+        self.control = self.read()[0].get("control")  # what comes next must not arrive together with the program itself
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def write(self, data):
+        with self.typing:
+            try:
+                self.proc.stdin.write(data)
+                self.proc.stdin.flush()
+            except OSError:
+                pass  # it ended; reading says why
+
+    def read(self):
+        for line in self.proc.stdout:
+            if line.startswith(b"{"):  # not a greeting that the shell there prints
+                head = json.loads(line)
+                return head, line + self.proc.stdout.read(sum(r[4] for r in head.get("rects", [])))
+        self.proc.wait()
+        said = self.note.read_text(errors="replace").strip()
+        raise Refused(nodes.why(said)[1] if said and self.proc.returncode == 255 else said[-300:] or "the connection to that node ended")
+
+    def next(self, full):
+        with self.using:
+            self.asked = time.monotonic()
+            self.write(json.dumps({"next": 1, "full": int(full)}).encode() + b"\n")
+            return self.read()[1]
+
+    def watch(self):
+        while self.proc.poll() is None:
+            if time.monotonic() - self.asked > 40:
+                self.proc.terminate()
+            time.sleep(2)
+
+
 class Jobs:
     """What the page started: the last 12, with the last line that each one said."""
 
@@ -300,6 +342,7 @@ class Control:
         self.news = News()
         self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
         self.far = Far(self.news)
+        self.looks, self.opening = {}, threading.Lock()
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
     def menus(self):
@@ -342,12 +385,36 @@ class Control:
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
 
+    def look(self, name, by, full):
+        """The next picture of a node's desktop, for the page that calls itself BY."""
+        node = self.far.node(name)
+        if not re.fullmatch(r"[a-z0-9]{4,40}", by):
+            raise Refused("not a request that I know")
+        with self.opening:
+            self.looks = {k: v for k, v in self.looks.items() if v.proc.poll() is None}
+            if by not in self.looks:
+                if len(self.looks) > 3:  # the one that nobody has asked for the longest makes room
+                    self.looks.pop(min(self.looks, key=lambda k: self.looks[k].asked)).proc.terminate()
+                self.looks[by] = Look(node, self.far.list)
+                full = True
+        return self.looks[by].next(full)
+
     def do(self, want):
         act, size = str(want.get("do", "")), str(want.get("size", ""))
         if size and not SIZE.fullmatch(size):
             raise Refused("a size looks like 1100x700")
         if act == "addnode":
             return nodes.add([str(want.get("spec", ""))])
+        if act == "input":  # mouse and keyboard for a desktop that this page shows
+            look, events = self.looks.get(str(want.get("by"))), want.get("events")
+            if not look or not isinstance(events, list) or not all(isinstance(e, list) and e and isinstance(e[0], str) for e in events):
+                raise Refused("that desktop is not shown any more")
+            if not look.control:
+                raise Refused("mouse and keyboard need the library libXtst there: sudo dnf install libXtst")
+            return look.write(json.dumps({"input": events}).encode() + b"\n")
+        if act == "copy":
+            ends = [str(want.get(k, "")) for k in ("from", "to")]
+            return self.jobs.start(f"copy {ends[0]} → {ends[1]}", [XLAB, "node", "copy", *ends], stoppable=True)
         if want.get("node"):
             return self.there(act, str(want["node"]), want, size)
         if act == "run":
@@ -466,13 +533,13 @@ def handler(control, key, port, origins):
         timeout = 60
 
         def reply(self, code, body=None):
-            data = json.dumps(body).encode() if body is not None else b""
+            data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
             self.send_response(code)
             if self.headers.get("Origin") in origins:
                 self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
                 self.send_header("Access-Control-Allow-Headers", "authorization, content-type")
                 self.send_header("Vary", "Origin")
-            for name, value in (("Content-Type", "application/json"), ("Cache-Control", "no-store"), ("Content-Length", str(len(data)))):
+            for name, value in (("Content-Type", "application/octet-stream" if isinstance(body, bytes) else "application/json"), ("Cache-Control", "no-store"), ("Content-Length", str(len(data)))):
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
@@ -496,10 +563,13 @@ def handler(control, key, port, origins):
             path, _, query = self.path.partition("?")
             if path == "/state":
                 self.reply(200, control.state(urllib.parse.parse_qs(query).get("since", [""])[0]))
-            elif path == "/menus":
+            elif path in ("/menus", "/screen"):
+                node, by, full = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by", "full"))
                 try:
-                    self.reply(200, control.items(urllib.parse.parse_qs(query).get("node", [""])[0]))
-                except (Refused, nodes.Problem, ValueError) as exc:
+                    self.reply(200, control.items(node) if path == "/menus" else control.look(node, by, bool(full)))
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True  # the page was closed
+                except (Refused, nodes.Problem, ValueError, OSError) as exc:
                     self.reply(400, {"error": str(exc)})
             else:
                 self.reply(404, {"error": "not here"})

@@ -3,12 +3,15 @@
 
   python3 scripts/test_nodes.py FOLDER      FOLDER must be empty; everything is written there
 """
+import contextlib
+import io
 import json
 import os
 import pathlib
 import shlex
 import subprocess
 import sys
+import zlib
 
 BAD = []
 SSH = """#!/bin/bash
@@ -78,6 +81,26 @@ def main(folder):
     for text, state in {"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.": "changed", "No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.": "new",
                         "me@x: Permission denied (publickey,password).": "key", "ssh: connect to host x port 22: No route to host": "off", "bash: line 1: python3: command not found": "python", "": "failed"}.items():
         same(f"understands {state}", nodes.why(text)[0], state)
+    (work / "from").mkdir()
+    (work / "from/a b;x").write_text("hi")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        nodes.copy("here:from/a b;x", "ws24:data")
+    same("a file is copied", ((work / "data/a b;x").read_text(), "was copied from here to ws24" in said.getvalue()), ("hi", True))
+    (work / "from/a b;x").write_text("new")
+    same("and never replaced", ("is there already" in refused(nodes.copy, "ws24:~/from/a b;x", "here:data"), (work / "data/a b;x").read_text()), (True, "hi"))
+    same("no such file", "nope" in refused(nodes.copy, "ws24:nope", "here:data"), True)
+    for bad in ("here:/", "here:..", "x", "here:"):
+        same(f"does not copy {bad}", bool(refused(nodes.copy, bad, "ws24:data")), True)
+
+    import screen
+    old = bytes(200 * 100 * 4)
+    new = bytearray(old)
+    new[(70 * 200 + 130) * 4] = 255
+    parts = screen.changed(old, bytes(new), 200, 100)
+    same("only the part that changed", (parts, screen.changed(old, old, 200, 100)), ([[128, 64, 64, 36]], []))
+    raw = zlib.decompress(screen.png(screen.cut(bytes(new), 200, parts[0]), 64, 36)[41:-16])
+    same("its colours", (len(raw), raw[6 * 193 + 1 + 2 * 3:][:3]), (36 * 193, b"\0\0\xff"))
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)

@@ -11,7 +11,8 @@
   node show NAME SCREEN COMMAND ...           run it there, show it here in a 25.3.0 screen
   node text NAME COMMAND ...                  run it there, print here what it says
   node window NAME front|back|hide|zoom|close ID
-  node terminal NAME                          a shell there
+  node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
+  node terminal NAME                          a shell there. With tmux it goes on when the connection drops
   node setup NAME                             put this project there too, so that you can manage all nodes from it
 
 Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on
@@ -41,7 +42,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -378,6 +379,42 @@ def open_window(source, to, nodes, words, limit=90):
     return 0
 
 
+def copy(source, to):
+    """tar on one side, tar on the other, and this computer in between, so the two need no keys for each other.
+    Nothing is ever replaced. Ref: https://www.gnu.org/software/tar/manual/html_section/copy.html"""
+    nodes, ends = load(), []
+    for text in (source, to):
+        name, colon, path = text.partition(":")
+        if not colon:
+            raise Problem(f"say where: NAME:PATH, not {text}")
+        is_local(name, nodes)
+        ends.append((name, "." if path in ("", "~") else path[2:] if path.startswith("~/") else path))
+    (source, path), (to, into) = ends
+    folder, item = os.path.split(path.rstrip("/"))
+    if item in ("", ".", ".."):
+        raise Problem("name one file or folder to copy")
+
+    def run(name, line, **pipes):
+        argv = ["sh", "-c", line] if is_local(name, nodes) else ssh(find(name, nodes), nodes, "-T", patience=6) + [there(["sh", "-c", line])]
+        return subprocess.Popen(argv, cwd=pathlib.Path.home(), env=quiet_env(), **pipes)
+    thing = shlex.quote(item)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=RUN) as sent, tempfile.TemporaryFile(dir=RUN) as got:
+        taker = run(to, f"cd -- {shlex.quote(into)} || exit 16; if [ -e ./{thing} ] || [ -L ./{thing} ]; then echo it is there already, so nothing was copied >&2; exit 17; fi; tar -xkf - && du -sh -- {thing}",
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=got)
+        giver = run(source, f"cd -- {shlex.quote(folder or '.')} && tar -cf - -- {thing}", stdin=subprocess.DEVNULL, stdout=taker.stdin, stderr=sent)
+        taker.stdin.close()
+        size = taker.stdout.read().decode(errors="replace").split()
+        codes = giver.wait(), taker.wait()
+        for f in (sent, got):
+            f.seek(0)
+        said = [f.read().decode(errors="replace").strip() for f in (sent, got)]
+    for name, code, text in sorted(zip((source, to), codes, said), key=lambda r: (not r[2], r[1] not in (16, 17, 255))):  # the side that says why comes first
+        if code:
+            raise Problem(f"{name}: {why(text)[1] if code == 255 else ' '.join(text.split())[-250:]}")
+    print(f"[SUCCESS] {item} ({size[0] if size else 'empty'}) was copied from {source} to {to}: {into if into != '.' else 'the home folder'}")
+
+
 def main(args):
     op, rest = args[0] if args else "", args[1:]
     if op in ("", "list") and not rest:
@@ -398,6 +435,8 @@ def main(args):
             return main(["run", rest[0], *rest[2:]])
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the key and the connections are tidied up
         return open_window(rest[0], rest[1], nodes, rest[2:])
+    elif op == "copy" and len(rest) == 2:
+        copy(*rest)
     elif op in ("signin", "apps", "run", "show", "text", "window", "terminal", "setup") and rest:
         nodes = load()
         node, rest = find(rest[0], nodes), rest[1:]
@@ -433,7 +472,9 @@ def main(args):
             os.environ.update(SSH_ASKPASS_REQUIRE="never")
             os.execvp("ssh", ssh(node, nodes, "-tt" if not sys.stdin.isatty() else "-t", "-o", "LogLevel=ERROR") + [there(rest)])
         elif op == "terminal":
-            os.execvp("ssh", ["ssh", *route(node, nodes), target(node)])
+            # A session that is still there after a dropped connection: the same command comes back to it.
+            os.execvp("ssh", ["ssh", "-t", *route(node, nodes), target(node), 'infocmp "$TERM" >/dev/null || export TERM=xterm-256color; '
+                              'if command -v tmux >/dev/null; then exec tmux new-session -A -s xlab; else exec "${SHELL:-sh}" -l; fi'])
         else:
             raise SystemExit(__doc__)
     else:

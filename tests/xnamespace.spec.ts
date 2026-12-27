@@ -173,6 +173,12 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.searchParams.get('since')) await new Promise((ok) => { setTimeout(ok, 500); }); // nothing new for a while
     if (!on || r.request().headers().authorization !== 'Bearer k') { await answer({ error: 'wrong key' }, 403); return; }
     if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true }); return; }
+    if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
+      const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+      if (!url.searchParams.get('full')) await new Promise((ok) => { setTimeout(ok, 2000); });
+      await r.fulfill({ status: 200, headers: cors, body: Buffer.concat([Buffer.from(`${JSON.stringify({ w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length]] })}\n`), dot]) });
+      return;
+    }
     if (url.searchParams.get('node')) { await answer({ programs: [{ name: 'Far program', command: 'farp', icon: '' }], settings: [] }); return; }
     if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '' }, { name: 'Calculator', command: 'xcalc', icon: '' }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
     await answer({ now: 'a.1', menus: 'm', screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', active: true, hidden: false, zoomed: false }, { id: '0x2', title: 'later', active: false, hidden: true, zoomed: false }] }],
@@ -213,6 +219,28 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.getByRole('button', { name: 'Set up sign-in' }).click();
   await nodes.getByRole('button', { name: /^attic/ }).click();
   await expect(page.getByTestId('desk-far')).toContainText('memory 40 %');
+  // Its desktop: nothing is sent there before you say so. Then mouse, keys and a modifier.
+  await page.getByRole('button', { name: 'See its desktop' }).click();
+  const view = page.getByTestId('desk-screen');
+  const canvas = view.locator('canvas');
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])).toEqual([1000, 255, 0, 0, 255]);
+  const before = asked.length;
+  await canvas.click();
+  expect(asked.length).toBe(before);
+  await view.getByRole('button', { name: 'Use mouse and keyboard' }).click();
+  await canvas.click();
+  await page.keyboard.press('Shift+KeyA');
+  await page.keyboard.press('ArrowUp');
+  const sent = () => (asked.splice(before) as { do: string, events: (string | number)[][] }[]).flatMap((a) => (a.do === 'input' ? a.events : [[a.do]]));
+  const all: (string | number)[][] = [];
+  await expect.poll(() => { all.push(...sent()); return all.filter(([kind]) => kind !== 'move'); }).toEqual([['button', 1, 1], ['button', 1, 0], ['hold', 'Shift', 1], ['key', 'A'], ['hold', 'Shift', 0], ['key', 'ArrowUp']]);
+  expect(all.find(([kind]) => kind === 'move')).toEqual(['move', 500, 250]);
+  await view.getByRole('button', { name: 'Stop using it' }).click();
+  await view.getByRole('button', { name: 'Close the view' }).click();
+  await page.getByRole('button', { name: 'Copy files' }).click();
+  await page.getByLabel('File or folder').fill('a b');
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect.poll(() => { all.push(...sent()); return all.at(-1); }).toEqual(['copy']);
   // From attic to this desktop, to its own, to a screen here. Then from here to attic.
   const places = page.getByTestId('desk-places');
   await expect(page.getByTestId('desk-route')).toContainText('run on attic and open on the desktop of home');
