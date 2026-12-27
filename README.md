@@ -27,6 +27,7 @@ Then open a program on 25.3.0. The first time builds the servers, which takes 2 
 | try a program | `scripts/xlab.sh run try kate` |
 | open a file with the program I normally use | `scripts/xlab.sh open ~/photo.jpg` |
 | find out which of my programs work | `scripts/xlab.sh test all` |
+| know whether 25.3.0 is to blame for a failure | `scripts/xlab.sh compare` |
 | use a program on 25.3.0 every day | `scripts/xlab.sh menu kate` |
 | keep two things apart (windows, keys, clipboard) | `scripts/xlab.sh run work kate` and `scripts/xlab.sh run private firefox` |
 | carry copied text in or out | `scripts/xlab.sh copy-in` / `copy-out` |
@@ -45,6 +46,7 @@ As of 2026-12-27.
 - Programs run on the real 25.3.0 release, built from its tag, in resizable windows or inside a terminal.
 - `test all` covers every program in the menus, except those that belong to the desktop itself.
 - Links, sign-in pages, password questions, crashes and unsaved work are handled, and each failure says why.
+- `compare` opens a failed program on your own X server too, and says whether 25.3.0 can be the cause.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
 **Known limits**
@@ -58,8 +60,8 @@ As of 2026-12-27.
 
 | Program | What happens | What to do |
 | --- | --- | --- |
-| mpv | crashes when it tries to draw straight to the card (`drm_egl_init`, then the Mesa library) | `--vo=x11`; `xlab.sh` adds it after a test has seen the crash |
-| dnfdragora | ends without a window and hides its own error | the log now shows the error. Fedora has [similar reports][dnfdragora] about D-Bus, outside XLibre as well |
+| mpv | crashes when it tries to draw straight to the card (`drm_egl_init`, then the Mesa library) | `--vo=x11`; `xlab.sh` adds it after a test has seen the crash. `compare` shows whether the settings of these windows cause it |
+| dnfdragora | stops with a `DaemonError`, an error from its package service | `compare` shows whether it opens on your own desktop. Fedora has [similar reports][dnfdragora] of it not starting, outside XLibre as well |
 | gparted | stops your disks from being mounted while it runs | close it normally; `scripts/xlab.sh leftovers` checks |
 
 ## How we got here
@@ -71,6 +73,7 @@ As of 2026-12-27.
 | 26 Dec, morning | Labs checked against upstream source; the real 25.3.0 servers in a container | Models drift. Compare them with the real program |
 | 26 Dec, midday | `xlab.sh`: your own programs on 25.3.0 | The question changed from "how fast?" to "can I use it?" |
 | 26 to 27 Dec | Tests with pictures, menu entries, clipboard, files, passwords, crash reports | Almost every fault came from the space between programs: launchers, message buses, keyrings, helpers |
+| 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
 
 Four rules came out of the mistakes on the way:
 
@@ -91,8 +94,14 @@ automatically (window, pixels, exit code, crash trace) and then by the person wh
 *What can mislead.*
 - A nested server is not a full desktop: no direct access to the card, and another window manager.
 - "It opened" is weaker than "it works".
-- A failure is only the server's fault if the same program works on the installed server. The tests do not check that
-  yet, which is why it comes first below.
+- A failure alone does not accuse the server. `compare` therefore adds two controls and changes one thing at a time, the
+  idea behind [differential testing][difftest]:
+
+  | On your own X server, | and with its normal settings | then the cause is |
+  | --- | --- | --- |
+  | works with the settings of these windows | not needed | 25.3.0, or running in a window |
+  | does not open | opens | the settings of these windows, for example no graphics card |
+  | does not open | does not open | the program, or something else on the computer |
 
 *Related work.* [x11docker][x11docker] also uses extra X servers to keep programs apart, and warns that programs on one
 shared server can read each other's keys. It puts the *program* in a container; here the *server* is in the container and
@@ -104,31 +113,33 @@ In order of value for the question above. None of this is built yet.
 
 | | Improvement | Why |
 | --- | --- | --- |
-| 1 | **Compare with your own server.** Run each failing program on a nested copy of the installed version too | Separates "broken by 25.3.0" from "broken anyway" (mpv, dnfdragora) |
-| 2 | **Score what a program can do**, not only that it opens: type, open a menu, save, through the accessibility tree | Turns "opened" into "usable" |
+| 1 | **Score what a program can do**, not only that it opens: type, open a menu, save, through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" |
+| 2 | **A third control: the installed version in a window.** `compare` cannot yet tell 25.3.0 from running in a window | Needed before a fault is reported upstream |
 | 3 | **Ready-made server image** from GitHub Actions, with a signed [build attestation][attest] | Replaces the 2 to 20 minute build by a download that can be verified |
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
 | 7 | **Push instead of polling**: the page asks every 3 s today | Faster and quieter |
-| 8 | **Split `xlab.sh` and test it** with [Bats][bats] and ShellCheck on every push | 800 lines of Bash are tested only by running them |
+| 8 | **Split `xlab.sh`**, and run ShellCheck and its tests on every push | The tests run in `ship.sh` only, and cover the decisions, not the windows |
 
 ## Work on it
 
 ```bash
 node scripts/test_xnamespace_logic.mjs                      # the labs' logic
+bash scripts/test_xlab.sh                                   # how xlab.sh judges; most cases were once a mistake
 npm ci && npm run build                                     # the page
 LOCAL_URL=http://127.0.0.1:8080/ npx playwright test        # the page in a browser
 ```
 
 `scripts/ship.sh` applies a patch, runs every check, publishes, and restores the old files if a check fails before the
-commit. [README.txt](README.txt) lists the other scripts, what is stored on your computer, and how to undo things.
+commit. It takes a patch and its SHA-256. A patch that arrived incomplete is refused before anything changes. [README.txt](README.txt) lists the other scripts, what is stored on your computer, and how to undo things.
 
 [changes]: https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
 [x11docker]: https://github.com/mviereck/x11docker
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
+[dogtail]: https://github.com/vhumpa/dogtail
+[difftest]: https://en.wikipedia.org/wiki/Differential_testing
 [attest]: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations
 [vgl]: https://github.com/VirtualGL/virtualgl
 [scope]: https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
-[bats]: https://bats-core.readthedocs.io/

@@ -10,6 +10,8 @@
 #                                      close them. Quote a program that has arguments: "kate a.txt".
 #                                      Without PROGRAM it takes the next 6 that were not tested yet;
 #                                      "all" takes every one of them
+#   xlab.sh compare [PROGRAM ...]      is 25.3.0 to blame? Opens a program on your own desktop, first with the
+#                                      settings used here, then normally. Without PROGRAM: all that failed
 #   xlab.sh menu PROGRAM               add "PROGRAM (XLibre 25.3.0)" to your desktop's menu
 #   xlab.sh menu --remove PROGRAM      take it out again; without PROGRAM, menu lists them
 #   xlab.sh apps                       list the programs you have
@@ -36,7 +38,7 @@
 # Rules: set -u only, no in-place stream editor, no discarded diagnostics.
 set -u
 
-HERE="$(cd "$(dirname "$0")/.." && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE=xlibre-lab
 DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}/xlab"
 SIZE="${XLAB_SIZE:-1100x700}"
@@ -655,7 +657,94 @@ try_all() { # programs
   text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin did not get the administrator password"; fi
   if [ "$ok" -eq "$#" ]; then event SUCCESS "$text"; elif [ "$((ok + admin))" -eq "$#" ]; then event INFO "$text"; else event FAILURE "$text"; fi
   report; say "Pictures and details are on the page, in step 1."
+  if [ "$ok" -lt "$#" ]; then say "To find out whether 25.3.0 is to blame: scripts/xlab.sh compare"; fi
   [ "$((ok + admin))" -eq "$#" ]
+}
+
+# Does a program show a window on your own desktop? "same" keeps every setting of the 25.3.0 windows, so only
+# the X server differs. "normal" starts it as your menu does. Returns 0 yes, 1 no, 2 no password given.
+on_desktop() { # container with your desktop's key, same|normal, program
+  local box="$1" mode="$2" key="${XAUTHORITY:-$HOME/.Xauthority}" mark before i id title new="" code="" gone=0 limit=60 rc=1 asked=""; shift 2
+  local CODE="$DIR/compare.$$.exit" LOG="$DIR/compare-${1##*/}.log"
+  mark="compare.$$.$mode.$SECONDS.$RANDOM"
+  set -- "$(command -v "$1")" "${@:2}"
+  if in_terminal "$1"; then a_terminal || return 1; set -- "${TERM_WORDS[@]}" "$@"; fi
+  own_profile compare "$1"; NEEDS="" first_options "$1"; set -- "$1" "${FIRST[@]}" "${@:2}"
+  ENV=(env)
+  if [ "$mode" = same ]; then
+    bus_start compare "${DISPLAY#:}" "$key"; program_env compare "${DISPLAY#:}" "$key"
+  fi
+  before=" $(windows_on "$box" | cut -d' ' -f1 | paste -sd' ') "
+  : > "$CODE"; : > "$DIR/compare.pid"; SECONDS=0
+  ( "${ENV[@]}" "XLAB_RUN=$mark" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/compare.pid" "$@" "${EXTRA[@]}"
+    rc=$?; if [ -e "$CODE" ]; then echo "$rc" > "$CODE"; fi ) >"$LOG" 2>&1 </dev/null &
+  while [ "$SECONDS" -lt "$limit" ]; do
+    sleep 1
+    while read -r id title; do
+      case "$before" in *" $id "*) continue ;; esac
+      case "$title" in "Password box: "*|"Start-up picture: "*) continue ;; esac
+      if belongs "$1" docker exec "$box" xprop -id "$id" WM_CLASS || started_by "$mark" "$box" "$id"; then new="$new $id"; fi
+    done < <(windows_on "$box")
+    # A crash may follow the first window, so look again.
+    if [ -n "$new" ]; then
+      sleep 2; id="${new##* }"
+      if windows_on "$box" | grep -q "^$id "; then rc=0; break; fi
+      new=""
+    fi
+    if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
+    if wants_admin compare && [ -z "$asked" ]; then asked=1; limit=300; event INFO "${1##*/} asks for the administrator password, in a box on your desktop. Type it there, or press Cancel"; fi
+    case "$code$asked" in 1261|1271) rc=2; break ;; esac
+    if [ -n "$code" ] && [ "$code" != 0 ]; then break; fi
+    if [ "$code" = 0 ] && ! alive "$mark"; then
+      [ "$gone" -ne 0 ] || gone="$SECONDS"
+      if [ $((SECONDS - gone)) -ge 6 ]; then break; fi
+    fi
+  done
+  # shellcheck disable=SC2086
+  if [ -n "$new" ]; then XAUTHORITY="$key" python3 "$HERE/scripts/close_windows.py" $new >>"$DIR/tools.log" 2>&1; fi
+  AS_ROOT="$asked" ADMIN="" finish_program compare "${1##*/}"
+  if [ "$mode" = same ]; then bus_stop compare; fi
+  rm -f -- "${CODE:?}" "${DIR:?}/compare.pid" "${DIR:?}/compare.bus"
+  return "$rc"
+}
+started_by() { # mark, container, window: was the window made by a process with this mark?
+  local pid; pid="$(docker exec "$2" xprop -id "$3" _NET_WM_PID 2>>"$DIR/tools.log" | awk '{ print $3 }')"
+  # Old programs such as xcalc do not say who they are. Then a new window counts while the program runs.
+  case "$pid" in ''|*[!0-9]*) alive "$1"; return ;; esac
+  [ -r "/proc/$pid/environ" ] && grep -qsz "^XLAB_RUN=$1\$" "/proc/$pid/environ"
+}
+# Two controls, one change at a time. Ref: https://en.wikipedia.org/wiki/Differential_testing
+compare() { # programs
+  local TESTING=1 list=() cmd words label n=0 cause text box="xprobe-$$" rc
+  if [ "$#" -gt 0 ]; then list=("$@"); else mapfile -t list < <(python3 "$HERE/scripts/program_tests.py" failed); fi
+  [ "${#list[@]}" -gt 0 ] || { say "no tested program has failed, so there is nothing to compare"; return 0; }
+  need docker docker-cli
+  [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty)"; return 2; }
+  build || return 2
+  desktop -d --name "$box" "$IMAGE" sleep 3600 >/dev/null || return 2
+  # shellcheck disable=SC2064
+  trap "docker rm -f $box >/dev/null; exit 130" INT
+  event INFO "comparing $(printf '%s; ' "${list[@]}" | cut -c1-200)each opens on your desktop for a moment and closes again; please leave it alone"
+  for cmd in "${list[@]}"; do
+    n=$((n + 1)); read -r -a words <<< "$cmd"; label="${words[0]##*/}"
+    case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac
+    say ""; say "--- $n of ${#list[@]}: $cmd"
+    command -v "${words[0]}" >/dev/null || { event FAILURE "$label: not installed"; continue; }
+    on_desktop "$box" same "${words[@]}"; rc=$?
+    cause=server; text="works on your own X server with the same settings. So 25.3.0, or running in a window, is the cause"
+    if [ "$rc" -eq 1 ]; then
+      say "it does not open on your desktop with these settings; now with its normal ones"
+      on_desktop "$box" normal "${words[@]}"; rc=$?
+      if [ "$rc" -eq 0 ]; then cause=setup; text="works on your desktop only with its normal settings. So the settings of xlab.sh are the cause, not 25.3.0"
+      else cause=program; text="does not open on your own desktop either. So 25.3.0 is not the cause"; fi
+    fi
+    if [ "$rc" -eq 2 ]; then event INFO "$label: not compared, because the password was not given"; continue; fi
+    event INFO "$label $text"
+    python3 "$HERE/scripts/program_tests.py" cause "$label" "$cause" || say "this result was not saved"
+    report
+  done
+  trap - INT; docker rm -f "$box" >/dev/null
+  say ""; say "The results are on the page, in step 1."
 }
 
 # Like a double click in your file manager, but in a 25.3.0 window.
@@ -803,6 +892,8 @@ sixel() {
 
 apps() { python3 "$HERE/scripts/host_probe.py" --programs; say ""; python3 "$HERE/scripts/host_probe.py" --left-out >&2; }
 
+# scripts/test_xlab.sh loads the functions above without running a command.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 cmd="${1:-help}"; [ "$#" -gt 0 ] && shift
 case "$cmd" in
   build) build ;;
@@ -812,6 +903,7 @@ case "$cmd" in
   list) list ;;
   open) open_file "${1:-}" ;;
   test) try_all "$@" ;;
+  compare) compare "$@" ;;
   menu) case "${1:-}" in
       '') python3 "$HERE/scripts/menu_entry.py" list ;;
       --remove) entry="$(python3 "$HERE/scripts/menu_entry.py" remove "${*:2}")" && event SUCCESS "removed from your menu: $entry" ;;

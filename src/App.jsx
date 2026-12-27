@@ -442,6 +442,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const [file, setFile] = useState('');
   const command = L.useCommands(use, use === 'file' ? file : program, probe || {}, several, windows.some((w) => w.name === target) ? target : undefined);
   const stop = L.useCommands('window', '', probe || {}).replace(/ run try$/, ' stop');
+  const compare = stop.replace(/ stop$/, ' compare');
   const needs = use === 'terminal' || use === 'ssh' || use === 'menu';
   const ready = use === 'file' ? Boolean(file.trim()) : !needs || Boolean(program.trim());
   return (
@@ -484,11 +485,13 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           {t.picture ? <img src={t.picture} alt={`${t.program} on XLibre 25.3.0`} /> : <div className="none">No picture</div>}
           <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
           <small>{t.text}{t.needs && `. It crashed without ${t.needs}, so xlab.sh now adds that by itself.`}</small>
+          {L.CAUSES[t.cause] && <div className={L.CAUSES[t.cause][0]}>{L.CAUSES[t.cause][1]}.</div>}
           {['opened', 'admin'].includes(t.status) && <div><button type="button" className="small" aria-label={`Use ${t.program} on 25.3`} onClick={() => useIt(t.command || t.program)}>Use it</button></div>}
           {t.status === 'opened' && <Verdict name={t.program} record={record} said={verdicts.find((v) => v.name === t.program)} />}
         </li>)}</ul>
         <div className="row">{tests.length > 12 && <button type="button" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${tests.length}`}</button>}<Copy text={L.testReport(failedFirst, verdicts)} label="Copy results as text" /></div>
-        {again.length > 0 && <p>To test the {again.length === 1 ? 'one' : again.length} that failed again: <Copy text={L.useCommands('many', '', probe || {}, again)} label="Copy command for the failed ones" /></p>}</div>}
+        {again.length > 0 && <p>To test the {again.length === 1 ? 'one' : again.length} that failed again: <Copy text={L.useCommands('many', '', probe || {}, again)} label="Copy command for the failed ones" /></p>}
+        {tests.some((t) => !t.cause && (['failed', 'empty'].includes(t.status) || t.needs)) && <p data-testid="use-compare">Is 25.3.0 to blame? This opens them on your own desktop for a moment, to compare: <Copy text={compare} label="Copy command to compare" /></p>}</div>}
       {verdicts.length > 0 && <div data-testid="use-verdicts"><p>Your results so far:</p>
         <ul>{verdicts.map((v) => <li key={v.name}><strong>{v.name}</strong> <span className={v.works ? 'ok' : 'bad'}>{v.text}</span> <span className="dim">{new Date(v.when).toLocaleDateString()}</span></li>)}</ul></div>}
       {log.length > 0 && <details open={log[log.length - 1][1] === 'FAILURE' || undefined}><summary>What happened, newest first</summary>

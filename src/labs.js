@@ -313,12 +313,18 @@ export const testLabel = (command) => {
   const [first, second = ''] = command.split(/\s+/);
   return first.split('/').pop() + (second.startsWith('--') ? ` ${second}` : '');
 };
+// What xlab.sh compare found out: the same program on your own X server.
+export const CAUSES = {
+  server: ['bad', 'Works on your own X server: 25.3.0, or running in a window, is the cause'],
+  setup: ['warn', 'Works on your desktop with its normal settings: the settings of these windows are the cause, not 25.3.0'],
+  program: ['warn', 'Does not open on your own desktop either: 25.3.0 is not the cause']
+};
 // Text to paste elsewhere, for example when you report a problem.
 export const testReport = (tests, verdictsList) => [
   `XLibre 25.3.0: ${tests.filter((t) => t.status === 'opened').length} of ${tests.length} programs opened`,
   ...tests.map((t) => {
     const said = verdictsList.find((v) => v.name === t.program);
-    return `${t.program}: ${t.status === 'opened' ? `opened in ${t.seconds} s${t.needs ? ` with ${t.needs}` : ''}` : `${TESTED[t.status]?.[1] || t.status}, ${t.text}`}${said ? `; I say: ${said.text}` : ''}`;
+    return `${t.program}: ${t.status === 'opened' ? `opened in ${t.seconds} s${t.needs ? ` with ${t.needs}` : ''}` : `${TESTED[t.status]?.[1] || t.status}, ${t.text}`}${CAUSES[t.cause] ? `. ${CAUSES[t.cause][1]}` : ''}${said ? `; I say: ${said.text}` : ''}`;
   })
 ].join('\n');
 export const verdictNote = (name, text) => `On XLibre 25.3.0: ${name} ${text}`;

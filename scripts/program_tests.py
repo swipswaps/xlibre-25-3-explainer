@@ -3,6 +3,8 @@
 
   program_tests.py look FILE                               number of colors, and a short name for the picture
   program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS   keep one result, with a small picture
+  program_tests.py failed                                  commands that failed, or that work only with an extra option
+  program_tests.py cause PROGRAM server|setup|program      what xlab.sh compare found out
   program_tests.py needs PROGRAM                           the options without which it crashed, if any
 
 FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
@@ -82,11 +84,8 @@ def load():
         return []
 
 
-def save(program, status, seconds, text, path, command, needs):
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "when": now, "picture": thumbnail(path)}
-    results = [new] + [r for r in load() if r["program"] != program]
-    body = json.dumps(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
+def write(results):
+    body = json.dumps(results)
     STORE.parent.mkdir(exist_ok=True)
     part = STORE.with_name(f"{STORE.name}.{os.getpid()}")
     part.write_text(body)
@@ -95,11 +94,26 @@ def save(program, status, seconds, text, path, command, needs):
     os.replace(part, STORE)
 
 
+def save(program, status, seconds, text, path, command, needs):
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "when": now, "picture": thumbnail(path)}
+    results = [new] + [r for r in load() if r["program"] != program]
+    write(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["look"] and len(sys.argv) == 3:
         print(colors(sys.argv[2]), zlib.crc32(pathlib.Path(sys.argv[2]).read_bytes()))
     elif sys.argv[1:2] == ["save"] and len(sys.argv) == 9:
         save(*sys.argv[2:])
+    elif sys.argv[1:] == ["failed"]:
+        for r in load():
+            if r["status"] in ("failed", "empty") or r.get("needs"):
+                print(r.get("command") or r["program"])
+    elif sys.argv[1:2] == ["cause"] and len(sys.argv) == 4 and sys.argv[3] in ("server", "setup", "program"):
+        if not any(r["program"] == sys.argv[2] for r in load()):
+            raise SystemExit(f"{sys.argv[2]} has not been tested on 25.3.0 yet: xlab.sh test {sys.argv[2]}")
+        write([{**r, "cause": sys.argv[3]} if r["program"] == sys.argv[2] else r for r in load()])
     elif sys.argv[1:2] == ["needs"] and len(sys.argv) == 3:
         print(next((r["needs"] for r in load() if r["program"].split()[0] == sys.argv[2] and r.get("needs")), ""))
     else:

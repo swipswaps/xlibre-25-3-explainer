@@ -100,7 +100,7 @@ test('local: the page leads you through every task', async ({ page, context }) =
   // Stand in for scripts/xlab.sh reporting that a program is open.
   await page.route('**/api/host/probe', async (r) => {
     const body = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt', program }], used: ['window', 'terminal'], menu: ['Kate (XLibre 25.3.0)'], tests: [{ program: 'okular', status: 'empty', seconds: 2, text: 'its window stayed empty', when: '2026-01-01T00:00:00Z', picture: '' }, { program: 'mpv', command: 'mpv --idle', needs: '--vo=x11', status: 'opened', seconds: 3, text: 'mpv', when: '2026-01-01T00:00:00Z', picture: '' }], log: [['2026-01-01T00:00:00Z', 'FAILURE', 'kate opened on your desktop']] } }, headers: { 'access-control-allow-origin': '*' } });
+    await r.fulfill({ json: { ...body, repo: '/r', programs: [{ name: 'Kate', command: 'kate -b' }], xlab: { windows: [{ name: 'try', display: '90', title: 'notes.txt', program }], used: ['window', 'terminal'], menu: ['Kate (XLibre 25.3.0)'], tests: [{ program: 'okular', status: 'empty', cause: 'program', seconds: 2, text: 'its window stayed empty', when: '2026-01-01T00:00:00Z', picture: '' }, { program: 'mpv', command: 'mpv --idle', needs: '--vo=x11', status: 'opened', seconds: 3, text: 'mpv', when: '2026-01-01T00:00:00Z', picture: '' }], log: [['2026-01-01T00:00:00Z', 'FAILURE', 'kate opened on your desktop']] } }, headers: { 'access-control-allow-origin': '*' } });
   });
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh run try kate -b');
   await expect(page.getByTestId('use-status')).toContainText('notes.txt');
@@ -113,6 +113,8 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await page.getByLabel('What do you want to do?').selectOption('menu');
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh menu kate -b');
   await expect(page.getByTestId('use-menu')).toContainText('Kate (XLibre 25.3.0)');
+  await expect(page.getByTestId('use-tests')).toContainText('25.3.0 is not the cause');
+  await expect(page.getByTestId('use-compare')).toBeVisible();
   await page.getByRole('button', { name: 'Use mpv on 25.3' }).click();
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh run try mpv --idle');
   await page.getByLabel('What do you want to do?').selectOption('file');

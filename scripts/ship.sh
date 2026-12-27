@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# scripts/ship.sh PATCH "commit message"
+# scripts/ship.sh PATCH SHA256
+#
+# Everything else is in the patch, above its first "diff" line, as git format-patch writes it:
+#   Subject: the commit message
+#   After: scripts/xlab.sh ...     what to run when it is published (only xlab.sh is allowed)
+# Ref: https://git-scm.com/docs/git-format-patch
+# The older form, scripts/ship.sh PATCH "commit message", still works.
 #
 # Applies a git patch, then builds, tests, commits, pushes, deploys and checks the live site.
 # If anything fails before the commit, the files are put back and nothing is published.
@@ -10,8 +16,9 @@
 # Implements rules 3 9 15 20 21 28 29 30 37 39 40 43 47 48 53 54 55 57 of your list.
 set -u
 
-PATCH="${1:?usage: scripts/ship.sh PATCH \"commit message\"}"
-MESSAGE="${2:?usage: scripts/ship.sh PATCH \"commit message\"}"
+PATCH="${1:?usage: scripts/ship.sh PATCH SHA256}"
+MESSAGE="${2:?usage: scripts/ship.sh PATCH SHA256}"
+AFTER=""
 STAMP="$(date -u +%Y%m%d%H%M%S)"
 BACKUP=".backups/${STAMP}"
 RESULTS="${BACKUP}/results.tsv"
@@ -42,6 +49,8 @@ dependencies() {
   if [ -s "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then echo "packages: not changed, so not installed again"; return 0; fi
   npm ci --no-fund && printf '%s\n' "$want" > "$stamp"
 }
+
+unit_tests() { node scripts/test_xnamespace_logic.mjs && bash scripts/test_xlab.sh; }
 
 preflight() {
   local t missing=0
@@ -281,7 +290,7 @@ work() {
   gate preflight preflight || return 2
   gate backup backup || return 2
   if ! gate patch apply_patch || ! gate dependencies dependencies \
-    || ! gate "unit tests" node scripts/test_xnamespace_logic.mjs \
+    || ! gate "unit tests" unit_tests \
     || ! gate syntax syntax || ! gate build bundle; then restore; return 2; fi
   page_port
   printf '\n--- host probe\n'
@@ -315,6 +324,15 @@ PATCH="$(realpath "$PATCH")"
 cd "$(dirname "$0")/.." || exit 2
 [ -d .git ] || { echo "not a git repository: $PWD" >&2; exit 2; }
 [ -s "$PATCH" ] || { echo "patch not found: $PATCH" >&2; exit 2; }
+header() { awk -v k="$1: " '/^diff --git / { exit } index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$PATCH"; }
+if [[ "$MESSAGE" =~ ^[0-9a-f]{64}$ ]]; then
+  if [ "$(sha256sum < "$PATCH" | cut -c1-64)" != "$MESSAGE" ]; then
+    echo "The patch did not arrive complete, so nothing was changed. Copy the whole block again." >&2; exit 2
+  fi
+  MESSAGE="$(header Subject)"; AFTER="$(header After)"
+  [ -n "$MESSAGE" ] || { echo "the patch has no Subject: line" >&2; exit 2; }
+  case "$AFTER" in ''|"scripts/xlab.sh "*) ;; *) echo "not allowed after an update: $AFTER" >&2; exit 2 ;; esac
+fi
 mkdir -p "$BACKUP" && : > "$RESULTS"
 { work; printf '\nTotal time: %s s\n' "$SECONDS"; finish; } 2>&1 | tee "$LOG"
 RC="${PIPESTATUS[0]}"
@@ -322,6 +340,10 @@ if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
   # An open page offers to reload when it is out of date, so only the first run opens a tab.
   if [ -z "$(git ls-files 'notes/ship_*')" ] && command -v xdg-open >/dev/null; then xdg-open "$(page_url)"; fi
   evidence || { echo "evidence was not published; it is in ${LOG}" >&2; RC=2; }
+fi
+if [ "$RC" -eq 0 ] && [ -n "$AFTER" ]; then
+  read -r -a AFTER <<< "$AFTER"
+  bash "${AFTER[@]}"; RC=$?
 fi
 exit "$RC"
 # END ship.sh

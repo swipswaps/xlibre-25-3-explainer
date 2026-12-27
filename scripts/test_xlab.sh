@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# scripts/test_xlab.sh: tests for the parts of xlab.sh that decide what happened. No Docker, no X server.
+# Most cases are mistakes that this project really made, so that they cannot come back.
+# Output: TAP, as in scripts/test_xnamespace_logic.mjs. Ref: https://testanything.org/tap-version-13-specification.html
+set -u
+work="$(mktemp -d)"; trap 'rm -rf -- "${work:?}"' EXIT
+export XDG_RUNTIME_DIR="$work" XDG_DATA_HOME="$work/data" XDG_DATA_DIRS="$work/none"
+. "$(dirname "$0")/xlab.sh"
+n=0 bad=0
+is() { # what, got, want
+  n=$((n + 1))
+  if [ "$2" = "$3" ]; then echo "ok $n - $1"; else bad=$((bad + 1)); printf 'not ok %s - %s\n  got:  %s\n  want: %s\n' "$n" "$1" "$2" "$3"; fi
+}
+yes() { if "${@:2}"; then is "$1" yes yes; else is "$1" no yes; fi; }
+no() { if "${@:2}"; then is "$1" yes no; else is "$1" no no; fi; }
+log() { printf '%s\n' "$@" > "$work/log"; }
+
+log "Unexpected error: <class 'dnfdragora.dnfd_client.DaemonError'>" "Skipped exception: <[Errno 2] No such file or directory: './dnfdragora.yaml'>" "Logging disabled"
+is "dnfdragora: the reason is not the last line" "$(reason "$work/log")" "Unexpected error: <class 'dnfdragora.dnfd_client.DaemonError'>"
+log "[cplayer] Configuration: -Derror=enabled" "libEGL warning: failed to open"
+is "mpv: its own settings are not a reason" "$(reason "$work/log")" ""
+log "Traceback (most recent call last):" "ImportError: Typelib file for namespace 'xlib', version '2.0' not found"
+is "a Python error is a reason" "$(reason "$work/log")" "ImportError: Typelib file for namespace 'xlib', version '2.0' not found"
+log ""; : > "$work/log"
+is "a crash is named" "$(ending 139 "$work/log")" "crashed (signal SEGV) before it showed a window, without a message"
+is "being stopped is not a crash" "$(ending 143 "$work/log")" "was stopped (signal TERM) before it showed a window, without a message"
+
+coredumpctl() { printf '%s\n' "           PID: 7 (mpv)" "                Stack trace of thread 7:" "                #0  0x0000000000000000 n/a (n/a + 0x0)" "                #1  0x00007f00000000aa dri2_swap_buffers (libEGL_mesa.so.0 + 0xaa)" "                Stack trace of thread 8:" "                #0  0x1 poll (libc.so.6 + 0x1)"; }
+is "a crash trace, first thread only" "$(crashed_in 7)" "unknown code < dri2_swap_buffers (libEGL_mesa.so.0)"
+
+pgrep() { printf '%s\n' "11 dbus-launch" "12 at-spi-bus-laun"; }
+no "idle bus helpers are not the program" in_session 1
+pgrep() { printf '%s\n' "11 dbus-launch" "13 gpartedbin"; }
+is "the program itself is found" "$(in_session 1)" "13 gpartedbin"
+unset -f pgrep
+
+mkdir -p "$work/data/applications"
+printf '[Desktop Entry]\nExec=/usr/bin/htop\nTerminal=true\n' > "$work/data/applications/a.desktop"
+printf '[Desktop Entry]\nExec=kate -b %%U\nTerminal=false\n[Desktop Action x]\nExec=vim\nTerminal=true\n' > "$work/data/applications/b.desktop"
+yes "htop needs a terminal" in_terminal /usr/bin/htop
+no "kate does not" in_terminal /usr/bin/kate
+
+XLAB_RUN="test.$$" sleep 20 & child=$!
+sleep 0.2
+yes "a program is found by its mark" alive "test.$$"
+kill "$child"; wait "$child"
+no "and is gone when it has ended" alive "test.$$"
+
+DIR="$work"; : > "$work/xlab.log"
+opened "https://login.example.com/oauth?code=secret#token" 2>"$work/said"
+no "a sign-in link is logged without its secret" grep -q secret "$work/xlab.log"
+echo "1..$n"
+[ "$bad" -eq 0 ]
+# END test_xlab.sh

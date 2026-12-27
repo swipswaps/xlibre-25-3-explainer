@@ -68,6 +68,9 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh log                   what happened, with times (UTC)
   scripts/xlab.sh stop                  close them all
 
+  scripts/xlab.sh compare               is 25.3.0 to blame for the failures?
+                                        opens them on your own desktop too
+
 A test opens each program, checks that it draws something, takes a small
 picture and closes it. The results are on the page. VS Code and browsers are
 tested with an empty profile. A test cannot tell whether a program works well:
@@ -139,8 +142,8 @@ A program does not appear in its xlab window
 A program ends without a window
   xlab.sh prints the line that explains it best. The whole output is in the
   file that it names. dnfdragora, for example, hides an error of the message
-  bus. Try the program on your own desktop as well: if it fails there too,
-  XLibre 25.3 is not the cause.
+  bus.  scripts/xlab.sh compare PROGRAM  tries it on your own desktop as
+  well: if it does not open there either, XLibre 25.3 is not the cause.
 
 "Unlock Login Keyring" appears in a window
   Chrome and some others keep passwords in your login keyring. Each window has
@@ -202,6 +205,7 @@ OTHER SCRIPTS
   scripts/close_windows.py    asks windows to close, used by xlab.sh
   scripts/menu_entry.py       menu entries, used by xlab.sh menu
   scripts/program_tests.py    keeps the results of xlab.sh test
+  scripts/test_xlab.sh        tests for the decisions that xlab.sh makes
   scripts/ship.sh             apply a patch, test it, publish it
   scripts/xlibre_deps.sh      install or remove XLibre on Fedora. This
                               replaces your X server. Read it first.
