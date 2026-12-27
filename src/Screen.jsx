@@ -7,6 +7,24 @@ import { follow, newName } from './stream.js';
 // pictures and does not lag. Only one message goes there at a time; what happens meanwhile is collected for the next.
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta'];
 
+// Large moving parts come as a film (VP8), if this browser can play one; it shows each piece at once.
+// Ref: https://developer.mozilla.org/en-US/docs/Web/API/VideoDecoder
+// The colours are mixed as in BT.601 (smpte170m), which Chromium would not guess.
+const FILM = { codec: 'vp8', optimizeForLatency: true, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'smpte170m', fullRange: false } };
+const canPlay = async () => { try { return (await window.VideoDecoder.isConfigSupported(FILM)).supported; } catch { return false; } };
+function player() {
+  let next;
+  const decoder = new window.VideoDecoder({ output: (picture) => next.ok(picture), error: (e) => next?.no(e) });
+  decoder.configure(FILM);
+  return {
+    show: (data) => new Promise((ok, no) => {
+      next = { ok, no };
+      decoder.decode(new window.EncodedVideoChunk({ type: data[0] & 1 ? 'delta' : 'key', timestamp: performance.now() * 1000, data }));
+    }),
+    end: () => { if (decoder.state !== 'closed') decoder.close(); },
+  };
+}
+
 export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   const [state, setState] = useState('');
   const [using, setUsing] = useState(false);
@@ -19,31 +37,46 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   const by = useRef('');
   const queue = useRef([]);
   const sending = useRef(false);
+  const noFilm = useRef(false); // it said that it can, and then could not
 
   useEffect(() => {
     const stop = new AbortController();
     let count = 0;
     let size = 0;
+    let there = 0; // milliseconds that the node and this browser worked
+    let here = 0;
     queue.current = [];
     setState(`Connecting to ${node}…`);
     setReady(false);
-    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s` : ''); count = 0; size = 0; }, 1000);
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s. For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
     const show = async (one) => {
       by.current = newName(); drawn.current = 0;
       const stream = await follow(link, `/screen?node=${node}&by=${by.current}`, one);
+      const film = !noFilm.current && await canPlay() ? player() : null;
+      one.addEventListener('abort', () => film?.end());
+      // A helper from before this version does not know this; it sends single pictures.
+      if (film) ask(link, '/do', { do: 'input', by: by.current, film: true, events: [] }).catch(() => {});
       for (;;) {
-        const { n, w, h, rects, end } = await stream.line();
+        const { n, w, h, rects, end, ms } = await stream.line();
         if (end) throw new Error(end);
         const pictures = [];
-        for (const [, , , , length, kind] of rects) { pictures.push(createImageBitmap(new Blob([await stream.bytes(length)], { type: `image/${kind}` }))); size += length; }
+        let since;
+        for (const [, , , , length, kind] of rects) {
+          const data = length && await stream.bytes(length);
+          size += length;
+          if (since === undefined) since = performance.now();
+          if (kind !== 'vp8') pictures.push(createImageBitmap(new Blob([data], { type: `image/${kind}` })));
+          else pictures.push(length ? film.show(data).catch((e) => { noFilm.current = true; throw e; }) : pictures.at(-1)); // the same piece, another part of it
+        }
         const done = await Promise.all(pictures);
         const to = canvas.current;
         if (!to || one.aborted) return;
         if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
         const draw = to.getContext('2d', { alpha: false });
-        rects.forEach(([x, y], i) => { draw.drawImage(done[i], x, y); done[i].close(); });
+        rects.forEach(([x, y, wide, high, , kind], i) => { if (kind === 'vp8') draw.drawImage(done[i], x, y, wide, high, x, y, wide, high); else draw.drawImage(done[i], x, y); });
+        new Set(done).forEach((picture) => picture.close());
         if (n === 1) { setState(''); setReady(true); }
-        if (rects.length) count += 1;
+        if (rects.length) { count += 1; there += ms || 0; here += performance.now() - since; }
         drawn.current = n;
         flush();
       }
@@ -57,7 +90,12 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
         document.addEventListener('visibilitychange', change);
         try {
           if (!document.hidden) await show(one.signal);
-        } catch (e) { if (!one.signal.aborted) { setState(e.message); setUsing(false); setReady(false); return; } } finally { document.removeEventListener('visibilitychange', change); }
+        } catch (e) {
+          const left = one.signal.aborted;
+          one.abort();
+          if (!left && noFilm.current && e.name !== 'Error') continue; // a film that broke: once more, with single pictures
+          if (!left) { setState(e.message); setUsing(false); setReady(false); return; }
+        } finally { document.removeEventListener('visibilitychange', change); }
         if (!stop.signal.aborted) await new Promise((ok) => { setTimeout(ok, 300); });
       }
     })();

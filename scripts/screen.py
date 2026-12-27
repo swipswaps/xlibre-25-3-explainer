@@ -4,19 +4,24 @@
 node_agent.py runs this on the node, through ssh; nothing listens on the network and nothing is installed. Libraries
 that a desktop has anyway do the work, and without them it still works, only slower:
   libXdamage says which part of the screen changed, so nothing is read while nothing moves (else: compare pictures)
-  libjpeg makes small pictures while something moves (else: PNG). What stands still is sent once more, exact, as PNG
+  libvpx, which comes with Fedora's Firefox, makes a film (VP8) of large moving parts when the connection is the limit and
+  the page can play one. Single pictures cost the processors less, so a quick connection keeps them
+  libjpeg makes small pictures of what else moves (else: PNG). What stands still is sent once more, exact, as PNG
   libXtst presses the keys; libpulse-simple hears what the speakers play, never the microphone
 A few pictures may be on their way at once. The page says which one it has drawn, and that is the brake: a slow
 connection gets fewer and rougher pictures, not older ones. VNC does the same with its requests.
 Input, one JSON line each:
   {"seen": N}                            the page has drawn picture N
+  {"film": true}                         the page can play VP8. Ref: https://www.w3.org/TR/webcodecs/
   {"input": [["move", X, Y], ["button", N, DOWN], ["hold", MODIFIER, DOWN], ["key", NAME], ["text", WORDS], ["up"]]}
-Output: one JSON line {"n", "w", "h", "rects": [[x, y, w, h, bytes, "png" or "jpeg"], ...]}, then these pictures.
+Output: one JSON line {"n", "w", "h", "rects": [[x, y, w, h, bytes, "png", "jpeg" or "vp8"], ...]}, then these pictures.
+A piece of VP8 is always as large as the desktop, and only the named part of it is new. Parts with 0 bytes are in the piece before.
 The idea of a desktop inside the app that also shows the nodes is Haven's, an Android app. No code was taken from it.
 Ref: https://github.com/GlassHaven/Haven/blob/main/docs/features/desktops.md (license: AGPL-3.0)
 Ref: https://www.rfc-editor.org/rfc/rfc6143 (VNC) and https://www.x.org/releases/current/doc/libXtst/xtestlib.html
 Ref: https://www.x.org/releases/current/doc/damageproto/damageproto.txt
 Ref: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/doc/libjpeg.txt
+Ref: https://www.rfc-editor.org/rfc/rfc6386 (VP8) and https://github.com/webmproject/libvpx/blob/main/vpx/vpx_encoder.h
 """
 import ctypes
 import ctypes.util
@@ -111,6 +116,129 @@ class Jpeg:
             return ctypes.string_at(out, size.value)
         finally:
             self.free(out)
+
+
+def share(factor, start=0.0, less=False):
+    """How much one colour adds to a value, for each of its 256 strengths. Factors as in BT.601, 16 to 235 (240)."""
+    return bytes(round(factor * ((255 - v) if less else v) / 255 + start) for v in range(256))
+
+
+BRIGHT = share(24.966, 16), share(128.553), share(65.481)  # what blue, green and red add
+BLUE = share(112, 16), share(74.203, less=True), share(37.797, less=True)
+RED = share(18.214, less=True), share(93.786, less=True), share(112, 16)
+
+
+def mix(shares, colours):
+    """Adds three rows of bytes, a million at a time: as one very long number each. No sum passes 255, so nothing carries over."""
+    return sum(int.from_bytes(c.translate(s), "little") for s, c in zip(shares, colours)).to_bytes(len(colours[0]), "little")
+
+
+class Film:
+    """VP8 from libvpx, without a compiler: a film sends only what is new since the picture before, so it needs a fraction of
+    what single pictures need. The numbers are the places of the fields in vpx_codec_enc_cfg_t and vpx_codec_cx_pkt on 64-bit
+    computers. They are the same in versions 1.13 to 1.16; the library refuses to start for a layout number that it does not know."""
+
+    def __init__(self, width, height):
+        if ctypes.sizeof(ctypes.c_void_p) != 8 or width % 2 or height % 2:
+            raise OSError("not a 64-bit computer, or an odd size")
+        for number in (9, 12, 11, 10, 8):
+            try:
+                v = self.v = ctypes.CDLL(f"libvpx.so.{number}")
+                break
+            except OSError:
+                continue
+        else:
+            raise OSError("no libvpx")
+        ptr, num, long = ctypes.c_void_p, ctypes.c_int, ctypes.c_long
+        v.vpx_codec_vp8_cx.restype = v.vpx_codec_get_cx_data.restype = v.vpx_img_wrap.restype = ptr
+        v.vpx_codec_enc_config_default.argtypes = [ptr, ptr, ctypes.c_uint]
+        v.vpx_codec_enc_config_set.argtypes = v.vpx_codec_get_cx_data.argtypes = [ptr, ptr]
+        v.vpx_codec_enc_init_ver.argtypes = [ptr, ptr, ptr, long, num]
+        v.vpx_codec_encode.argtypes = [ptr, ptr, ctypes.c_int64, ctypes.c_ulong, long, ctypes.c_ulong]
+        v.vpx_img_wrap.argtypes = [ptr, num, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ptr]
+        v.vpx_codec_control_.argtypes = [ptr, num]
+        kind, self.cfg, self.ctx, self.img = v.vpx_codec_vp8_cx(), *(ctypes.create_string_buffer(n) for n in (4096, 512, 1024))
+        if v.vpx_codec_enc_config_default(kind, self.cfg, 0):
+            raise OSError("no VP8")
+        self.size, self.rate, self.start = (width, height), 0, time.monotonic()
+        self.put(4, min(4, max(1, (os.cpu_count() or 1) // 2)), 0, width, height)  # threads, profile, size
+        self.put(28, 1, 1000)  # time in thousandths of a second
+        self.put(44, 0, 0, 0)  # no waiting for later pictures, none left out, none resized
+        self.put(72, 1)  # an even stream
+        self.put(116, 4, 63, 100, 50, 600, 300, 400)  # finest and roughest, how far it may miss its aim, and for how long
+        self.put(160, 0, 0, 1 << 30)  # nothing gets lost on the way, so only the first picture is a whole one
+        self.aim(3000, False)
+        # The number of the layout is a sum over several files of that version, so ask for each; a wrong one is only refused.
+        if not any(v.vpx_codec_enc_init_ver(self.ctx, kind, self.cfg, 0, n) == 0 for n in range(30, 50)):
+            raise OSError("another libvpx")
+        for what, value in ((13, -12), (17, 100), (26, 400)):  # speed; what counts as still; the most for the first picture, in %
+            v.vpx_codec_control_(self.ctx, what, num(value))
+        self.dots = bytearray(width * height) + bytearray(b"\x80") * (width * height // 2)
+        self.hold = (ctypes.c_char * len(self.dots)).from_buffer(self.dots)
+        if not v.vpx_img_wrap(self.img, 0x102, width, height, 1, self.hold):
+            raise OSError("no picture")
+        self.last = -1
+        try:  # quicker with libyuv, which Fedora's camera support uses. Ref: https://chromium.googlesource.com/libyuv/libyuv/+/HEAD/docs/formats.md
+            self.quick = ctypes.CDLL("libyuv.so.0").ARGBToI420
+            self.quick.argtypes = [ptr, num] * 4 + [num, num]
+        except (OSError, AttributeError):
+            self.quick = None
+
+    def put(self, place, *values):
+        struct.pack_into(f"={len(values)}I", self.cfg, place, *values)
+
+    def aim(self, kbit, now=True):
+        """How much to send in a second. Small changes are not worth telling."""
+        if abs(kbit - self.rate) > self.rate / 10:
+            self.rate = int(kbit)
+            self.put(112, self.rate)
+            if now:
+                self.v.vpx_codec_enc_config_set(self.ctx, self.cfg)
+
+    def take(self, data, wide, part):
+        """Brightness for each dot of one part, and colour for each four, which is how films store them."""
+        x, y, w, h = part
+        if self.quick:
+            all_dots, to = wide * self.size[1], ctypes.addressof(self.hold)
+            colour = to + all_dots + y // 2 * (wide // 2) + x // 2
+            self.quick(ctypes.addressof(ctypes.c_char.from_buffer(data)) + (y * wide + x) * 4, wide * 4,
+                       to + y * wide + x, wide, colour, wide // 2, colour + all_dots // 4, wide // 2, w, h)
+            return
+        rows, view = cut(data, wide, part), memoryview(self.dots)
+        half = b"".join(rows[r * w * 4:(r + 1) * w * 4] for r in range(0, h, 2))
+        # The second of two rows and dots would be as good as the first. An average would cost more time than it is worth here.
+        planes = [(mix(BRIGHT, [rows[n::4] for n in range(3)]), 0, wide, x, y, w, h)]
+        thin, all_dots = [half[n::8] for n in range(3)], wide * self.size[1]
+        planes += [(mix(s, thin), all_dots + n * all_dots // 4, wide // 2, x // 2, y // 2, w // 2, h // 2) for n, s in enumerate((BLUE, RED))]
+        for new, start, line, x, y, w, h in planes:
+            for r in range(h):
+                at = start + (y + r) * line + x
+                view[at:at + w] = new[r * w:(r + 1) * w]
+
+    def make(self, data, wide, parts):
+        for part in parts:
+            self.take(data, wide, part)
+        columns, lines = (self.size[0] + 15) // 16, (self.size[1] + 15) // 16
+        busy = bytearray(columns * lines)  # squares of 16 dots that are worth looking at
+        for x, y, w, h in parts:
+            for r in range(y // 16, (y + h + 15) // 16):
+                busy[r * columns + x // 16:r * columns + (x + w + 15) // 16] = b"\1" * ((x + w + 15) // 16 - x // 16)
+        chart = ctypes.create_string_buffer(struct.pack("=QII", ctypes.addressof(ctypes.c_char.from_buffer(busy)), lines, columns))
+        self.v.vpx_codec_control_(self.ctx, 9, ctypes.byref(chart))
+        when = max(self.last + 1, int((time.monotonic() - self.start) * 1000))
+        took, self.last = min(200, max(1, when - self.last)), when
+        if self.v.vpx_codec_encode(self.ctx, self.img, when, took, 0, 1):
+            raise OSError("libvpx gave up")
+        place, piece = ctypes.c_void_p(), b""
+        while True:
+            packet = self.v.vpx_codec_get_cx_data(self.ctx, ctypes.byref(place))
+            if not packet:
+                return piece
+            if ctypes.c_int.from_address(packet).value == 0:
+                piece += ctypes.string_at(ctypes.c_void_p.from_address(packet + 8).value, ctypes.c_size_t.from_address(packet + 16).value)
+
+    def end(self):
+        self.v.vpx_codec_destroy(ctypes.byref(self.ctx))
 
 
 class Image(ctypes.Structure):  # the start of XImage. Ref: https://www.x.org/releases/current/doc/libX11/libX11/libX11.html
@@ -311,21 +439,58 @@ class Stream:
         except (OSError, AttributeError):
             self.jpeg = None
         self.damage = screen.watch()
-        self.quality, self.delay, self.sent, self.seen, self.times = 80, 0.0, 0, 0, {}
+        self.quality, self.delay, self.best, self.sent, self.seen, self.times = 80, 0.0, 9.0, 0, 0, {}
+        self.film, self.rate, self.wanted, self.took = None, 3000, False, 0.0
+        # Bytes in a second that the way takes when it is full, bytes of a single picture, seconds that a piece of film takes here.
+        self.flow, self.heavy, self.cost, self.playing, self.got, self.since = 0, 0, 0.0, False, 0, time.monotonic()
         self.rough = {}  # parts that were sent as JPEG: (row, column) of 64 dots: when
         self.missed = 0
 
     def drawn(self, number):
         """The page has drawn this picture. How long that took tells how fast the connection is."""
         for n in [n for n in self.times if n <= number]:
-            took = time.monotonic() - self.times.pop(n)
-            self.delay = self.delay * 0.8 + took * 0.2
+            when, size = self.times.pop(n)
+            took = time.monotonic() - when
+            self.got += size
+            self.delay, self.best = self.delay * 0.8 + took * 0.2, min(self.best, took)
         self.seen = max(self.seen, number)
-        self.quality = max(35, self.quality - 5) if self.delay > 0.2 else min(80, self.quality + 1) if self.delay < 0.1 else self.quality
+        late, now = self.late(), time.monotonic()
+        if now - self.since > 1:
+            if late > 0.1:
+                self.flow = self.got / (now - self.since)
+            elif self.playing:
+                self.flow *= 1.02  # perhaps it is quicker now; if not, the next measurement says so
+            self.got, self.since = 0, now
+        self.quality = max(35, self.quality - 5) if late > 0.15 else min(80, self.quality + 1) if late < 0.06 else self.quality
+        self.rate = max(400, self.rate * 0.93) if late > 0.1 else min(self.most(), self.rate * 1.01) if late < 0.05 else self.rate
+
+    def late(self):
+        """How much longer than the quickest picture they take now: pictures that wait on the way. A long way alone is no reason to send less."""
+        return max(0.0, self.delay - self.best)
+
+    def most(self):
+        """A film in kbit/s leaves a quarter of the way free. One that fills it has to stop again and again."""
+        return max(400, min(8000, self.flow * 0.006)) if self.flow else 8000
+
+    def better(self):
+        """Is a film better now? Only where single pictures, although rough already, spend longer on the way than a piece of film takes to make."""
+        if not self.wanted or not self.flow or not self.playing and self.quality > 55:
+            self.playing = False
+        else:
+            self.playing = self.heavy / self.flow > self.cost * (1.1 if self.playing else 1.5)
+        return self.playing
+
+    def play(self, wanted):
+        """The page can play a film, or it could not after all."""
+        self.wanted = wanted
+        if self.film:
+            self.film.end()
+            self.film = None
 
     def room(self):
         """May another picture go out? Several, so that the way there and back does not limit the number for each second."""
-        return self.sent - self.seen < (1 if self.delay > 0.5 else 2 if self.delay > 0.2 else 5)
+        late = self.late()
+        return self.sent - self.seen < (1 if late > 0.5 else 2 if late > 0.2 else 5)
 
     def look(self, whole=False):
         """Read what changed and say which parts differ from what the page has."""
@@ -345,26 +510,54 @@ class Stream:
         x, y, w, h = part = self.screen.where()
         if w <= 0 or h <= 0:
             return []
+        wide = self.size[0]
+        if w > wide // 2:  # whole rows, which can be compared and kept without copying the rest of the desktop
+            top = y // TILE * TILE
+            part = 0, top, wide, min(self.size[1], (y + h + TILE - 1) // TILE * TILE) - top
+            data, place = self.screen.grab(part), slice(top * wide * 4, (top + part[3]) * wide * 4)
+            if data is None:
+                return []
+            parts = changed(memoryview(self.now)[place], data, wide, part[3])
+            self.now[place] = data
+            return [[left, top + down, *size] for left, down, *size in parts]
         data = self.screen.grab(part)
         if data is None:
             return []
-        wide, new = self.size[0], bytearray(self.now)
-        if w == wide:
-            new[y * wide * 4:(y + h) * wide * 4] = data
-        else:
-            for r in range(h):
-                new[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
+        new = bytearray(self.now)
+        for r in range(h):
+            new[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
         parts = changed(self.now, new, *self.size, y, y + h)
         self.now = new
         return parts
 
     def pack(self, parts, exact=False):
         rows, now = [], time.monotonic()
+        moving = [] if exact else [p for p in parts if p[2] * p[3] > 4 * TILE * TILE and not p[2] % 2 and not p[3] % 2]
+        large = sum(w * h for _, _, w, h in moving) >= 40 * TILE * TILE  # smaller ones are cheaper as single pictures
+        if large and self.better():
+            try:
+                if not self.film or self.film.size != self.size:
+                    self.play(True)
+                    self.film = Film(*self.size)
+                self.film.aim(min(self.rate, self.most()))
+                since = time.monotonic()
+                piece = self.film.make(self.now, self.size[0], moving)
+                if not piece:
+                    raise OSError("no piece came")
+                self.cost = self.cost * 0.9 + (time.monotonic() - since) * 0.1 if self.cost else time.monotonic() - since
+                rows = [(part, b"" if n else piece, "vp8") for n, part in enumerate(moving)]
+                parts = [p for p in parts if p not in moving]
+                for x, y, w, h in moving:
+                    self.rough.update(((r, c), now) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1))
+            except (OSError, AttributeError):
+                self.play(False)  # single pictures it is
         for part in parts:
             x, y, w, h = part
             places = [(r, c) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1)]
             if self.jpeg and not exact and w * h > 4 * TILE * TILE:
                 rows.append((part, self.jpeg.make(self.now, self.size[0], part, self.quality), "jpeg"))
+                if large:
+                    self.heavy = self.heavy * 0.9 + len(rows[-1][1]) * 0.1 if self.heavy else len(rows[-1][1])
                 self.rough.update(dict.fromkeys(places, now))
             else:
                 rows.append((part, png(cut(self.now, self.size[0], part), w, h), "png"))
@@ -383,8 +576,8 @@ class Stream:
 
     def head(self, rows):
         self.sent += 1
-        self.times[self.sent] = time.monotonic()
-        return {"n": self.sent, "w": self.size[0], "h": self.size[1], "rects": [[*part, len(data), kind] for part, data, kind in rows]}
+        self.times[self.sent] = time.monotonic(), sum(len(r[1]) for r in rows)
+        return {"n": self.sent, "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows]}
 
 
 def serve():
@@ -414,6 +607,8 @@ def serve():
                 for want in map(json.loads, filter(None, lines)):
                     if want.get("seen"):
                         stream.drawn(int(want["seen"]))
+                    if "film" in want:
+                        stream.play(bool(want["film"]))
                     for event in want.get("input", []) if screen.t else []:
                         screen.do(event)
                         screen.x.XSync(screen.d, 0)
@@ -441,6 +636,7 @@ def serve():
                 rows = stream.pack(stream.still(), exact=True)
             took = time.monotonic() - now
             if rows:
+                stream.took = took
                 send(stream.head(rows), [r[1] for r in rows])
                 spoke = time.monotonic()
                 pause = 1 / 60
@@ -450,6 +646,43 @@ def serve():
             due = now + max(pause if rows or not stream.damage else 1 / 60, took * 1.25)
     finally:
         screen.end()
+
+
+def speed():
+    """What limits the number of pictures: reading them, packing them, or the way? For `node speed`."""
+    lines = iter(sys.stdin.buffer.readline, b"")
+    for line in lines:  # how long is the way there and back
+        if line != b"ping\n":
+            break
+        os.write(1, b"pong\n")
+    screen, tell = Screen(), {}
+    data = None
+    stream = Stream(screen)
+
+    def each(work, times=8):
+        since = time.monotonic()
+        for _ in range(times):
+            work()
+        return round((time.monotonic() - since) * 1000 / times, 1)
+    tell["read"], data = each(screen.grab), bytearray(screen.grab() or b"")
+    wide, high = screen.size
+    whole = [0, 0, wide, high]
+    tell["size"] = [wide, high]
+    try:
+        film = Film(wide, high)
+        tell["film"] = each(lambda: film.make(data, wide, [whole]))
+    except (OSError, AttributeError) as exc:
+        tell["no film"] = str(exc)
+    if stream.jpeg:
+        tell["jpeg"] = each(lambda: stream.jpeg.make(data, wide, whole, 60))
+    else:
+        tell["png"] = each(lambda: png(data, wide, high), 1)
+    tell["notice"], tell["load"], tell["cores"] = stream.damage, round(os.getloadavg()[0], 1), os.cpu_count()
+    os.write(1, json.dumps(tell).encode() + b"\n")
+    piece, until = os.urandom(65536), time.monotonic() + 3
+    while time.monotonic() < until:  # as much as the way takes in 3 s
+        sys.stdout.buffer.write(piece)
+    sys.stdout.buffer.flush()
 
 
 def listen():

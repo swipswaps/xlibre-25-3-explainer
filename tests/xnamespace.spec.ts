@@ -6,6 +6,9 @@ import { test, expect, Page } from '@playwright/test';
 const LOCAL_URL = process.env.LOCAL_URL || '';
 const PAGES_URL = process.env.PAGES_URL || 'https://swipswaps.github.io/xlibre-25-3-explainer/';
 
+// One whole picture of VP8, 1000 x 500 dots, all blue. scripts/screen.py made it; its middle repeats.
+const FILM = Buffer.from('506f009d012ae803f401395f00221c22161622661220ba0809d3c8e8eb50' + 'f4bba432565c921797a5dd2192b2e490bcbd2ee90c95972485e5e9774864acb9242f2f4bba432565c921797a5dd2192b2e490bcbd2ee90c95972485e5e9774864acb9242f2'.repeat(12) + 'f4bba432565c921797a5dd2192b2e490bcbd2ee90c95972485e5e9774864acb9242f2f4bba4325657000feeb8e5fee0fd41fc4152b93f44600', 'hex');
+
 async function open(page: Page, url: string) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -183,7 +186,9 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true }); return; }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
-      picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot]);
+      picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot,
+        // Then a piece of film (VP8), all blue, of which two parts are new.
+        Buffer.from(`${JSON.stringify({ n: 2, w: 1000, h: 500, ms: 9, rects: [[64, 64, 64, 64, FILM.length, 'vp8'], [512, 256, 64, 64, 0, 'vp8']] })}\n`), FILM]);
     }
     if (url.pathname === '/screen' || url.pathname === '/sound') { // answers without an end need a real server
       await r.continue({ url: `http://127.0.0.1:${(endless.address() as AddressInfo).port}${url.pathname}` });
@@ -235,8 +240,10 @@ test('local: the control desk asks its helper, and copies commands without one',
   const canvas = view.locator('canvas');
   await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])).toEqual([1000, 255, 0, 0, 255]);
   await expect(page.getByTestId('desk-sound')).toHaveCount(0); // the sound plays, so nothing is said about it
-  await expect.poll(() => (asked as { seen?: number }[]).filter((a) => a.seen).length).toBe(1); // the brake is told
-  const before = asked.length - 1;
+  await expect.poll(() => (asked as { seen?: number }[]).filter((a) => a.seen).at(-1)?.seen).toBe(2); // the brake is told
+  expect(asked).toContainEqual(expect.objectContaining({ film: true })); // this browser can play one
+  expect(await canvas.evaluate((c: HTMLCanvasElement) => [[70, 70], [520, 300], [200, 200]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200))).toEqual([true, true, false]);
+  const before = (asked as { do: string }[]).findIndex((a) => a.do === 'input');
   asked.splice(before);
   await canvas.click();
   expect(asked.length).toBe(before);

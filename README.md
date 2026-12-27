@@ -89,7 +89,8 @@ on its screen, its load, memory and disk. The second row says where the window o
 
 **See its desktop** shows the whole desktop of a node in the page, live, with its sound. "Use mouse and keyboard" lets you work there, also
 in windows that are open already. "Type what I copied" types your clipboard there. **Hear its sound** plays only the sound,
-for example for a window from that node that is open here. **Copy files** copies a file or folder
+for example for a window from that node that is open here. On a slow connection, video comes as a film (VP8) instead of single
+pictures; the node chooses. `scripts/xlab.sh node speed` measures what limits each node. **Copy files** copies a file or folder
 between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
 there** comes back to the same session after a dropped connection, if `tmux` is installed on that node.
 
@@ -144,7 +145,8 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
 | "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
 | "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
-| the picture is slow | the numbers next to its title say how many pictures and Mbit/s arrive. Few pictures and few Mbit/s: the connection. Few pictures, high load of the node: its processor | use a cable instead of Wi-Fi; make the video window smaller; close other programs there |
+| the picture is slow | next to its title: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
+| on a slow connection, video stays below about 13 pictures/s and uses all of it | the node has no `libvpx` (Fedora's Firefox brings it), or this browser cannot play VP8, so there are single pictures only | on the node: `sudo dnf install libvpx`. `libyuv` makes it quicker still |
 | about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
 | the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
 | "no sound server of yours answers there" | PipeWire or PulseAudio does not run for you on that node | log in at its screen; check there: `systemctl --user status pipewire-pulse` |
@@ -177,7 +179,16 @@ As of 2026-12-27.
   | 25 Mbit/s, 8 ms each way | not measured | 19 to 27 pictures/s |
   | 4 Mbit/s, 40 ms each way | not measured | up to 9 pictures/s |
 
-  The sound came without gaps in all four, 60 to 90 ms after it arrived. Real computers with a graphics card were not measured here: the page shows your own numbers.
+  On a real node (Darkhouse, a video in Firefox) the page showed 10 pictures/s at 6 Mbit/s. A slow connection does the same to single pictures here (below), but the cause there is not measured yet.
+  Measured one after the other on the same crowded computer, which also played and showed the video:
+
+  | Connection | Single pictures | Film, chosen by the node |
+  | --- | --- | --- |
+  | 6 Mbit/s, 15 ms each way | 5 to 13 pictures/s, 5 Mbit/s | 22 to 32 pictures/s, 1 to 5 Mbit/s |
+  | 4 Mbit/s, 40 ms each way | 3 to 9 pictures/s, 3 to 4 Mbit/s | 20 to 33 pictures/s, 1 to 3 Mbit/s |
+  | 25 Mbit/s, 8 ms each way | 15 to 28 pictures/s, 13 Mbit/s | 25 to 34 pictures/s, 5 to 9 Mbit/s |
+
+  What stood still was exact, dot by dot, after 9 s at 6 Mbit/s. The same speed was not yet seen on real nodes: `scripts/xlab.sh node speed` prints yours.
 - The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
@@ -216,7 +227,8 @@ As of 2026-12-27.
 | 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
 | 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
 | 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
-| 27 Dec, night (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
+| 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
+| 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gives the same numbers here, so it is the likely cause, not a proven one. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
 
 Five rules came out of the mistakes on the way:
 
@@ -288,6 +300,7 @@ What this project relies on, in the words of those who made it. Each quote was c
 | the page asks, the node answers | [RFC 6143][s-vnc], The Remote Framebuffer Protocol, section 3 | "The update protocol is demand-driven by the client." |
 | the X server says what changed | [DAMAGE extension][s-damage], X.Org | "reasonably efficient in the face of server-client latency" |
 | small pictures quickly | [libjpeg-turbo][s-jpeg], README | "uses SIMD instructions to accelerate baseline JPEG compression and decompression" |
+| the film | [RFC 6386][s-vp8], VP8, section 2 | "VP8 works exclusively with an 8-bit YUV 4:2:0 image format." |
 | the sound of the speakers | [pacat manual][s-monitor], PulseAudio | "can be used to specify the default sink, source and monitor respectively" |
 | recording it | [PulseAudio simple API][s-simple] | "designed for applications with very basic sound playback or capture needs" |
 | the same with PipeWire | [pipewire-pulse manual][s-pw] | "This daemon is a drop-in replacement for the PulseAudio daemon." |
@@ -324,6 +337,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt
+[s-vp8]: https://www.rfc-editor.org/rfc/rfc6386
 [s-jpeg]: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.1.3/README.md
 [s-monitor]: https://github.com/pulseaudio/pulseaudio/blob/master/man/pacat.1.xml.in
 [s-simple]: https://www.freedesktop.org/software/pulseaudio/doxygen/simple.html

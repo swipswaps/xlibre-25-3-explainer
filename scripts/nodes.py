@@ -12,6 +12,7 @@
   node text NAME COMMAND ...                  run it there, print here what it says
   node window NAME front|back|hide|zoom|close ID
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
+  node speed [NAME]                           what limits the live picture of its desktop: processor or connection
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
   node setup NAME                             put this project there too, so that you can manage all nodes from it
 
@@ -415,6 +416,45 @@ def copy(source, to):
     print(f"[SUCCESS] {item} ({size[0] if size else 'empty'}) was copied from {source} to {to}: {into if into != '.' else 'the home folder'}")
 
 
+def speed(node, nodes):
+    """Measured over a connection of its own, as the live picture has."""
+    argv, text = agent(node, nodes, "speed", share=False)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=RUN) as err, subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=quiet_env()) as proc:
+        way, found, size, seconds = [], None, 0, 0.0
+        try:
+            proc.stdin.write(text)
+            for _ in range(6):
+                since = time.monotonic()
+                proc.stdin.write(b"ping\n")
+                proc.stdin.flush()
+                while (line := proc.stdout.readline()) not in (b"pong\n", b""):
+                    pass  # a greeting that the shell there prints
+                way.append(time.monotonic() - since)
+            proc.stdin.write(b"go\n")
+            proc.stdin.flush()
+            found, since = json.loads(proc.stdout.readline() or b"null"), time.monotonic()
+            while part := proc.stdout.read1(1 << 20):
+                size += len(part)
+            seconds = time.monotonic() - since
+        except OSError:
+            pass  # it ended; what it said tells why
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+        proc.wait()
+        err.seek(0)
+        said = err.read().decode(errors="replace").strip()
+    if not found:
+        raise Problem(f"{node['name']}: {why(said)[1] if proc.returncode == 255 else said[-250:] or 'the connection ended'}")
+    pack = next(k for k in ("film", "jpeg", "png") if k in found)
+    most = min(60, 1000 / 1.25 / (found["read"] + found[pack]))
+    print(f"[INFO] {node['name']}: connection {size * 8 / 1e6 / max(seconds, 0.001):.1f} Mbit/s, there and back {min(way) * 1000:.0f} ms. "
+          f"Its processor (load {found['load']} on {found['cores']} cores) reads the whole desktop, {found['size'][0]}x{found['size'][1]}, in {found['read']} ms, "
+          + ", ".join(f"{name} {found[k]} ms" for k, name in (("film", "packs it as a film (VP8) in"), ("jpeg", "as a JPEG in"), ("png", "as a PNG in")) if k in found)
+          + (f". No film: {found['no film']}" if "no film" in found else "") + ("" if found["notice"] else ". Its X server does not say what changed")
+          + f". So at most {most:.0f} pictures/s if everything moves", flush=True)
+
+
 def main(args):
     op, rest = args[0] if args else "", args[1:]
     if op in ("", "list") and not rest:
@@ -435,6 +475,15 @@ def main(args):
             return main(["run", rest[0], *rest[2:]])
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the key and the connections are tidied up
         return open_window(rest[0], rest[1], nodes, rest[2:])
+    elif op == "speed" and len(rest) < 2:
+        nodes, bad = load(), 0
+        for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
+            try:
+                speed(node, nodes)
+            except Problem as problem:
+                bad += 1
+                print(f"[FAILURE] {problem}", flush=True)
+        return 1 if bad else 0
     elif op == "copy" and len(rest) == 2:
         copy(*rest)
     elif op in ("signin", "apps", "run", "show", "text", "window", "terminal", "setup") and rest:

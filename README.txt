@@ -55,6 +55,7 @@ YOUR OTHER COMPUTERS
                                                    screen here
   scripts/xlab.sh node text NAME COMMAND           prints what it says
   scripts/xlab.sh node copy FROM:PATH TO:FOLDER    copies a file or folder
+  scripts/xlab.sh node speed [NAME]                what limits the live picture
   scripts/xlab.sh node terminal NAME               a shell there; with tmux it
                                                    survives a dropped connection
   scripts/xlab.sh node setup NAME                  put this project there too

@@ -6,6 +6,7 @@
   control.py nodes NAME=ADDRESS ...    add your other computers, then the same as start
   control.py menu        put an entry for this desk in your desktop's menu
   control.py site        the same as start, but shows your page inside the project's public site
+  control.py site speed  the same, after measuring what limits the live picture of each node
   control.py url         print an address for the page that works once, within 2 minutes
 
 What it obeys, and what it refuses:
@@ -238,6 +239,7 @@ class Look:
     """The desktop or the sound of a node, for as long as one page has it open."""
 
     def __init__(self, node, every, op):
+        self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
         argv, text = nodes.agent(node, every, op, share=False)
@@ -275,12 +277,21 @@ class Look:
                 yield piece
             while True:
                 head, line = self.head()
+                self.count["pictures"] += bool(head["rects"])
+                for r in head["rects"]:
+                    self.count[r[5]] += 1
+                    self.count["bytes"] += r[4]
                 yield line + self.proc.stdout.read(sum(r[4] for r in head["rects"]))
         except Refused as exc:
             yield json.dumps({"end": str(exc)}).encode() + b"\n"
 
     def end(self):
         self.proc.terminate()
+        took, n = time.monotonic() - self.since, self.count
+        if self.op == "view" and n["pictures"]:
+            print(f"{self.name}: live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
+                  f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}", flush=True)
+            n.clear()
 
 
 class Jobs:
@@ -416,6 +427,8 @@ class Control:
             look, events = self.looks.get(str(want.get("by"))), want.get("events")
             if not look or not isinstance(events, list) or not all(isinstance(e, list) and e and isinstance(e[0], str) for e in events):
                 raise Refused("that desktop is not shown any more")
+            if "film" in want:  # the page can play one, or could not
+                look.write(json.dumps({"film": bool(want["film"])}).encode() + b"\n")
             if want.get("seen"):
                 look.write(json.dumps({"seen": int(want["seen"])}).encode() + b"\n")
             if not events:
@@ -753,7 +766,9 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site":
+    elif todo == "site" or sys.argv[1:] == ["site", "speed"]:
+        if todo != "site":
+            nodes.main(["speed"])
         start(site())
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")

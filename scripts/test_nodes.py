@@ -125,6 +125,30 @@ def main(folder):
         same("a JPEG picture", (shot[:3], shot[-2:]), (b"\xff\xd8\xff", b"\xff\xd9"))
     except OSError:
         pass  # this computer has another libjpeg, so PNG is used
+    dots = bytearray(b"\xc8\x64\x32\0" * (640 * 256))
+    try:
+        film = screen.Film(640, 256)
+        pieces = [film.make(dots, 640, [[64, 64, 256, 128]]) for _ in range(3)]
+        same("a film: one whole picture, then only what is new", ([p[0] & 1 for p in pieces], pieces[0][3:6]), ([0, 1, 1], b"\x9d\x01\x2a"))
+        for film.quick in (film.quick, None):  # with libyuv, if it is here, and without
+            film.take(dots, 640, [64, 64, 256, 128])
+            colours = [film.dots[n] for n in (64 * 640 + 64, 640 * 256 + 32 * 320 + 32, 640 * 256 * 5 // 4 + 32 * 320 + 32, 0)]
+            same("its colours are right", [abs(a - b) < 2 for a, b in zip(colours, (99, 179, 99, 0))], [True] * 4)
+        film.end()
+        stream.play(True)
+        stream.quality = 80
+        same("a quick connection keeps single pictures", stream.pack([[0, 0, 640, 256]])[0][2], "jpeg")
+        stream.quality, stream.flow = 50, stream.heavy * 10
+        fake.dots = b"\2" * len(fake.dots)
+        rows = stream.pack(stream.look())
+        same("large moving parts are a film", [(r[0], r[2], bool(r[1])) for r in rows], [([0, 0, 640, 256], "vp8", True)])
+        stream.play(False)
+        fake.dots = b"\3" * len(fake.dots)
+        same("and single pictures without one", [r[2] for r in stream.pack(stream.look())], ["jpeg"])
+        stream.best, stream.delay = 0.2, 0.25
+        same("a long way alone is no brake", (stream.late() < 0.06, stream.room()), (True, True))
+    except OSError:
+        pass  # this computer has no libvpx, so there are single pictures only
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)
