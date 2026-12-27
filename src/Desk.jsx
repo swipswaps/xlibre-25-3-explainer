@@ -107,12 +107,25 @@ export default function Desk({ probe }) {
   const live = Boolean(link && state);
   const screens = state?.screens || [];
   const jobs = state?.jobs || [];
-  // Where programs open is remembered apart for this computer and for the others.
-  const slot = node ? 'far' : 'where';
-  const where = place[slot] || (node ? 'theirs' : 'new');
-  const fixed = node ? ['new', 'theirs', 'text'] : ['new', 'desktop', 'terminal'];
-  const known = fixed.includes(where) || screens.some((s) => s.name === where);
-  const target = where === 'new' || !known ? name || 'try' : where;
+  // FROM is the chosen node, TO is where the window opens: "desktop" is the desktop of this computer, "@name" that of
+  // another node, "theirs" that of FROM itself. It is remembered apart for programs of this computer and of the others.
+  const home = nodes.find((n) => n.state === 'here')?.name || 'this computer';
+  const opensOn = (from) => {
+    const to = place[from ? 'far' : 'where'] || (from ? 'desktop' : 'new');
+    if (to === `@${from}`) return 'theirs';
+    if ((from ? ['desktop', 'theirs', 'text'] : ['desktop', 'terminal']).includes(to) || nodes.some((n) => `@${n.name}` === to) || screens.some((s) => s.name === to)) return to;
+    return 'new';
+  };
+  const where = opensOn(node);
+  const goTo = (to) => choose({ [node ? 'far' : 'where']: to });
+  const onScreen = where === 'new' || screens.some((s) => s.name === where);
+  const places = [...(nodes.length ? nodes : [{ name: 'My normal desktop', state: 'here' }]).map((n) => {
+    const own = n.state === 'here';
+    const why = own ? '' : n.state !== 'ok' ? n.why || 'not reached yet' : n.desktop ? '' : 'nobody is logged in at its screen';
+    return { to: own ? 'desktop' : n.name === node ? 'theirs' : `@${n.name}`, label: n.name, dot: own ? 'ok' : why ? 'dim' : 'ok', why };
+  }), { to: 'new', label: '25.3.0 screen here' }, node ? { to: 'text', label: 'No window, only text' } : { to: 'terminal', label: 'Inside a terminal' }];
+  const seenOn = { desktop: `the desktop of ${home}`, theirs: `the desktop of ${node}`, terminal: 'a terminal here, drawn by 25.3.0' }[where] || (onScreen ? `the 25.3.0 screen “${where === 'new' ? name || 'try' : where}” here` : `the desktop of ${where.slice(1)}`);
+  const across = where.startsWith('@') || (node && where === 'desktop');
   const tool = probe?.repo ? L.quote(`${probe.repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
   const tests = probe?.xlab?.tests;
   const programs = useMemo(() => (menus?.programs || (!node && probe?.programs) || []).map((p) => {
@@ -136,13 +149,12 @@ export default function Desk({ probe }) {
   };
   const start = (item) => {
     if (item.want.do !== 'run') return act(item.want);
-    // A pin can belong to another node than the one that is chosen now.
-    if ((item.want.node || '') !== node) return act({ ...item.want, where: item.want.node ? 'theirs' : 'try', ...(!item.want.node && { size }) });
-    return act({ ...item.want, where: target, ...(target !== where && { size }) });
+    const to = opensOn(item.want.node || ''); // a pin can belong to another node than the chosen one
+    return act({ ...item.want, ...(to === 'new' ? { where: name || 'try', size } : { where: to }) });
   };
   const same = (a, b) => JSON.stringify(a.want) === JSON.stringify(b.want);
   const pin = (item) => setPins((old) => {
-    const now = old.some((p) => same(p, item)) ? old.filter((p) => !same(p, item)) : [...old, { kind: item.kind, label: (item.long || item.label) + (item.want.node ? ` on ${item.want.node}` : ''), more: item.more, want: item.want }].slice(-9);
+    const now = old.some((p) => same(p, item)) ? old.filter((p) => !same(p, item)) : [...old, { kind: item.kind, label: (item.long || item.label) + (item.want.node ? ` from ${item.want.node}` : ''), more: item.more, want: item.want }].slice(-9);
     keep(PINS, now);
     return now;
   });
@@ -180,7 +192,7 @@ export default function Desk({ probe }) {
       {!live && <p data-testid="desk-start">{LOCAL ? 'To make the buttons work directly, run this in a terminal:' : 'A public website may not start programs on your computer. This command opens your own copy of the page, where the buttons work directly:'}
         {' '}<code>{tool} control</code> <button type="button" className="small" onClick={() => act({ do: 'control' })}>Copy it</button></p>}
 
-      {live && <div className="row nodes" role="group" aria-label="Nodes" data-testid="desk-nodes">
+      {live && <div className="row nodes" role="group" aria-label="Runs on" data-testid="desk-nodes"><strong>Runs on</strong>
         {(nodes.length ? nodes : [{ name: 'This computer', state: 'here' }]).map((n) => <button key={n.name} type="button" aria-pressed={n.state === 'here' ? !node : n.name === node} title={n.why || n.address} onClick={() => pickNode(n)}>
           <span className={`dot ${L.NODE[n.state]?.[0] || 'bad'}`} aria-hidden="true" />{n.name}<small>{n.state === 'ok' ? `load ${n.health?.load ?? '…'}` : L.NODE[n.state]?.[1] || n.state}</small></button>)}
         <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button></div>}
@@ -198,6 +210,11 @@ export default function Desk({ probe }) {
             <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={() => { if (window.confirm(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
           <button type="button" className="small" onClick={() => { if (window.confirm(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
 
+      <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
+        {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>
+          {p.dot && <span className={`dot ${p.dot}`} aria-hidden="true" />}{p.label}</button>)}</div>
+      <p className="dim" data-testid="desk-route">Programs run on {node || home}{where === 'text' ? '. What they print appears here.' : ` and open on ${seenOn}.`}{across && ' They can see what is typed on that whole desktop, as every program there can. For one that you do not trust, use a 25.3.0 screen.'}</p>
+
       <form className="find" onSubmit={(e) => { e.preventDefault(); if (found[picked]) { start(found[picked]); setQuery(''); setAt(0); } }}>
         <input ref={box} role="combobox" aria-expanded={found.length > 0} aria-controls="desk-found" aria-activedescendant={found.length ? `desk-found-${picked}` : undefined} aria-label="Find or run anything" autoComplete="off" spellCheck="false"
           placeholder="Find or run anything: a program, setting, tool, open window, file or command" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={typing} />
@@ -206,13 +223,9 @@ export default function Desk({ probe }) {
             <Picture icon={f.icon} name={f.label} /><span>{f.label} <small>{f.kind === 'command' || f.kind === 'file' ? '' : f.more}</small></span><small>{KIND[f.kind]}</small></li>))}</ul>}
       </form>
       <div className="row place">
-        <label>Open programs on<select value={known ? where : 'new'} onChange={(e) => choose({ [slot]: e.target.value })}>
-          {node && <option value="theirs">{node}’s own desktop</option>}
-          <option value="new">{node ? 'A 25.3.0 screen here, by name' : 'A 25.3.0 screen, by name'}</option>
-          {screens.map((s) => <option key={s.name} value={s.name}>Screen {s.name}{node && ' here'}</option>)}
-          {node ? <option value="text">No window: show what it prints</option>
-            : <><option value="terminal">Inside a terminal, 25.3.0</option><option value="desktop">My normal desktop</option></>}</select></label>
-        {(where === 'new' || !known) && <><label>Name<input value={name} placeholder="try" maxLength={40} spellCheck="false" onChange={(e) => choose({ name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '') })} /></label>
+        {onScreen && screens.length > 0 && <label>Screen<select value={where} onChange={(e) => goTo(e.target.value)}>
+          <option value="new">By name</option>{screens.map((s) => <option key={s.name}>{s.name}</option>)}</select></label>}
+        {where === 'new' && <><label>Name<input value={name} placeholder="try" maxLength={40} spellCheck="false" onChange={(e) => choose({ name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '') })} /></label>
           <label>Size, if new<select value={size} onChange={(e) => choose({ size: e.target.value })}>{SIZES.map((s) => <option key={s}>{s}</option>)}</select></label></>}
         <span className="dim">Keys: <kbd>/</kbd> goes to the box, <kbd>1</kbd> to <kbd>9</kbd> start what is pinned.</span>
       </div>
@@ -236,11 +249,11 @@ export default function Desk({ probe }) {
           </div>}
         </div>
         <div data-testid="desk-screens">
-          {far?.state === 'ok' && <><h3>On {node}’s own desktop</h3>
+          {far?.state === 'ok' && <><h3>Windows on the desktop of {node}</h3>
             <article aria-label={`Desktop of ${node}`}><ul>{far.windows?.map((w) => <li key={w.id} className={w.active ? 'active' : ''}><button type="button" className="title" title="To the front, on that screen" onClick={() => act({ do: 'window', node, action: 'front', id: w.id })}>{w.title}{w.hidden && ' (hidden)'}</button>
               <span className="tools">{[['back', 'Back'], ['hide', 'Hide'], ['zoom', w.zoomed ? 'Shrink' : 'Zoom'], ['close', 'Close']].map(([a, label]) => (
                 <button key={a} type="button" className="small" aria-label={`${label}: ${w.title} on ${node}`} onClick={() => act({ do: 'window', node, action: a, id: w.id })}>{label}</button>))}</span></li>)}
-              {!far.windows?.length && <li className="dim">{far.desktop ? 'No window is open there.' : 'Nobody is logged in at its screen. You can still show its programs here.'}</li>}</ul></article></>}
+              {!far.windows?.length && <li className="dim">{far.desktop ? 'No window is open there.' : 'Nobody is logged in at its screen. You can still open its programs here.'}</li>}</ul></article></>}
           <div className="row"><h3>Open screens{node && ' here'}</h3>
             {screens.length > 1 && <button type="button" className="small" onClick={() => act({ do: 'screen', action: 'next' })}>Next screen</button>}
             {screens.length > 0 && <button type="button" className="small" onClick={() => { if (window.confirm('Close all 25.3.0 screens? Programs with unsaved work ask you first.')) act({ do: 'tool', tool: 'stopall' }); }}>Close all</button>}</div>

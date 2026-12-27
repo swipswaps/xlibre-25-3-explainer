@@ -399,6 +399,8 @@ class Control:
         if not words:
             raise Refused("no command")
         label, where = os.path.basename(words[0]), str(want.get("where", ""))
+        if act == "run" and (where == "desktop" or where.startswith("@")):
+            return self.across(name, where[1:] if where.startswith("@") else "here", words)
         if act == "setting" or where == "theirs":
             return self.jobs.start(f"{label} on {name}", [XLAB, "node", "run", name, *words])
         if where == "text":
@@ -406,6 +408,12 @@ class Control:
         if not NAME.fullmatch(where):
             raise Refused("a screen's name has lower-case letters, digits or dashes")
         return self.jobs.start(f"{label} from {name} on {where}", [XLAB, "node", "show", name, where, *words], size)
+
+    def across(self, source, to, words):
+        """Run on one node, open the window on the desktop of another. The job lasts as long as the window."""
+        to = "here" if to == "here" else self.far.node(to)["name"]
+        named = {"here": "this desktop"}
+        return self.jobs.start(f"{os.path.basename(words[0])}, {named.get(source, source)} → {named.get(to, to)}", [XLAB, "node", "open", source, to, *words])
 
     def launch(self, row):
         """Start a menu entry on your desktop, the way the menu does."""
@@ -417,6 +425,8 @@ class Control:
         if where == "desktop":
             row = next((p for p in self.menus()["programs"] if p["command"] == command), None)
             return self.jobs.start(f"{label} on your desktop", self.launch(row) if row else words, detached=True)
+        if where.startswith("@"):
+            return self.across("here", where[1:], words)
         if where == "terminal":
             return self.jobs.start(f"{label} in a terminal", [XLAB, "sixel", *words])
         if not NAME.fullmatch(where):

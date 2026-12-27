@@ -48,7 +48,10 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node list                        can each be reached?
   scripts/xlab.sh node signin NAME                 set up ssh keys, once
   scripts/xlab.sh node run NAME PROGRAM            on that node's own desktop
-  scripts/xlab.sh node show NAME SCREEN PROGRAM    runs there, shows here
+  scripts/xlab.sh node open FROM TO PROGRAM        runs on FROM, its window opens
+                                                   on TO. "here" is this computer
+  scripts/xlab.sh node show NAME SCREEN PROGRAM    runs there, shows in a 25.3.0
+                                                   screen here
   scripts/xlab.sh node text NAME COMMAND           prints what it says
   scripts/xlab.sh node setup NAME                  put this project there too
   scripts/xlab.sh node help                        everything else

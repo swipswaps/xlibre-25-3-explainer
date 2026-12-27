@@ -192,10 +192,10 @@ def programs(files=False, left_out=None, settings=None):
         if "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
-        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command), str(path))
+        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command), str(path), entry.get("Terminal", "false").lower() == "true")
     first = {}  # two entries may start the same program
-    for _, name, command, path in sorted(found.values()):
-        first.setdefault(command, {"name": name, "command": command, **({"file": path} if files else {})})
+    for _, name, command, path, terminal in sorted(found.values()):
+        first.setdefault(command, {"name": name, "command": command, **({"file": path, "terminal": terminal} if files else {})})
     return list(first.values())
 
 

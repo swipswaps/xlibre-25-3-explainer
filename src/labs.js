@@ -335,6 +335,9 @@ export const duration = (seconds) => {
 export function deskCommand(want, tool) {
   const { command = '', screen = '' } = want;
   if (want.do === 'control') return `${tool} control`;
+  // FROM runs it, TO shows it: "desktop" is the desktop of this computer, "@name" that of another node.
+  const to = want.do !== 'run' ? '' : /^@/.test(want.where) ? want.where.slice(1) : want.node && want.where === 'desktop' ? 'here' : '';
+  if (to) return `${tool} node open ${want.node || 'here'} ${to} ${command}`;
   if (want.node && want.do !== 'window') return `${tool} node ${{ theirs: 'run', text: 'text' }[want.where] || (want.do === 'run' ? 'show' : 'run')} ${want.node} ${want.do === 'run' && !['theirs', 'text'].includes(want.where) ? `${want.where} ` : ''}${command}`;
   if (want.do === 'setting') return command;
   if (want.do === 'open') return `${tool} open ${quote(want.file)}`;

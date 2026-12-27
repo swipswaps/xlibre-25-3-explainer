@@ -2,6 +2,7 @@
 """List and arrange the program windows on one display.
 
   DISPLAY=:90 XAUTHORITY=FILE windows.py list               one JSON list, the front window first
+  DISPLAY=:90 XAUTHORITY=FILE windows.py hosts              the same, with the computer that each window runs on
   DISPLAY=:90 XAUTHORITY=FILE windows.py watch [END]        the same, and again after every change; only titles with this END
   DISPLAY=:90 XAUTHORITY=FILE windows.py ACTION ID...       ACTION: front, back, hide, zoom, close
 
@@ -70,6 +71,10 @@ class Desk:
                          "hidden": hidden in state, "zoomed": tall in state and wide in state})
         return rows
 
+    def hosts(self):
+        """The same windows, and the name of the computer that each one says it runs on."""
+        return [{**row, "host": (self.prop(int(row["id"], 16), "WM_CLIENT_MACHINE") or b"").decode(errors="replace")} for row in self.list()]
+
     def watch(self, end):
         """The X server announces each change of a window list, title or state, so this sleeps in between."""
         ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # end with the helper. Ref: man 2 PR_SET_PDEATHSIG
@@ -124,6 +129,8 @@ ACTIONS = ("front", "back", "hide", "zoom", "close")
 if __name__ == "__main__":
     if sys.argv[1:] == ["list"]:
         print(json.dumps(Desk().list()))
+    elif sys.argv[1:] == ["hosts"]:
+        print(json.dumps(Desk().hosts()))
     elif sys.argv[1:2] == ["watch"] and len(sys.argv) < 4:
         Desk().watch("".join(sys.argv[2:]))
     elif len(sys.argv) > 2 and sys.argv[1] in ACTIONS:

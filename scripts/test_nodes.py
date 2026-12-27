@@ -57,7 +57,18 @@ def main(folder):
 
     lists = json.loads(nodes.ask(far, every, "menus"))
     same("its programs", [p["command"] for p in lists["programs"]], ["true --x"])
-    same("not installed there", "not installed there: nope-x" in refused(nodes.ask, far, every, "check", "nope-x"), True)
+    same("not installed there", "not installed there: nope-x" in refused(nodes.ask, far, every, "plan", "nope-x"), True)
+    how = nodes.plan("ws24", every, ["true", "a b"])
+    same("how to start it there", (how["words"], how["note"]), (["true", "a b"], ""))
+    import node_agent
+    with open("/proc/self/comm") as f:
+        node_agent.ALONE["true"] = (f.read().strip(),)
+    same("a copy is open already", node_agent.plan(["true"])["words"][1], f"--user-data-dir={work}/.local/share/xlab/far-true")
+    key = work / "key"
+    key.write_bytes(b"".join(len(p).to_bytes(2, "big") * (i > 0) + p for i, p in enumerate([b"\xff\xff", b"", b"5", b"MIT-MAGIC-COOKIE-1", b"\x01\xab"])))
+    same("the key of a display", [node_agent.key_of(key, n) for n in ("5", "6")], ["01ab", ""])
+    same("both ends here", "both are this computer" in refused(nodes.open_window, "me", "here", every, ["true"]), True)
+    same("here is taken", "always means this computer" in refused(nodes.parse, "here=192.0.2.9"), True)
     words = ["printf", "%s|", "a b", "$(touch bad)", ";", "touch bad", "'"]
     out = subprocess.run(["bash", "-c", nodes.there(words)], stdout=subprocess.PIPE, cwd=work, text=True, check=True).stdout
     same("words stay words", (out, (work / "bad").exists()), ("a b|$(touch bad)|;|touch bad|'|", False))

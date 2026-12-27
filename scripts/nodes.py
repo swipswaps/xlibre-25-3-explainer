@@ -7,6 +7,7 @@
   node signin NAME                            set up ssh keys for a node, once. Asks you in this terminal
   node apps NAME                              its programs and settings
   node run NAME COMMAND ...                   start it on that node's own desktop
+  node open FROM TO COMMAND ...               run it on FROM, open its window on the desktop of TO. "here" is this computer
   node show NAME SCREEN COMMAND ...           run it there, show it here in a 25.3.0 screen
   node text NAME COMMAND ...                  run it there, print here what it says
   node window NAME front|back|hide|zoom|close ID
@@ -19,15 +20,20 @@ Ideas from Detour, an ssh client: one list of nodes, jump hosts, and a changed s
 anything is sent. No code was taken from it. Ref: https://github.com/INotSleep/Detour (license: AGPL-3.0)
 Ref: https://man.openbsd.org/ssh and https://man.openbsd.org/ssh_config
 """
+import contextlib
 import json
 import os
 import pathlib
 import re
 import shlex
 import shutil
+import signal
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 XLAB = str(HERE / "xlab.sh")
@@ -65,6 +71,8 @@ def save(nodes):
 def parse(spec):
     """Strict on purpose: a name or address that starts with a dash would be an option for ssh."""
     m = SPEC.fullmatch(spec)
+    if m and m["name"].lower() == "here":
+        raise Problem("here always means this computer, so choose another name")
     if not m or int(m["port"] or 22) > 65535:
         raise Problem(f"not a node: {spec}. It looks like ws24=10.0.0.24 or ws24=me@10.0.0.24:22,via=gateway")
     return {k: v for k, v in m.groupdict().items() if v}
@@ -100,10 +108,10 @@ def route(node, nodes):
     return out
 
 
-def ssh(node, nodes, *more, share=True):
+def ssh(node, nodes, *more, share=True, patience=2):
     """Never asks, never accepts an unknown or changed server key. One connection serves many calls for a minute."""
     out = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10",
-           "-o", "ServerAliveCountMax=2", "-o", "ControlPath=" + (f"{RUN}/ssh-%C" if share else "none")]
+           "-o", f"ServerAliveCountMax={patience}", "-o", "ControlPath=" + (f"{RUN}/ssh-%C" if share else "none")]
     if share:
         out += ["-o", "ControlMaster=auto", "-o", "ControlPersist=60"]
     return out + route(node, nodes) + list(more) + [target(node)]
@@ -228,14 +236,146 @@ def there(words):
     return shlex.join(words)
 
 
+def with_window(words):
+    """For sh: start a program whose window travels. A message bus of its own keeps it from handing over to a copy that
+    is open on the desktop there. Launchers such as "code" end at once, so wait for what they started: its mark is found
+    in its environment. Pictures are drawn by the processor, because the graphics card is in the other computer."""
+    env = ["env", "-u", "WAYLAND_DISPLAY", "-u", "SESSION_MANAGER", "XDG_SESSION_TYPE=x11", "GDK_BACKEND=x11", "QT_QPA_PLATFORM=xcb", "ELECTRON_OZONE_PLATFORM_HINT=x11",
+           "NO_AT_BRIDGE=1", "GTK_A11Y=none", "LIBGL_ALWAYS_SOFTWARE=1", "GSK_RENDERER=cairo"]
+    stay = 'XLAB_FAR=$0 "$@"; code=$?; while grep -qsa "XLAB_FAR=$0" /proc/[0-9]*/environ; do sleep 2; done; exit $code'
+    run = there([*env, "sh", "-c", stay, os.urandom(8).hex(), *words])
+    return f"if command -v dbus-run-session >/dev/null; then exec dbus-run-session -- {run}; else exec {run}; fi"
+
+
 def show_here(node, nodes, screen, words):
     """The program runs there and draws on a 25.3.0 screen here, through ssh. Trusted forwarding (-Y) lets it see that
-    whole screen: a screen of its own, not your desktop. A message bus of its own keeps it from handing over to a copy
-    that is open there. Ref: https://man.openbsd.org/ssh#Y"""
-    env = ["env", "GDK_BACKEND=x11", "QT_QPA_PLATFORM=xcb", "NO_AT_BRIDGE=1", "LIBGL_ALWAYS_SOFTWARE=1", "XDG_SESSION_TYPE=x11"]
-    line = "if command -v dbus-run-session >/dev/null; then exec dbus-run-session -- " + there(env + words) + "; else exec " + there(env + words) + "; fi"
+    whole screen: a screen of its own, not your desktop. Ref: https://man.openbsd.org/ssh#Y"""
     # The display's key goes with it, so this connection is not shared.
-    return [XLAB, "run", screen, *ssh(node, nodes, "-Y", "-C", "-o", "ExitOnForwardFailure=yes", share=False), there(["sh", "-c", line])]
+    return [XLAB, "run", screen, *ssh(node, nodes, "-Y", "-C", "-o", "ExitOnForwardFailure=yes", share=False), there(["sh", "-c", with_window(words)])]
+
+
+def is_local(name, nodes):
+    return name.lower() == "here" or is_here(find(name, nodes))
+
+
+def plan(name, nodes, words):
+    """How FROM must start it. The same code answers here and there."""
+    import node_agent
+    if is_local(name, nodes):
+        try:
+            return node_agent.plan(words)
+        except SystemExit as exc:
+            raise Problem(str(exc).replace("installed there", "installed here")) from None
+    out = json.loads(ask(find(name, nodes), nodes, "plan", *words))
+    if not out["xauth"]:
+        raise Problem(f"{name} needs xauth to send its windows: sudo dnf install xauth")
+    return out
+
+
+@contextlib.contextmanager
+def desktop_of(name, nodes):
+    """The environment for a window on the desktop of TO. For another node, its X socket is brought here through ssh and
+    looks like a display on this computer. So FROM and TO need no keys for each other: everything goes through here.
+    It arrives as a network display, as with ssh -X, because programs then do not try to share memory or a graphics card.
+    Ref: https://man.openbsd.org/ssh#L"""
+    import node_agent
+    if is_local(name, nodes):
+        env = {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY") if os.environ.get(k)} if os.environ.get("DISPLAY") else node_agent.desktop()
+        if not env:
+            raise Problem("you are not logged in at the screen of this computer, so no window can open on it")
+        yield {k: env[k] for k in ("DISPLAY", "XAUTHORITY") if k in env}
+        return
+    node = find(name, nodes)
+    screen = json.loads(ask(node, nodes, "screen"))
+    with tempfile.TemporaryDirectory(prefix="to-", dir=RUN) as folder:
+        for number in range(100, 200):
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", 6000 + number))
+                    break
+                except OSError:
+                    continue
+        else:
+            raise Problem("too many windows are open on other nodes")
+        key, note = pathlib.Path(folder, "key"), pathlib.Path(folder, "note")
+
+        def field(b):
+            return struct.pack(">H", len(b)) + b
+        rows = [struct.pack(">H", family) + field(host) + field(str(number).encode()) + field(b"MIT-MAGIC-COOKIE-1") + field(bytes.fromhex(screen["key"]))
+                for family, host in ((256, socket.gethostname().encode()), (0xFFFF, b""))]  # this computer by name, and any
+        with os.fdopen(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
+            f.write(b"".join(rows))
+        argv = ssh(node, nodes, "-N", "-T", "-C", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{6000 + number}:/tmp/.X11-unix/X{screen['number']}", share=False, patience=6)
+        with open(note, "wb") as err:
+            tunnel = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stderr=err, env=quiet_env())
+        try:
+            for _ in range(100):
+                with socket.socket() as s:
+                    if s.connect_ex(("127.0.0.1", 6000 + number)) == 0:
+                        break
+                if tunnel.poll() is not None:
+                    raise Problem(f"{name}: {why(note.read_text(errors='replace'))[1]}")
+                time.sleep(0.1)
+            yield {"DISPLAY": f"localhost:{number}", "XAUTHORITY": str(key)}
+        finally:
+            tunnel.terminate()
+            tunnel.wait()
+
+
+def on_screen(env):
+    done = subprocess.run([sys.executable, str(HERE / "windows.py"), "hosts"], env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=False)
+    if done.returncode:
+        raise Problem("the desktop did not accept a window: " + done.stdout.decode(errors="replace").strip()[-200:])
+    return json.loads(done.stdout)
+
+
+def open_window(source, to, nodes, words, limit=90):
+    """Run it on one node, open its window on the desktop of another. Ends when the program does."""
+    label, place = os.path.basename(words[0]), "this desktop" if is_local(to, nodes) else f"the desktop of {to}"
+    if is_local(source, nodes) and is_local(to, nodes):
+        raise Problem("both are this computer; just start the program")
+    how = plan(source, nodes, words)
+    if how["note"]:
+        print(f"[INFO] {how['note']}", flush=True)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with desktop_of(to, nodes) as env, tempfile.TemporaryFile(dir=RUN) as log:
+        before = {w["id"] for w in on_screen(env)}
+        line = with_window(how["words"])
+        argv = ["sh", "-c", line] if is_local(source, nodes) else ssh(find(source, nodes), nodes, "-Y", "-C", "-o", "ExitOnForwardFailure=yes", share=False, patience=6) + [there(["sh", "-c", line])]
+        proc = subprocess.Popen(argv, env={**quiet_env(), **env}, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+
+        def said():
+            size = log.seek(0, 2)
+            log.seek(max(0, size - 4000))
+            return log.read().decode(errors="replace").strip()
+        try:
+            begun, shown = time.monotonic(), None
+            while not shown and proc.poll() is None:
+                if time.monotonic() - begun > limit:
+                    raise Problem(f"{label} opened no window on {place} in {limit} s, so it was ended. {said()[-250:]}")
+                time.sleep(0.7)
+                # A window that names another computer is yours, opened by hand just now.
+                shown = next((w for w in on_screen(env) if w["id"] not in before and w["host"].split(".")[0] in ("", how["host"].split(".")[0])), None)
+            if shown:
+                print(f"[SUCCESS] {label} runs on {'this computer' if is_local(source, nodes) else source}, its window is on {place} after {time.monotonic() - begun:.0f} s: {shown['title']}", flush=True)
+            code = proc.wait()
+            if code == 255 and not is_local(source, nodes):
+                raise Problem(f"{source}: {why(said())[1]}")
+            if not shown:
+                text = said()
+                if "X11 forwarding request failed" in text:
+                    text = f"the ssh server on {source} does not allow windows. Set X11Forwarding yes in /etc/ssh/sshd_config there"
+                raise Problem(f"{label} ended with code {code} and opened no window. {' '.join(text.split())[-250:] or ('' if code else 'It may have handed over to a copy that is open already; close that one first')}".rstrip())
+            try:
+                on_screen(env)
+            except Problem:
+                raise Problem(f"the connection to {place} ended, so the window of {label} closed") from None
+            print(f"[INFO] {label} was closed", flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+    return 0
 
 
 def main(args):
@@ -251,6 +391,13 @@ def main(args):
             raise Problem(f"another node is reached through {gone['name']}, so remove that one first")
         save([n for n in nodes if n is not gone])
         print(f"removed {gone['name']} from the list; its keys and files were not touched")
+    elif op == "open" and len(rest) > 2:
+        nodes = load()
+        there(rest[2:])
+        if not is_local(rest[0], nodes) and rest[0].lower() == rest[1].lower():
+            return main(["run", rest[0], *rest[2:]])
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the key and the connections are tidied up
+        return open_window(rest[0], rest[1], nodes, rest[2:])
     elif op in ("signin", "apps", "run", "show", "text", "window", "terminal", "setup") and rest:
         nodes = load()
         node, rest = find(rest[0], nodes), rest[1:]
@@ -277,9 +424,11 @@ def main(args):
         elif op == "show" and len(rest) > 1:
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", rest[0]):
                 raise Problem("a screen's name has lower-case letters, digits or dashes")
-            ask(node, nodes, "check", *rest[1:2])
+            how = plan(node["name"], nodes, rest[1:])
+            if how["note"]:
+                print(f"[INFO] {how['note']}", flush=True)
             os.environ.update(SSH_ASKPASS_REQUIRE="never", XLAB_LABEL=f"{os.path.basename(rest[1])} from {node['name']}")
-            os.execv(XLAB, show_here(node, nodes, rest[0], rest[1:]))
+            os.execv(XLAB, show_here(node, nodes, rest[0], how["words"]))
         elif op == "text":
             os.environ.update(SSH_ASKPASS_REQUIRE="never")
             os.execvp("ssh", ssh(node, nodes, "-tt" if not sys.stdin.isatty() else "-t", "-o", "LogLevel=ERROR") + [there(rest)])

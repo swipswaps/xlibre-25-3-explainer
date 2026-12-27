@@ -5,12 +5,15 @@ Operations, chosen by nodes.py:
   watch                  one JSON line at once and after every change: windows, load, memory, disk, menus
   menus                  programs and settings, with pictures
   start COMMAND...       on the desktop of the person who is logged in there, which must be you
+  plan COMMAND...        how to start it so that its window can open on another node
+  screen                 the display of that desktop and its key, so that a window from another node can open on it
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
 import glob
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -28,6 +31,12 @@ DESKTOPS = ("xfce4-session", "xfwm4", "xfdesktop", "gnome-session-b", "gnome-she
             "cinnamon-sessio", "lxqt-session", "lxsession", "openbox", "i3")
 KEEP = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_SESSION_TYPE",
         "DESKTOP_SESSION", "SESSION_MANAGER", "LANG", "PATH", "HOME", "USER", "SHELL", "GTK_MODULES", "QT_QPA_PLATFORMTHEME")
+
+
+# Programs that hand over to a copy that is open already, and how each one is told to use a profile of its own.
+ALONE = {"firefox": ("firefox", "firefox-bin"), "code": ("code",), "code-insiders": ("code-insiders",), "codium": ("codium",), "chromium-browser": ("chromium-browse", "chromium"),
+         "chromium": ("chromium-browse", "chromium"), "google-chrome": ("chrome",), "google-chrome-stable": ("chrome",), "brave-browser": ("brave",), "vivaldi-stable": ("vivaldi-bin",), "microsoft-edge": ("msedge",)}
+TERMINALS = (["xfce4-terminal", "--disable-server", "-x"], ["konsole", "-e"], ["kitty"], ["alacritty", "-e"], ["xterm", "-e"], ["wezterm", "start", "--"])
 
 
 def desktop():
@@ -98,6 +107,72 @@ def watch():
                 threading.Thread(target=lambda c=child: [tell(windows=json.loads(line)) for line in c.stdout], daemon=True).start()
         tell(health=health(), menus=menus.stamp(), desktop=display or "", **({} if display else {"windows": []}))
         time.sleep(20)
+
+
+def mine(names):
+    """Does a program with one of these names run as you?"""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() in names and os.stat(f"/proc/{pid}").st_uid == os.getuid():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def plan(words):
+    """The command that makes a window of its own: with a terminal around it if it needs one, and with a profile of its
+    own if a copy is open already, because it would hand over to that copy and no window would come."""
+    note, base = "", os.path.basename(words[0])
+    if not shutil.which(words[0]):
+        raise SystemExit(f"not installed there: {words[0]}")
+    if mine(ALONE.get(base, ())):
+        folder = os.path.expanduser(f"~/.local/share/xlab/far-{base}")
+        os.makedirs(folder, exist_ok=True)
+        words = [words[0], *(["--profile", folder] if base == "firefox" else [f"--user-data-dir={folder}"]), *words[1:]]
+        note = f"{base} is open there already, so this one gets a profile of its own, without your settings"
+    for row in menus.read(icons=False)["programs"]:
+        if row.get("terminal") and shlex.split(row["command"])[0] == base:
+            around = next((t for t in TERMINALS if shutil.which(t[0])), None)
+            if not around:
+                raise SystemExit(f"{base} needs a terminal, and none that this project knows is installed there")
+            words = [*around, *words]
+            break
+    return {"words": words, "note": note, "xauth": bool(shutil.which("xauth")), "host": socket.gethostname()}
+
+
+def key_of(file, number):
+    """The key of a display from an Xauthority file. Ref: https://www.x.org/releases/current/doc/man/man3/Xau.3.xhtml"""
+    try:
+        with open(file, "rb") as f:
+            data = f.read()
+    except OSError:
+        return ""
+    found, at = "", 0
+    while at + 2 <= len(data):
+        family, at, parts = int.from_bytes(data[at:at + 2], "big"), at + 2, []
+        for _ in range(4):
+            size = int.from_bytes(data[at:at + 2], "big")
+            parts.append(data[at + 2:at + 2 + size])
+            at += 2 + size
+        address, shown, kind, key = parts
+        if kind == b"MIT-MAGIC-COOKIE-1" and shown in (b"", number.encode()) and (family == 0xFFFF or family == 256 and address == socket.gethostname().encode()):
+            found = key.hex()
+    return found
+
+
+def screen():
+    env = desktop()
+    if not env:
+        raise SystemExit("nobody is logged in at that node's screen as you, so no window can open there")
+    number = re.search(r":(\d+)(\.\d+)?$", env["DISPLAY"])
+    if not number or not os.path.exists(f"/tmp/.X11-unix/X{number[1]}"):
+        raise SystemExit(f"its display {env['DISPLAY']} has no socket in /tmp/.X11-unix there")
+    key = key_of(env.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority"), number[1])
+    if not key:  # without one, every user of the computer that you control this from could reach that desktop
+        raise SystemExit("its display has no key, so opening windows from other nodes on it would not be safe")
+    return {"number": number[1], "key": key}
 
 
 def start(words):
@@ -174,12 +249,10 @@ def main(op, rest):
         start([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])
     elif op == "setup" and len(rest) == 2:
         setup(*rest)
-    elif op == "check" and len(rest) == 1:  # can it run and draw here through ssh?
-        if not shutil.which(rest[0]):
-            raise SystemExit(f"not installed there: {rest[0]}")
-        if not shutil.which("xauth"):
-            raise SystemExit("it needs xauth to send its windows to you: sudo dnf install xauth")
-        print("fine")
+    elif op == "plan" and rest:
+        print(json.dumps(plan([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])))
+    elif op == "screen" and not rest:
+        print(json.dumps(screen()))
     elif op == "window" and len(rest) == 2 and rest[0] in windows.ACTIONS:
         env = desktop()
         if not env:

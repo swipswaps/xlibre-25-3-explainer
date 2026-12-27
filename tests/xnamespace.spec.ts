@@ -187,7 +187,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   expect(page.url()).not.toContain('control');
   await page.getByRole('button', { name: 'Pin Calculator' }).click();
   await page.keyboard.press('1');
-  await page.getByLabel('Open programs on').selectOption('work');
+  await page.getByRole('combobox', { name: /^Screen/ }).selectOption('work');
   await page.keyboard.press('Escape');
   await page.locator('h1').click();
   await page.keyboard.press('/');
@@ -213,19 +213,29 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.getByRole('button', { name: 'Set up sign-in' }).click();
   await nodes.getByRole('button', { name: /^attic/ }).click();
   await expect(page.getByTestId('desk-far')).toContainText('memory 40 %');
+  // From attic to this desktop, to its own, to a screen here. Then from here to attic.
+  const places = page.getByTestId('desk-places');
+  await expect(page.getByTestId('desk-route')).toContainText('run on attic and open on the desktop of home');
+  await expect(places.getByRole('button', { name: 'shed' })).toBeDisabled();
   await page.getByRole('button', { name: 'Far program', exact: true }).click();
-  await page.getByLabel('Open programs on').selectOption('new');
+  await places.getByRole('button', { name: 'attic' }).click();
+  await page.getByRole('button', { name: 'Far program', exact: true }).click();
+  await places.getByRole('button', { name: '25.3.0 screen here' }).click();
   await page.getByRole('button', { name: 'Pin Far program' }).click();
   await box.fill('far program');
   await box.press('Enter');
   await page.getByRole('button', { name: 'Close: far notes on attic' }).click();
   await nodes.getByRole('button', { name: /^home/ }).click();
-  await expect(page.getByTestId('desk-pins')).toContainText('Far program on attic');
+  await expect(page.getByTestId('desk-pins')).toContainText('Far program from attic');
+  await places.getByRole('button', { name: 'attic' }).click();
+  await page.getByRole('button', { name: 'Kate', exact: true }).click();
   await page.getByTestId('desk-pins').getByRole('button', { name: /Far program/ }).click();
   await expect.poll(() => asked).toEqual([{ do: 'run', command: 'xcalc', where: 'try', size: '1100x700' }, { do: 'run', command: 'kate a.txt', where: 'work' }, { do: 'setting', command: 'mouse-settings' },
     { do: 'go', screen: 'work', id: '0x1' }, { do: 'go', screen: 'work', id: '0x2' }, { do: 'window', screen: 'work', action: 'hide', id: '0x1' }, { do: 'screen', action: 'front', screen: 'work' },
     { do: 'stopjob', id: 1 }, { do: 'tool', tool: 'compare', command: 'kate -b' }, { do: 'signin', node: 'shed' },
-    { do: 'run', node: 'attic', command: 'farp', where: 'theirs' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' }, { do: 'run', node: 'attic', command: 'farp', where: 'theirs' }]);
+    { do: 'run', node: 'attic', command: 'farp', where: 'desktop' }, { do: 'run', node: 'attic', command: 'farp', where: 'theirs' },
+    { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' },
+    { do: 'run', command: 'kate -b', where: '@attic' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }]);
   on = false;
   await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands', { timeout: 8000 });
   await expect(page.getByTestId('desk-pins')).toContainText('Calculator'); // pins stay

@@ -54,9 +54,11 @@ def stamp():
     return hashlib.sha256(repr(out).encode()).hexdigest()[:12]
 
 
-def read():
+def read(icons=True):
     settings = []
     lists = {"programs": host_probe.programs(files=True, settings=settings), "settings": settings}
+    if not icons:
+        return lists
     folders = [d / "icons" for d in data_dirs()]
     themes = [f / "hicolor" for f in folders] + [d / "pixmaps" for d in data_dirs()]
     themes += [t for f in folders if f.is_dir() for t in sorted(f.iterdir()) if t.name not in ("hicolor", "default") and t.is_dir()]

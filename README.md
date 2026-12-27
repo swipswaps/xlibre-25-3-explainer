@@ -68,14 +68,28 @@ scripts/xlab.sh control nodes desk=10.0.0.2 attic=me@10.0.0.3 shed=10.0.0.4,via=
 ```
 
 Choose a node at the top of the desk, and everything below is about that computer: its programs, its settings, the windows
-on its screen, its load, memory and disk. A program there can open **on that node's own desktop**, **here in a 25.3.0
-screen**, or show only **what it prints**. "Put this desk there" installs this project on a node, so that you can manage
-all nodes from any of them.
+on its screen, its load, memory and disk. The second row says where the window opens. Each end can be any node:
+
+| Runs on | Window opens on | Without the page |
+| --- | --- | --- |
+| another node | this desktop | `scripts/xlab.sh node open attic here kate` |
+| this computer | the desktop of another node | `scripts/xlab.sh node open here attic kate` |
+| another node | the desktop of a third one | `scripts/xlab.sh node open attic shed kate` |
+| another node | its own desktop | `scripts/xlab.sh node run attic kate` |
+| another node | a 25.3.0 screen here | `scripts/xlab.sh node show attic try kate` |
+| another node | nowhere: what it prints is shown here | `scripts/xlab.sh node text attic df -h` |
+
+"Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
 - "Set up sign-in" opens a terminal in which ssh itself asks you. No password passes through the page.
 - An unknown server key is never accepted silently. If the key of a node changes, nothing is sent and the desk says so.
 - A node needs an ssh server and Python 3. To show its windows here it also needs `xauth`. Your list is in `~/.config/xlab/nodes.json`, not in this repository.
+- Between two other nodes, everything goes through the computer that you sit at, so they need no keys for each other.
+- A window needs its connection. It closes when the network drops for a minute or a computer in between sleeps, so save first.
+- A window that is open already cannot move to another node. X11 has no way to do that; close the program and open it there.
+- A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
+- Sound stays on the node that runs the program, and pictures are drawn without a graphics card, so video is slow.
 - Whoever controls the desk can start programs on every node that you have signed in to.
 
 The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything.
@@ -105,7 +119,7 @@ As of 2026-12-27.
 - `compare` opens a failed program on your own X server too, and says whether 25.3.0 can be the cause.
 - `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany, FeatherPad
   and LibreOffice Writer. All ten passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
-- The desk manages other nodes too. Tested between two Fedora 43 containers: sign-in, programs, windows, a changed server key.
+- The desk manages other nodes too, and a window can open on any node from any node. Tested between three Fedora 43 computers in containers, in every direction.
 - The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
@@ -141,6 +155,7 @@ As of 2026-12-27.
 | 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
 | 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
 | 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
+| 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
 
 Five rules came out of the mistakes on the way:
 

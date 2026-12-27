@@ -96,6 +96,7 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.deepEqual(L.deskFind('~/a b.txt', things).at(-1).want, { do: 'open', file: '~/a b.txt' });
   const far = (where, more) => L.deskCommand({ do: 'run', node: 'ws24', where, command: 'kate a', ...more }, 'x');
   assert.deepEqual([far('theirs'), far('text'), far('try'), far('', { do: 'setting' })], ['x node run ws24 kate a', 'x node text ws24 kate a', 'x node show ws24 try kate a', 'x node run ws24 kate a']);
+  assert.deepEqual([far('desktop'), far('@Dark'), far('@ws24', { node: '' })], ['x node open ws24 here kate a', 'x node open ws24 Dark kate a', 'x node open here ws24 kate a']);
   assert.deepEqual(L.deskFind('/a b', [], 'ws24')[0].want, { do: 'run', node: 'ws24', command: "xdg-open '/a b'" });
   assert.deepEqual([90, 7300, 200000].map(L.duration), ['1 minute', '2 hours', '2 days']);
   for (const [tool, one] of L.DESK_TOOLS) assert.doesNotMatch(L.deskCommand({ do: 'tool', tool, ...(one && { command: 'kate' }) }, 'x'), /undefined/);
