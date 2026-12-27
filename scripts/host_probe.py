@@ -149,7 +149,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "TerminalEmulator", "WebBrowser")
 
 
-def programs(files=False):
+def programs(files=False, left_out=None):
     """Graphical programs in this computer's menus.
 
     Ref: https://specifications.freedesktop.org/desktop-entry-spec/latest/
@@ -165,18 +165,16 @@ def programs(files=False):
             ini.read_string(path.read_text(errors="replace"))
             entry = ini["Desktop Entry"]
             words = [w for w in shlex.split(entry.get("Exec", "")) if not w.startswith("%")]
+            why = why_not(entry, words)
         except (OSError, KeyError, ValueError, configparser.Error):
             continue
-        # Settings, log-out and panel entries act on your own desktop. They mean nothing in another window.
-        if "Settings" in entry.get("Categories", "") or entry.get("OnlyShowIn"):
+        if why:
+            if left_out is not None and why != "hidden":  # hidden entries are not in your menus either
+                left_out.append((why, entry.get("Name", path.stem), shlex.join(words)))
             continue
-        hidden = any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden", "Terminal"))
+        if path.name in found:
+            continue
         # Large programs start slowly and often hand over to an open copy, so they are not the first choice.
-        # Flatpak and env wrappers are left out: they have not been tested with xlab.sh.
-        if hidden or entry.get("Type") != "Application" or not words or words[0] in ("env", "flatpak", "sh", "bash"):
-            continue
-        if not shutil.which(words[0]) or path.name in found:
-            continue
         kinds = entry.get("Categories", "").split(";")
         rank = next((i for i, k in enumerate(KINDS) if k in kinds), len(KINDS))
         if {"Development", "IDE", "Office", "3DGraphics"} & set(kinds):
@@ -189,6 +187,22 @@ def programs(files=False):
     for _, name, command, path in sorted(found.values()):
         first.setdefault(command, {"name": name, "command": command, **({"file": path} if files else {})})
     return list(first.values())
+
+
+def why_not(entry, words):
+    """Why a menu entry is not in the list, or an empty text."""
+    if any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden")) or entry.get("Type") != "Application" or not words:
+        return "hidden"
+    # Settings, log-out and panel entries act on your own desktop. They mean nothing in another window.
+    if "Settings" in entry.get("Categories", "") or entry.get("OnlyShowIn"):
+        return "controls your own desktop"
+    if entry.get("Terminal", "false").lower() == "true":
+        return "runs in a terminal"
+    if words[0] in ("env", "flatpak", "sh", "bash"):
+        return f"started through {words[0]}, which xlab.sh has not been tested with"
+    if not shutil.which(words[0]):
+        return "not installed"
+    return ""
 
 
 def label(command):
@@ -262,6 +276,13 @@ def save(target, result):
 def main():
     if sys.argv[1:2] == ["--for"]:
         print("\n".join(shlex.split(program_for(sys.argv[2]))))  # one word per line
+        return
+    if sys.argv[1:] == ["--left-out"]:
+        left = []
+        programs(left_out=left)
+        for why in sorted({w for w, _, _ in left}):
+            print(f"Not in the list, {why}:")
+            print("\n".join(f"  {name}: {command}" for w, name, command in sorted(set(left)) if w == why))
         return
     if sys.argv[1:] in (["--programs"], ["--untested"]):
         tested = {t["program"] for t in probe_xlab()["tests"]} if sys.argv[1] == "--untested" else ()

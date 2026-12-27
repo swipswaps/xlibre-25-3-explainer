@@ -17,7 +17,9 @@
 #   xlab.sh copy-out [NAME]            give your desktop the text that you copied in a window
 #   xlab.sh list                       show the open windows
 #   xlab.sh check NAME OTHER           show that OTHER cannot reach NAME
-#   xlab.sh stop [NAME]                close one window, or all of them
+#   xlab.sh stop [NAME]                close one window, or all of them. Programs may ask to save first;
+#                                      stop --now does not wait for that
+#   xlab.sh leftovers                  check that gparted has undone its temporary changes to your system
 #   xlab.sh build                      build the servers (the other commands do it when needed)
 #
 # NEEDS: docker and python3. X tools and a SIXEL terminal are in the container.
@@ -374,7 +376,7 @@ start_program() { # name, program
   start_window "$name" || return 2
   before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
-  local limit="${LIMIT:-60}" tell=15 asked="" admin=0 typed=0; WHY=""; ENDED=0; ADMIN=""
+  local limit="${LIMIT:-60}" tell=15 asked="" admin=0 typed=0; WHY=""; ENDED=0; ADMIN=""; AS_ROOT=""
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
@@ -418,7 +420,7 @@ start_program() { # name, program
     done < <(windows_on "xlab-$name")
     if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
     # Twice in a row, because an administrator rule may let it through without a question.
-    if wants_admin "$name"; then admin=$((admin + 1)); typed="$SECONDS"; else admin=0; fi
+    if wants_admin "$name"; then admin=$((admin + 1)); typed="$SECONDS"; AS_ROOT=1; else admin=0; fi
     if [ "$admin" -eq 2 ]; then
       asked=admin; limit=$((SECONDS + 300)); tell=$((SECONDS + 30))
       event INFO "$label asks for the administrator password, in a box on your desktop. Type it there, or press Cancel. Waiting up to 5 minutes"
@@ -474,24 +476,74 @@ settle() { # name, file, title so far, seconds so far
   echo "$found $since"
 }
 
+# Ask every window to close, and cut off those that do not after PATIENCE half seconds. A program that runs
+# as administrator gets a minute, because it may have to undo what it did to your system first.
+close_windows() { # name, patience, "keep" to leave them open after that
+  local i id ids
+  for i in $(seq 1 "$(($2 + 10))"); do
+    ids="$(windows_in "$1" | cut -d' ' -f1)"; [ -n "$ids" ] || return 0
+    if [ "$i" -eq 9 ] && [ "$2" -gt 8 ]; then say "still open in $1: $(titles "$1" | paste -sd'|'). If it asks something, answer it there within $((($2 - 8) / 2)) s"; fi
+    if [ "$i" -gt "$2" ] && [ -n "${3:-}" ]; then return 1
+    elif [ "$i" -gt "$2" ]; then
+      for id in $ids; do inside "$1" xkill -id "$id" >>"$DIR/tools.log" 2>&1; done
+    # Ask once, or your answer box would be closed as well. In a test nobody answers, so ask again.
+    elif [ "$i" -eq 1 ] || { [ -n "${TESTING:-}" ] && [ $((i % 6)) -eq 1 ]; }; then
+      # shellcheck disable=SC2086
+      DISPLAY=":$(cat "$DIR/$1.display")" XAUTHORITY="$DIR/$1.xauth" python3 "$HERE/scripts/close_windows.py" $ids >>"$DIR/tools.log" 2>&1
+    fi
+    sleep 0.5
+  done
+}
+
 # After a test: wait until the program has ended, so that it does not slow down or disturb the next one.
 # It was started in a session of its own, so this cannot reach anything else.
-finish_program() { # name
+finish_program() { # name, label
   local sid i; sid="$(cat "$DIR/$1.pid")"
   [ -n "$sid" ] && command -v pgrep >/dev/null || return 0
+  if [ -n "${AS_ROOT:-}" ]; then
+    for i in $(seq 1 120); do
+      pgrep -s "$sid" >/dev/null || break
+      if [ "$i" -eq 20 ]; then say "waiting for $2 to undo its changes and end"; fi
+      sleep 0.5
+    done
+    case "$2$ADMIN" in
+      gparted) leftovers ;;
+      *) if pgrep -s "$sid" >/dev/null; then event INFO "part of $2 still runs as administrator, in session $sid"; fi ;;
+    esac
+    return 0
+  fi
   for i in $(seq 1 40); do
     pgrep -s "$sid" >/dev/null || return 0
     if [ "$i" -eq 20 ]; then say "still ending; asking it to stop"; pkill -TERM -s "$sid" 2>>"$DIR/tools.log"; fi
     if [ "$i" -eq 36 ]; then pkill -KILL -s "$sid" 2>>"$DIR/tools.log"; fi
     sleep 0.5
   done
-  event INFO "part of ${2:-the program} still runs as administrator and ends by itself"
+}
+
+# While it runs, gparted keeps your disks from being mounted and switches some device rules off. It undoes
+# both when it ends normally. This only looks. Both also end with a restart, because /run is emptied then.
+# Ref: /usr/bin/gparted, which is a readable script
+leftovers() {
+  local found="" text
+  text="$(pgrep -a -x gpartedbin)"
+  if [ -n "$text" ]; then found=1; event FAILURE "gparted still runs as administrator: process $text"; fi
+  if command -v systemctl >/dev/null; then
+    text="$(systemctl list-unit-files --state=masked-runtime --type=mount --no-legend --no-pager | awk '{ print $1 }' | paste -sd' ')"
+    if [ -n "$text" ]; then found=1; event FAILURE "these disks cannot be mounted until you restart, or run: sudo systemctl --runtime unmask -- $text"; fi
+  fi
+  if [ -d /run/udev/rules.d ]; then
+    text="$(find /run/udev/rules.d -name '*.rules' -size 0 | paste -sd' ')"
+    if [ -n "$text" ]; then found=1; event FAILURE "these device rules are off until you restart, or run: sudo rm $text"; fi
+  fi
+  if [ -z "$found" ]; then event SUCCESS "gparted left nothing behind: no process, blocked disk or switched-off device rule"; fi
+  report
+  [ -z "$found" ]
 }
 
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told log why
+  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why
   # "next" stands for the next 6 untested ones, so that one window can do for all.
   [ "$#" -gt 0 ] || set -- next
   for cmd in "$@"; do
@@ -538,11 +590,7 @@ try_all() { # programs
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
     report
     # Close its windows before the next one.
-    for i in $(seq 1 10); do
-      ids="$(windows_in "$name" | cut -d' ' -f1)"; [ -n "$ids" ] || break
-      for id in $ids; do inside "$name" xkill -id "$id" >>"$DIR/tools.log" 2>&1; done
-      sleep 0.5
-    done
+    close_windows "$name" "$([ -n "$AS_ROOT" ] && echo 120 || echo 8)"
     finish_program "$name" "$label"
   done
   rm -f -- "${shot:?}"
@@ -567,10 +615,16 @@ names() { docker ps --filter "name=^xlab-" --format '{{.Names}}' | cut -c6-; }
 
 list() { local n; for n in $(names); do printf '%s\t:%s\t%s\n' "$n" "$(cat "$DIR/$n.display")" "$(titles "$n" | tr '\n' ' ')"; done; }
 
-stop() { # name, or everything
-  local n p old
+stop() { # name, or everything; --now does not wait for unsaved work
+  local n p old now="${TESTING:-}"
+  if [ "${1:-}" = --now ]; then now=1; shift; fi
   for n in ${1:-$(names)}; do
     p=""; if [ -s "$DIR/$n.program" ]; then p="$(cut -c1-15 "$DIR/$n.program")"; fi
+    # Let programs save first. One that asks a question gets 30 s for your answer; without one it stays.
+    if [ -z "$now" ] && running "$n" && ! close_windows "$n" 60 keep; then
+      event INFO "window $n stays open, so that you do not lose work in: $(titles "$n" | paste -sd'|'). To close it anyway: xlab.sh stop --now $n"
+      continue
+    fi
     # A new name first, so that the old one is free at once.
     old="closing-$n-$$-$EPOCHSECONDS"
     docker rename "xlab-$n" "$old" || old="xlab-$n"
@@ -690,7 +744,7 @@ sixel() {
   return "$rc"
 }
 
-apps() { python3 "$HERE/scripts/host_probe.py" --programs; }
+apps() { python3 "$HERE/scripts/host_probe.py" --programs; say ""; python3 "$HERE/scripts/host_probe.py" --left-out >&2; }
 
 cmd="${1:-help}"; [ "$#" -gt 0 ] && shift
 case "$cmd" in
@@ -710,6 +764,7 @@ case "$cmd" in
   copy-out) carry out "${1:-}" ;;
   _clip) clipboard "$1" ;;
   apps) apps ;;
+  leftovers) leftovers ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" "${2:-}" ;;
   _opened) opened "$1" ;;

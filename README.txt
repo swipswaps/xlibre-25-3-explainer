@@ -141,7 +141,8 @@ A program does not appear in its xlab window
 "Firefox is already running, but is not responding"
   Press OK. Links now open in the browser on your desktop instead. A program
   that was open before this fix needs a restart:
-    scripts/xlab.sh stop      then run it again
+    scripts/xlab.sh stop      then run it again. A program with
+                              unsaved work asks you first; stop --now does not
 
 Signing in from a program in an xlab window
   The sign-in page opens in the browser on your desktop. The clipboards are
@@ -188,6 +189,7 @@ OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
   scripts/xlab.sh             use 25.3.0 with your own programs
+  scripts/close_windows.py    asks windows to close, used by xlab.sh
   scripts/menu_entry.py       menu entries, used by xlab.sh menu
   scripts/program_tests.py    keeps the results of xlab.sh test
   scripts/ship.sh             apply a patch, test it, publish it

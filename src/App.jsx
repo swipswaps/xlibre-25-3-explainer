@@ -476,7 +476,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
         {windows.length > 0 ? <>
           <p className="ok">Running now on XLibre 25.3.0:</p>
           <ul>{windows.map((w) => <li key={w.name}><strong>{w.name}</strong>: {w.title.replaceAll('|', ', ') || 'no program open'} <span className="dim">(display :{w.display})</span>{(w.program || w.title) && <Verdict key={w.program || w.title} name={w.program || w.title} record={record} said={verdicts.find((v) => v.name === (w.program || w.title))} />}</li>)}</ul>
-          <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /></p>
+          <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /> <span className="dim">A program with unsaved work asks you first.</span></p>
         </> : <p className="dim">{online ? 'Nothing is running yet. This page notices within a few seconds when a window opens.' : 'With the backend connected, this page shows what is running.'}</p>}
       </div>
       {tests.length > 0 && <div data-testid="use-tests"><p>Tested on XLibre 25.3.0: {tests.filter((t) => t.status === 'opened').length} of {tests.length} opened. Look at the pictures and say whether they are right.{programs.length > 0 && ` Not tested yet: ${untested} of the ${programs.length} programs in your menus.`}</p>
@@ -498,7 +498,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
           <li>Chrome and others may ask to unlock your login keyring, because each window has its own message bus. Type your login password in that box, or press Cancel to go on without saved passwords.</li>
-          <li>GParted and other system tools ask for the administrator password in a box on your desktop, and a test waits up to 5 minutes for it. They then change your real disks and settings, also from a window here.</li>
+          <li>GParted and other system tools ask for the administrator password in a box on your desktop, and a test waits up to 5 minutes for it. They then change your real disks and settings, also from a window here. After GParted, <code>xlab.sh leftovers</code> checks that it has undone its temporary changes.</li>
           <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
           <li>3D works (OpenGL 4.5) but is drawn by the processor, so Blender, games and video are slow.</li>
