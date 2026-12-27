@@ -27,6 +27,8 @@ Then run `scripts/xlab.sh control`. It opens the page with a control desk that w
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
 
+- **Nodes.** Your other computers, behind the same buttons. See [below](#your-other-computers).
+
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
 command instead.
 
@@ -59,6 +61,26 @@ A test climbs as far as it safely can. Each level proves more than the one befor
 
 Whether a program works *well* is for you to say, on the page.
 
+### Your other computers
+
+```bash
+scripts/xlab.sh control nodes desk=10.0.0.2 attic=me@10.0.0.3 shed=10.0.0.4,via=attic
+```
+
+Choose a node at the top of the desk, and everything below is about that computer: its programs, its settings, the windows
+on its screen, its load, memory and disk. A program there can open **on that node's own desktop**, **here in a 25.3.0
+screen**, or show only **what it prints**. "Put this desk there" installs this project on a node, so that you can manage
+all nodes from any of them.
+
+- It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
+- "Set up sign-in" opens a terminal in which ssh itself asks you. No password passes through the page.
+- An unknown server key is never accepted silently. If the key of a node changes, nothing is sent and the desk says so.
+- A node needs an ssh server and Python 3. To show its windows here it also needs `xauth`. Your list is in `~/.config/xlab/nodes.json`, not in this repository.
+- Whoever controls the desk can start programs on every node that you have signed in to.
+
+The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything.
+No code was taken from it, because its license, the AGPL, would then apply to this whole project.
+
 ### Who may press the buttons
 
 A page cannot start programs, so `scripts/control.py` does it, and only while you want it: `scripts/xlab.sh control stop`
@@ -83,6 +105,7 @@ As of 2026-12-27.
 - `compare` opens a failed program on your own X server too, and says whether 25.3.0 can be the cause.
 - `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany, FeatherPad
   and LibreOffice Writer. All ten passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
+- The desk manages other nodes too. Tested between two Fedora 43 containers: sign-in, programs, windows, a changed server key.
 - The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
@@ -117,6 +140,7 @@ As of 2026-12-27.
 | 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
 | 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
 | 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
+| 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
 
 Five rules came out of the mistakes on the way:
 
@@ -194,6 +218,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
+[detour]: https://github.com/INotSleep/Detour
 [amiwm]: https://github.com/sdomi/amiwm
 [ewmh]: https://specifications.freedesktop.org/wm-spec/latest/
 [amiwmlic]: https://github.com/sdomi/amiwm/blob/master/LICENSE.md

@@ -94,6 +94,10 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.deepEqual(names('man'), ['Task Manager', 'man']);
   assert.deepEqual(L.deskFind(' gimp a.png ', things)[0].want, { do: 'run', command: 'gimp a.png' });
   assert.deepEqual(L.deskFind('~/a b.txt', things).at(-1).want, { do: 'open', file: '~/a b.txt' });
+  const far = (where, more) => L.deskCommand({ do: 'run', node: 'ws24', where, command: 'kate a', ...more }, 'x');
+  assert.deepEqual([far('theirs'), far('text'), far('try'), far('', { do: 'setting' })], ['x node run ws24 kate a', 'x node text ws24 kate a', 'x node show ws24 try kate a', 'x node run ws24 kate a']);
+  assert.deepEqual(L.deskFind('/a b', [], 'ws24')[0].want, { do: 'run', node: 'ws24', command: "xdg-open '/a b'" });
+  assert.deepEqual([90, 7300, 200000].map(L.duration), ['1 minute', '2 hours', '2 days']);
   for (const [tool, one] of L.DESK_TOOLS) assert.doesNotMatch(L.deskCommand({ do: 'tool', tool, ...(one && { command: 'kate' }) }, 'x'), /undefined/);
   assert.equal(L.useCommands('apart', 'kate').split('\n').length, 3);
   const said = [L.verdictNote('kate', 'works'), L.verdictNote('kate', 'has a problem: blank'), L.verdictNote('My app', 'has a problem: it works slowly'), 'kate works'];

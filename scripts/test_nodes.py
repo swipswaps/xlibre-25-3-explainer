@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Tests for scripts/nodes.py. A stand-in for ssh runs the command here, through a shell, as sshd does there.
+
+  python3 scripts/test_nodes.py FOLDER      FOLDER must be empty; everything is written there
+"""
+import json
+import os
+import pathlib
+import shlex
+import subprocess
+import sys
+
+BAD = []
+SSH = """#!/bin/bash
+printf '%s\\n' "$*" >> "$HOME/asked"
+if [ -s "$HOME/fails" ]; then cat "$HOME/fails" >&2; exit 255; fi
+exec bash -c "${@: -1}"
+"""
+
+
+def same(name, got, want):
+    if got != want:
+        BAD.append(f"{name}: got {got!r}, want {want!r}")
+
+
+def main(folder):
+    work = pathlib.Path(folder).resolve()
+    (work / "bin").mkdir()
+    (work / "bin/ssh").write_text(SSH)
+    (work / "bin/ssh").chmod(0o755)
+    (work / "data/applications").mkdir(parents=True)
+    (work / "data/applications/zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My program\nExec=true --x\n")
+    os.environ.update(HOME=str(work), XDG_CONFIG_HOME=str(work / "config"), XDG_RUNTIME_DIR=str(work), XDG_DATA_HOME=str(work / "data"),
+                      XDG_DATA_DIRS=str(work / "none"), PATH=f"{work}/bin:{os.environ['PATH']}")
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import nodes
+
+    def refused(function, *args):
+        try:
+            function(*args)
+        except nodes.Problem as exc:
+            return str(exc)
+        return ""
+
+    same("a node", nodes.parse("ws24=me@10.0.0.24:22,via=gate"), {"name": "ws24", "user": "me", "address": "10.0.0.24", "port": "22", "via": "gate"})
+    for bad in ("x", "x=", "-x=1.2.3.4", "x=-oProxyCommand=id", "x=-l@1.2.3.4", "x=1.2.3.4;id", "x=1.2.3.4 y", "x=1.2.3.4:99999", "x=$(id)", "x=a@b@c"):
+        same(f"refuses {bad}", bool(refused(nodes.parse, bad)), True)
+    every = nodes.add(["gate=192.0.2.1", "ws24=me@192.0.2.24,via=gate", "me=127.0.0.1"])
+    same("the list is private", oct(nodes.FILE.stat().st_mode & 0o777), "0o600")
+    same("the same name replaces", len(nodes.add(["WS24=me@192.0.2.24,via=gate"])), 3)
+    every = nodes.load()
+    same("via must exist", bool(refused(nodes.add, ["a=192.0.2.9,via=nobody"])), True)
+    same("this computer is noticed", [nodes.is_here(n) for n in every], [False, True, False])
+    far = nodes.find("ws24", every)
+    line = nodes.ssh(far, every)
+    same("jumps, never asks, never accepts a key", (line[-3:], "BatchMode=yes" in line, "StrictHostKeyChecking=yes" in line), (["-J", "192.0.2.1", "me@192.0.2.24"], True, True))
+
+    lists = json.loads(nodes.ask(far, every, "menus"))
+    same("its programs", [p["command"] for p in lists["programs"]], ["true --x"])
+    same("not installed there", "not installed there: nope-x" in refused(nodes.ask, far, every, "check", "nope-x"), True)
+    words = ["printf", "%s|", "a b", "$(touch bad)", ";", "touch bad", "'"]
+    out = subprocess.run(["bash", "-c", nodes.there(words)], stdout=subprocess.PIPE, cwd=work, text=True, check=True).stdout
+    same("words stay words", (out, (work / "bad").exists()), ("a b|$(touch bad)|;|touch bad|'|", False))
+    here = nodes.show_here(far, every, "try", ["kate", "a b;id"])
+    same("a window from there", (here[1:3], "-Y" in here, "ControlPath=none" in here, shlex.split(here[-1])[:2]), (["run", "try"], True, True, ["sh", "-c"]))
+
+    for text, state in {"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.": "changed", "No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.": "new",
+                        "me@x: Permission denied (publickey,password).": "key", "ssh: connect to host x port 22: No route to host": "off", "bash: line 1: python3: command not found": "python", "": "failed"}.items():
+        same(f"understands {state}", nodes.why(text)[0], state)
+    (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
+    same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
+    same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)
+    print("fine" if not BAD else "; ".join(BAD))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    main(sys.argv[1])
+# END test_nodes.py

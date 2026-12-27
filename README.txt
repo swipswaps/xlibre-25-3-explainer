@@ -42,6 +42,24 @@ Without the helper, and on the public site, the buttons copy the command.
 README.md says who may press them.
 
 
+YOUR OTHER COMPUTERS
+
+  scripts/xlab.sh control nodes NAME=ADDRESS ...   add them and open the desk
+  scripts/xlab.sh node list                        can each be reached?
+  scripts/xlab.sh node signin NAME                 set up ssh keys, once
+  scripts/xlab.sh node run NAME PROGRAM            on that node's own desktop
+  scripts/xlab.sh node show NAME SCREEN PROGRAM    runs there, shows here
+  scripts/xlab.sh node text NAME COMMAND           prints what it says
+  scripts/xlab.sh node setup NAME                  put this project there too
+  scripts/xlab.sh node help                        everything else
+
+An address can be USER@ADDRESS:PORT,via=NAME. "via" goes through another node.
+On the node: sudo dnf install openssh-server xauth
+             sudo systemctl enable --now sshd
+"Its server key has changed": if you installed that computer again yourself,
+run  ssh-keygen -R ADDRESS  and set up sign-in again. If not, find out why.
+
+
 THE SEVEN STEPS
 
 Each step lists tasks. They tick themselves off when you do them. Press
@@ -231,6 +249,10 @@ OTHER SCRIPTS
   scripts/explainer_deps.sh   check, install or verify this project's tools
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/control.py          the helper behind the page's buttons
+  scripts/nodes.py            your other computers, through ssh
+  scripts/node_agent.py       what it runs there; nothing is installed
+  scripts/menus.py            lists programs and settings with pictures
+  scripts/test_nodes.py       tests for these
   scripts/test_control.py     tests whom that helper obeys
   scripts/windows.py          lists and arranges windows, used by control.py
   scripts/close_windows.py    asks windows to close, used by xlab.sh

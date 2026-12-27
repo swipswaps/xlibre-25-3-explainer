@@ -88,6 +88,7 @@ is "compare: works nowhere" "$(verdict 1 1 "")" program
 is "compare: open on the desktop already" "$(verdict 1 3 "")" open
 is "compare: no password" "$(verdict 2 "" "")" password
 is "control: obeys only your page" "$(python3 "$HERE/scripts/test_control.py" "$(mktemp -d -p "$work")")" fine
+is "nodes: ssh gets words, never options or commands" "$(python3 "$HERE/scripts/test_nodes.py" "$(mktemp -d -p "$work")")" fine
 echo "1..$n"
 [ "$bad" -eq 0 ]
 # END test_xlab.sh

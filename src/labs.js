@@ -325,10 +325,17 @@ export const DESK_TOOLS = [
   ['leftovers', false, 'Check after GParted', 'Did it undo its temporary changes to your system?'],
   ['deskmenu', false, 'Put this desk in my menu', 'Then you can open it without a terminal']
 ];
+// What the desk says about another node: scripts/nodes.py finds it out.
+export const NODE = { here: ['ok', 'this computer'], ok: ['ok', 'ready'], checking: ['dim', 'connecting'], new: ['warn', 'sign-in needed'], key: ['warn', 'sign-in needed'], changed: ['bad', 'key changed'], off: ['dim', 'no answer'], python: ['bad', 'needs python3'], failed: ['bad', 'failed'] };
+export const duration = (seconds) => {
+  const [n, unit] = seconds >= 172800 ? [seconds / 86400, 'days'] : seconds >= 7200 ? [seconds / 3600, 'hours'] : [Math.max(1, seconds / 60), 'minutes'];
+  return `${Math.floor(n)} ${Math.floor(n) === 1 ? unit.slice(0, -1) : unit}`;
+};
 // The command that does the same as a button of the control desk.
 export function deskCommand(want, tool) {
   const { command = '', screen = '' } = want;
   if (want.do === 'control') return `${tool} control`;
+  if (want.node && want.do !== 'window') return `${tool} node ${{ theirs: 'run', text: 'text' }[want.where] || (want.do === 'run' ? 'show' : 'run')} ${want.node} ${want.do === 'run' && !['theirs', 'text'].includes(want.where) ? `${want.where} ` : ''}${command}`;
   if (want.do === 'setting') return command;
   if (want.do === 'open') return `${tool} open ${quote(want.file)}`;
   if (want.do === 'run') {
@@ -342,7 +349,7 @@ export function deskCommand(want, tool) {
 }
 // What fits the text in the desk's box, best first, and always what was typed itself: as a file or as a command.
 // Every word must occur. The start of the name counts most, then the start of a word, then any other place.
-export function deskFind(text, items, most = 8) {
+export function deskFind(text, items, node = '', most = 8) {
   const typed = text.trim();
   const words = typed.toLowerCase().split(/\s+/);
   const score = ({ label, more = '' }) => {
@@ -353,6 +360,8 @@ export function deskFind(text, items, most = 8) {
   };
   const fits = items.map((item) => [score(item), item]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, most).map(([, item]) => item);
   const own = /^(\/|~\/)/.test(typed) ? { kind: 'file', label: typed, more: '', want: { do: 'open', file: typed } } : { kind: 'command', label: typed, more: '', want: { do: 'run', command: typed } };
+  // Another node finds the right program for a file by itself.
+  if (node) own.want = { do: 'run', node, command: own.kind === 'file' ? `xdg-open ${quote(typed)}` : typed };
   // "gimp photo.png" is meant as a command, also if something fits.
   return fits.length ? [...fits, own] : [own];
 }

@@ -173,9 +173,12 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.searchParams.get('since')) await new Promise((ok) => { setTimeout(ok, 500); }); // nothing new for a while
     if (!on || r.request().headers().authorization !== 'Bearer k') { await answer({ error: 'wrong key' }, 403); return; }
     if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true }); return; }
+    if (url.searchParams.get('node')) { await answer({ programs: [{ name: 'Far program', command: 'farp', icon: '' }], settings: [] }); return; }
     if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '' }, { name: 'Calculator', command: 'xcalc', icon: '' }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
     await answer({ now: 'a.1', menus: 'm', screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', active: true, hidden: false, zoomed: false }, { id: '0x2', title: 'later', active: false, hidden: true, zoomed: false }] }],
-      jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }] });
+      jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }],
+      nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', title: 'far notes', active: true, hidden: false, zoomed: false }] },
+        { name: 'shed', address: '192.0.2.3', state: 'key', why: 'it does not know a key of yours yet. Set up sign-in' }] });
   });
   await page.goto('about:blank');
   await page.goto(`${LOCAL_URL}#control=45678.once`);
@@ -204,9 +207,25 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.getByRole('button', { name: 'Stop it' }).click();
   await page.getByRole('button', { name: 'Tools', exact: true }).click();
   await page.getByRole('button', { name: /^Is 25\.3\.0 to blame\?/ }).click();
+  // Another node: the same buttons, for that computer.
+  const nodes = page.getByTestId('desk-nodes');
+  await nodes.getByRole('button', { name: /^shed/ }).click();
+  await page.getByRole('button', { name: 'Set up sign-in' }).click();
+  await nodes.getByRole('button', { name: /^attic/ }).click();
+  await expect(page.getByTestId('desk-far')).toContainText('memory 40 %');
+  await page.getByRole('button', { name: 'Far program', exact: true }).click();
+  await page.getByLabel('Open programs on').selectOption('new');
+  await page.getByRole('button', { name: 'Pin Far program' }).click();
+  await box.fill('far program');
+  await box.press('Enter');
+  await page.getByRole('button', { name: 'Close: far notes on attic' }).click();
+  await nodes.getByRole('button', { name: /^home/ }).click();
+  await expect(page.getByTestId('desk-pins')).toContainText('Far program on attic');
+  await page.getByTestId('desk-pins').getByRole('button', { name: /Far program/ }).click();
   await expect.poll(() => asked).toEqual([{ do: 'run', command: 'xcalc', where: 'try', size: '1100x700' }, { do: 'run', command: 'kate a.txt', where: 'work' }, { do: 'setting', command: 'mouse-settings' },
     { do: 'go', screen: 'work', id: '0x1' }, { do: 'go', screen: 'work', id: '0x2' }, { do: 'window', screen: 'work', action: 'hide', id: '0x1' }, { do: 'screen', action: 'front', screen: 'work' },
-    { do: 'stopjob', id: 1 }, { do: 'tool', tool: 'compare', command: 'kate -b' }]);
+    { do: 'stopjob', id: 1 }, { do: 'tool', tool: 'compare', command: 'kate -b' }, { do: 'signin', node: 'shed' },
+    { do: 'run', node: 'attic', command: 'farp', where: 'theirs' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' }, { do: 'run', node: 'attic', command: 'farp', where: 'theirs' }]);
   on = false;
   await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands', { timeout: 8000 });
   await expect(page.getByTestId('desk-pins')).toContainText('Calculator'); // pins stay

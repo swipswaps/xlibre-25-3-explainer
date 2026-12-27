@@ -3,6 +3,7 @@
 
   control.py start       start it if needed, then open the page (same as: xlab.sh control)
   control.py stop        end it. Your programs stay open
+  control.py nodes NAME=ADDRESS ...    add your other computers, then the same as start
   control.py menu        put an entry for this desk in your desktop's menu
   control.py url         print an address for the page that works once, within 2 minutes
 
@@ -21,9 +22,7 @@ No code was taken from it, because its license does not allow modified copies to
 From the same manual come hotkeys for the items of the tool menu, and icons for what is hidden.
 Ref: https://github.com/sdomi/amiwm (manual: amiwm.1, license: LICENSE.md)
 """
-import base64
 import collections
-import configparser
 import hashlib
 import hmac
 import http.server
@@ -44,6 +43,8 @@ import urllib.request
 
 import host_probe
 import menu_entry
+import menus
+import nodes
 import windows
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -65,7 +66,7 @@ class Refused(Exception):
 
 
 def version():
-    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "windows.py", "host_probe.py"))).hexdigest()[:16]
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
 
 
 def page():
@@ -83,36 +84,6 @@ def words_of(text):
     if not shutil.which(os.path.expanduser(words[0])):
         raise Refused(f"not installed: {words[0]}")
     return [os.path.expanduser(w) if w.startswith("~") else w for w in words]
-
-
-def data_dirs():
-    return [pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")] + \
-        [pathlib.Path(d) for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
-
-
-def icon(entry, themes):
-    """The picture of a menu entry as a data: address, or an empty text. 48 dots are enough for a button.
-    Ref: https://specifications.freedesktop.org/icon-theme-spec/latest/"""
-    ini = configparser.ConfigParser(interpolation=None, strict=False)
-    try:
-        ini.read_string(pathlib.Path(entry).read_text(errors="replace"))
-        name = ini["Desktop Entry"].get("Icon", "")
-    except (OSError, KeyError, configparser.Error):
-        return ""
-    if not name:
-        return ""
-    name = re.sub(r"\.(png|svg|xpm)$", "", name) if "/" not in name else name
-    places = [pathlib.Path(name)] if name.startswith("/") else [
-        t / part / f"{name}.{kind}" for t in themes for size in ("48x48", "64x64", "scalable", "128x128", "256x256", "32x32", "48", "64")
-        for part in ((f"{size}/apps", f"{size}/categories", f"apps/{size}") if t.name != "pixmaps" else (".",)) for kind in ("png", "svg")]
-    for place in places:
-        kind = {".png": "png", ".svg": "svg+xml"}.get(place.suffix)
-        try:
-            if kind and place.stat().st_size < 60000:
-                return f"data:image/{kind};base64," + base64.b64encode(place.read_bytes()).decode()
-        except OSError:
-            continue
-    return ""
 
 
 class News:
@@ -142,7 +113,7 @@ class Eyes:
         threading.Thread(target=self.look, daemon=True).start()
 
     def look(self):
-        menus = None
+        seen = None
         while True:
             names = {p.stem for p in DIR.glob("*.display") if NAME.fullmatch(p.stem)} | ({""} if os.environ.get("DISPLAY") else set())
             for name in names - self.busy:
@@ -154,9 +125,9 @@ class Eyes:
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 self.busy.add(name)
                 threading.Thread(target=self.follow, args=(name, proc), daemon=True).start()
-            now = menu_stamp()
-            if now != menus:
-                menus = now
+            now = menus.stamp()
+            if now != seen:
+                seen = now
                 self.news.tell()
             time.sleep(0.5)
 
@@ -171,15 +142,90 @@ class Eyes:
         self.busy.discard(name)
 
 
-def menu_stamp():
-    """Changes when a program is installed or removed."""
-    out = []
-    for d in data_dirs():
+class Far:
+    """Your other nodes. While a page is open, one quiet ssh connection to each tells what changes there."""
+
+    WAIT = {"off": 20, "failed": 20}  # seconds until it tries again; longer where only you can change something
+
+    def __init__(self, news):
+        self.news, self.rows, self.procs, self.next, self.asked = news, {}, {}, {}, -1000.0
+        self.list, self.read, self.lists = [], None, {}
+        threading.Thread(target=self.look, daemon=True).start()
+
+    def look(self):
+        while True:
+            try:
+                stamp = nodes.FILE.stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            if stamp != self.read:
+                try:
+                    self.list, self.read = [{**n, "here": nodes.is_here(n)} for n in nodes.load()], stamp
+                except ValueError as exc:
+                    print("your list of nodes cannot be read:", exc, flush=True)
+                self.next.clear()
+                self.news.tell()
+            open_page = time.monotonic() - self.asked < 60
+            for node in self.list:
+                name = node["name"]
+                if open_page and not node["here"] and name not in self.procs and time.monotonic() >= self.next.get(name, 0):
+                    self.procs[name] = None
+                    threading.Thread(target=self.follow, args=(node,), daemon=True).start()
+            for name, proc in list(self.procs.items()):
+                if proc and (not open_page or all(n["name"] != name for n in self.list)):
+                    proc.terminate()
+            time.sleep(1)
+
+    def follow(self, node):
+        name, note = node["name"], DIR / f"node-{node['name']}.err"
+        self.rows.setdefault(name, {"state": "checking"})
         try:
-            out.append((d / "applications").stat().st_mtime_ns)
-        except OSError:
-            out.append(0)
-    return hashlib.sha256(repr(out).encode()).hexdigest()[:12]
+            argv, text = nodes.agent(node, self.list, "watch")
+            with open(note, "wb") as err:
+                proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
+            self.procs[name] = proc
+            try:
+                proc.stdin.write(text)
+                proc.stdin.flush()
+            except OSError:
+                pass  # it ended already; the reason is in the file
+            for line in proc.stdout:
+                try:
+                    news = json.loads(line)
+                except ValueError:
+                    continue  # a greeting that the shell there prints
+                old = self.rows.get(name, {})
+                row = {**(old if old.get("state") == "ok" else {}), "state": "ok", "why": "", **news}
+                if row != old:
+                    self.rows[name] = row
+                    self.news.tell()
+            proc.wait()
+            state, text = nodes.why(note.read_text(errors="replace"))
+        except (nodes.Problem, OSError) as exc:
+            state, text = "failed", str(exc)
+        self.rows[name] = {"state": state, "why": text}
+        self.next[name] = time.monotonic() + self.WAIT.get(state, 60)
+        self.procs.pop(name, None)
+        self.news.tell()
+
+    def shown(self):
+        self.asked = time.monotonic()
+        return [{**{k: n[k] for k in ("name", "address", "via") if n.get(k)}, **({"state": "here"} if n["here"] else self.rows.get(n["name"], {"state": "checking"}))} for n in list(self.list)]
+
+    def again(self, name):
+        self.next.pop(name, None)
+
+    def node(self, name):
+        node = nodes.find(name, self.list)
+        if node["here"]:
+            raise Refused(f"{name} is this computer")
+        return node
+
+    def items(self, name):
+        node, stamp = self.node(name), self.rows.get(name, {}).get("menus")
+        if self.lists.get(name, (None,))[0] != stamp or not stamp:
+            self.lists[name] = (stamp, json.loads(nodes.ask(node, self.list, "menus")))
+        return self.lists[name][1]
 
 
 def screen_env(name):
@@ -194,10 +240,10 @@ class Jobs:
         self.news = news
         self.all, self.lock, self.count = collections.deque(maxlen=12), threading.Lock(), 0
 
-    def start(self, label, argv, size="", stoppable=False, detached=False):
+    def start(self, label, argv, size="", stoppable=False, detached=False, whole=False, then=None):
         with self.lock:
             self.count += 1
-            job = {"id": self.count, "label": label, "state": "running", "text": "", "stoppable": stoppable}
+            job = {"id": self.count, "label": label, "state": "running", "text": "", "stoppable": stoppable, "out": collections.deque(maxlen=200) if whole else None}
             self.all.appendleft(job)
         env = {**os.environ, **({"XLAB_SIZE": size} if size else {})}
         print(json.dumps({"at": time.strftime("%FT%TZ", time.gmtime()), "job": job["id"], "run": argv}), flush=True)
@@ -209,10 +255,10 @@ class Jobs:
             self.news.tell()
             return job
         self.news.tell()
-        threading.Thread(target=self.follow, args=(job, detached), daemon=True).start()
+        threading.Thread(target=self.follow, args=(job, detached, then), daemon=True).start()
         return job
 
-    def follow(self, job, detached):
+    def follow(self, job, detached, then=None):
         """Pass every line on as it comes. A program on the desktop counts as started when it lives for 3 s."""
         def alive():
             if job["state"] == "running":
@@ -223,6 +269,8 @@ class Jobs:
         for line in job["process"].stdout:
             print(f"job {job['id']}: {line}", end="", flush=True)
             if line.strip() and not detached:
+                if job["out"] is not None:
+                    job["out"].append(line.rstrip())
                 job["text"] = re.sub(r"^\[(INFO|SUCCESS|FAILURE)\] ", "", line.strip())[:300]
                 self.news.tell()
         code = job["process"].wait()
@@ -230,6 +278,8 @@ class Jobs:
             ended = "stopped" if job.get("stopping") else "done" if code == 0 else "failed"
             job.update(state=ended, **({"text": f"ended with code {code}"} if detached and code else {}))
             self.news.tell()
+        if then:
+            then()
 
     def stop(self, number):
         job = next((j for j in self.all if j["id"] == number and j["state"] == "running" and j["stoppable"]), None)
@@ -242,28 +292,22 @@ class Jobs:
             self.start("close the test window", [XLAB, "stop", "test"])
 
     def shown(self):
-        return [{k: j[k] for k in ("id", "label", "state", "text", "stoppable")} for j in list(self.all)]
+        return [{k: j[k] for k in ("id", "label", "state", "text", "stoppable")} | ({"out": "\n".join(list(j["out"]))[-6000:]} if j["out"] is not None else {}) for j in list(self.all)]
 
 
 class Control:
     def __init__(self):
         self.news = News()
         self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
+        self.far = Far(self.news)
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
     def menus(self):
         """Programs and settings from your menus with their pictures, read again when you install or remove something."""
         with self.reading:
-            now = menu_stamp()
+            now = menus.stamp()
             if self.listed != now:
-                settings = []
-                lists = {"programs": host_probe.programs(files=True, settings=settings), "settings": settings}
-                folders = [d / "icons" for d in data_dirs()]
-                themes = [f / "hicolor" for f in folders] + [d / "pixmaps" for d in data_dirs()]
-                themes += [t for f in folders if f.is_dir() for t in sorted(f.iterdir()) if t.name not in ("hicolor", "default") and t.is_dir()]
-                for row in lists["programs"] + settings:
-                    row["icon"] = icon(row["file"], themes)
-                self.lists, self.listed = lists, now
+                self.lists, self.listed = menus.read(), now
             return self.lists
 
     def arrange(self, env, *words):
@@ -293,15 +337,19 @@ class Control:
         if since:
             self.news.wait(since, 25)
         now = self.news.now()  # read first: a change during the next line is then sent again, not lost
-        return {"now": now, "menus": menu_stamp(), "screens": self.screens(), "jobs": self.jobs.shown()}
+        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "jobs": self.jobs.shown(), "nodes": self.far.shown()}
 
-    def items(self):
-        return {kind: [{k: r[k] for k in ("name", "command", "icon")} for r in rows] for kind, rows in self.menus().items()}
+    def items(self, node=""):
+        return self.far.items(node) if node else menus.plain(self.menus())
 
     def do(self, want):
         act, size = str(want.get("do", "")), str(want.get("size", ""))
         if size and not SIZE.fullmatch(size):
             raise Refused("a size looks like 1100x700")
+        if act == "addnode":
+            return nodes.add([str(want.get("spec", ""))])
+        if want.get("node"):
+            return self.there(act, str(want["node"]), want, size)
         if act == "run":
             return self.run(str(want.get("command", "")), str(want.get("where", "")), size)
         if act == "setting":
@@ -326,6 +374,38 @@ class Control:
         if act == "screen" and want.get("action") in ("front", "back", "next"):
             return self.screen(want["action"], str(want.get("screen", "")))
         raise Refused("unknown request")
+
+    def there(self, act, name, want, size):
+        """The same buttons for another node. All but the windows go through the command line, so you can do it too."""
+        if act == "removenode":
+            return nodes.main(["remove", name])
+        node = self.far.node(name)
+        name = node["name"]
+        if act == "retry":
+            return self.far.again(name)
+        if act == "window" and want.get("action") in windows.ACTIONS:
+            return nodes.ask(node, self.far.list, "window", want["action"], str(want.get("id", "")), seconds=15)
+        if act in ("signin", "terminal"):
+            label = {"signin": f"set up sign-in to {name}", "terminal": f"terminal on {name}"}[act]
+            return self.jobs.start(label, [XLAB, "_terminal", XLAB, "node", act, name], then=lambda: self.far.again(name))
+        if act == "setup":
+            return self.jobs.start(f"put this desk on {name}", [XLAB, "node", "setup", name], stoppable=True, whole=True)
+        if act not in ("run", "setting"):
+            raise Refused("this works only on this computer")
+        try:
+            words = shlex.split(str(want.get("command", ""))[:2000])
+        except ValueError as exc:
+            raise Refused(f"this command cannot be read: {exc}") from exc
+        if not words:
+            raise Refused("no command")
+        label, where = os.path.basename(words[0]), str(want.get("where", ""))
+        if act == "setting" or where == "theirs":
+            return self.jobs.start(f"{label} on {name}", [XLAB, "node", "run", name, *words])
+        if where == "text":
+            return self.jobs.start(f"{label} on {name}", [XLAB, "node", "text", name, *words], stoppable=True, whole=True)
+        if not NAME.fullmatch(where):
+            raise Refused("a screen's name has lower-case letters, digits or dashes")
+        return self.jobs.start(f"{label} from {name} on {where}", [XLAB, "node", "show", name, where, *words], size)
 
     def launch(self, row):
         """Start a menu entry on your desktop, the way the menu does."""
@@ -407,7 +487,10 @@ def handler(control, key, port, origins):
             if path == "/state":
                 self.reply(200, control.state(urllib.parse.parse_qs(query).get("since", [""])[0]))
             elif path == "/menus":
-                self.reply(200, control.items())
+                try:
+                    self.reply(200, control.items(urllib.parse.parse_qs(query).get("node", [""])[0]))
+                except (Refused, nodes.Problem, ValueError) as exc:
+                    self.reply(400, {"error": str(exc)})
             else:
                 self.reply(404, {"error": "not here"})
 
@@ -434,7 +517,7 @@ def handler(control, key, port, origins):
                     self.reply(200, {"key": key})
                     return
                 control.do(want)
-            except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            except (Refused, nodes.Problem, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.reply(400, {"error": str(exc)})
                 return
             self.reply(200, {"ok": True})
@@ -491,7 +574,7 @@ def fail(text):
 
 def menu():
     """The entry can be taken out again with: xlab.sh menu --remove control desk"""
-    file = data_dirs()[0] / "applications/xlab-control-desk.desktop"
+    file = menus.data_dirs()[0] / "applications/xlab-control-desk.desktop"
     body = "\n".join(["[Desktop Entry]", "Type=Application", "Name=XLibre control desk", "Comment=Start and arrange programs on XLibre 25.3.0",
                       "Icon=preferences-system-windows", "Categories=Utility;", "Terminal=false", f"Exec={menu_entry.quote(XLAB)} control"]) + "\n"
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -539,7 +622,13 @@ def address(info):
 
 if __name__ == "__main__":
     todo = sys.argv[1] if len(sys.argv) == 2 else "start" if len(sys.argv) == 1 else ""
-    if todo == "serve":
+    if sys.argv[1:2] == ["nodes"] and len(sys.argv) > 2:
+        try:
+            nodes.show(nodes.add(sys.argv[2:]))
+        except nodes.Problem as problem:
+            raise SystemExit(f"[FAILURE] {problem}") from None
+        start()
+    elif todo == "serve":
         serve()
     elif todo == "start":
         start()

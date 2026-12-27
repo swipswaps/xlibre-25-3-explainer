@@ -1,0 +1,196 @@
+"""What runs on another node when you control it. Nothing is installed there: nodes.py sends this text through ssh,
+and it ends with the connection. It runs as you, with exactly the rights that your ssh login has.
+
+Operations, chosen by nodes.py:
+  watch                  one JSON line at once and after every change: windows, load, memory, disk, menus
+  menus                  programs and settings, with pictures
+  start COMMAND...       on the desktop of the person who is logged in there, which must be you
+  setup URL NODES        put the project there and start its page
+  window ACTION ID       front, back, hide, zoom or close a window of that desktop
+"""
+import glob
+import json
+import os
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import menus
+import windows
+
+# The programs that make up a desktop. Their environment says which display it has.
+DESKTOPS = ("xfce4-session", "xfwm4", "xfdesktop", "gnome-session-b", "gnome-shell", "plasmashell", "kwin_x11", "mate-session",
+            "cinnamon-sessio", "lxqt-session", "lxsession", "openbox", "i3")
+KEEP = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_SESSION_TYPE",
+        "DESKTOP_SESSION", "SESSION_MANAGER", "LANG", "PATH", "HOME", "USER", "SHELL", "GTK_MODULES", "QT_QPA_PLATFORMTHEME")
+
+
+def desktop():
+    """The environment of your desktop session here, or nothing if you are not logged in at the screen.
+    Ref: https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html"""
+    best = None
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            if name not in DESKTOPS:
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = dict(p.decode(errors="replace").split("=", 1) for p in f.read().split(b"\0") if b"=" in p)
+        except OSError:
+            continue
+        if env.get("DISPLAY") and "XLAB_RUN" not in env and (best is None or DESKTOPS.index(name) < best[0]):
+            best = (DESKTOPS.index(name), {k: env[k] for k in KEEP if k in env})
+    return best and best[1]
+
+
+def health():
+    memory = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            key, value = line.split(":")
+            memory[key] = int(value.split()[0])
+    with open("/proc/uptime") as f:
+        up = int(float(f.read().split()[0]))
+    disk = shutil.disk_usage(os.path.expanduser("~"))
+    return {"load": round(os.getloadavg()[0], 1), "cores": os.cpu_count(), "memory": round(100 * (1 - memory["MemAvailable"] / memory["MemTotal"])),
+            "disk": round(100 * disk.used / disk.total), "up": up}
+
+
+def watch():
+    """Two parts write to the same output: a child that sleeps until a window changes, and this one, every 20 s."""
+    lock = threading.Lock()
+
+    def tell(**what):
+        with lock:
+            print(json.dumps(what), flush=True)
+
+    def ended():
+        while sys.stdin.buffer.read(4096):  # the connection is gone when this ends
+            pass
+        os.killpg(0, signal.SIGTERM)
+
+    if os.getpgrp() != os.getpid():
+        os.setpgid(0, 0)
+    threading.Thread(target=ended, daemon=True).start()
+    child, display = None, None
+    while True:
+        env = desktop()
+        now = env and env["DISPLAY"]
+        if child and child.poll() is not None:
+            child, display = None, None
+        if now != display:
+            if child:
+                child.terminate()
+            child, display = None, now
+            if env:
+                child = subprocess.Popen([sys.executable, "-c", PROGRAM, str(LENGTH), "windows"], env={**os.environ, **env},
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                child.stdin.write(SOURCE)
+                child.stdin.flush()
+                threading.Thread(target=lambda c=child: [tell(windows=json.loads(line)) for line in c.stdout], daemon=True).start()
+        tell(health=health(), menus=menus.stamp(), desktop=display or "", **({} if display else {"windows": []}))
+        time.sleep(20)
+
+
+def start(words):
+    env = desktop()
+    if not env:
+        raise SystemExit("nobody is logged in at that node's screen as you, so there is no desktop to open it on. Show it here instead")
+    lists = menus.read()
+    row = next((r for r in lists["programs"] + lists["settings"] if shlex.split(r["command"]) == words), None)
+    if not shutil.which(words[0]):
+        raise SystemExit(f"not installed there: {words[0]}")
+    if row and shutil.which("gio"):
+        words = ["gio", "launch", row["file"]]
+    out = os.path.expanduser("~/.cache/xlab-node.log")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "wb") as log:
+        proc = subprocess.Popen(words, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=os.path.expanduser("~"))
+    try:
+        code = proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        code = 0
+    if code:
+        with open(out, errors="replace") as log:
+            raise SystemExit(f"ended with code {code}: " + " ".join(log.read().split())[-250:])
+    print("started on that node's desktop")
+
+
+def setup(url, nodes):
+    """Get the project, look at this computer, start the page. Your list of nodes goes along, unless there is one already."""
+    for program, package in (("git", "git"), ("docker", "docker-cli docker-compose"), ("python3", "python3")):
+        if not shutil.which(program):
+            raise SystemExit(f"it needs {program} first: sudo dnf install {package}")
+    home = os.path.expanduser("~")
+    name = "xlibre-25-3-explainer"
+    folder = next((f for f in [f"{home}/{name}", *sorted(glob.glob(f"{home}/Documents/*/repo/{name}"))] if os.path.isdir(f + "/.git")), f"{home}/{name}")
+
+    def run(*words, **env):
+        print("--- " + shlex.join(words), flush=True)
+        if subprocess.call(words, cwd=folder if os.path.isdir(folder) else home, env={**os.environ, **env}, stdin=subprocess.DEVNULL):
+            raise SystemExit(f"[FAILURE] this step did not work: {shlex.join(words)}")
+    run("docker", "info", "--format", "docker {{.ServerVersion}}")
+    if os.path.isdir(folder):
+        run("git", "pull", "--ff-only")
+    else:
+        run("git", "clone", url, folder)
+    file = folder + "/data/page.port"
+    if os.path.exists(file):
+        with open(file) as f:
+            port = f.read().strip()
+    else:
+        for port in map(str, range(8080, 8180)):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", int(port))):
+                    break
+        with open(file, "w") as f:
+            f.write(port + "\n")
+    subprocess.run(["python3", "scripts/host_probe.py", "data/host_probe.json"], cwd=folder, env={**os.environ, **(desktop() or {})}, stdout=subprocess.DEVNULL, check=True)
+    run("docker", "compose", "up", "-d", "--build", FRONTEND_PORT=port)
+    mine = os.path.join(os.environ.get("XDG_CONFIG_HOME") or home + "/.config", "xlab/nodes.json")
+    if not os.path.exists(mine):
+        os.makedirs(os.path.dirname(mine), exist_ok=True)
+        with os.fdopen(os.open(mine, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            json.dump(json.loads(nodes), f, indent=1)
+    print(f"[SUCCESS] ready. On that node, run: {folder}/scripts/xlab.sh control", flush=True)
+
+
+def main(op, rest):
+    if op == "watch":
+        watch()
+    elif op == "windows":
+        windows.Desk().watch("")
+    elif op == "menus":
+        print(json.dumps(menus.plain(menus.read())))
+    elif op == "start" and rest:
+        start([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])
+    elif op == "setup" and len(rest) == 2:
+        setup(*rest)
+    elif op == "check" and len(rest) == 1:  # can it run and draw here through ssh?
+        if not shutil.which(rest[0]):
+            raise SystemExit(f"not installed there: {rest[0]}")
+        if not shutil.which("xauth"):
+            raise SystemExit("it needs xauth to send its windows to you: sudo dnf install xauth")
+        print("fine")
+    elif op == "window" and len(rest) == 2 and rest[0] in windows.ACTIONS:
+        env = desktop()
+        if not env:
+            raise SystemExit("there is no desktop on that node now")
+        os.environ.update(env)
+        desk = windows.Desk()
+        if rest[1] not in {r["id"] for r in desk.list()}:
+            raise SystemExit("that window is not open any more")
+        getattr(desk, rest[0])(int(rest[1], 16))
+        desk.x.XCloseDisplay(desk.d)
+        print("done")
+    else:
+        raise SystemExit("unknown operation")
+# END node_agent.py

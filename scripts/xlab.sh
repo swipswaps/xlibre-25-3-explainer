@@ -26,6 +26,7 @@
 #                                      stop --now does not wait for that
 #   xlab.sh control                    open the page with working buttons: run, arrange and close programs, tools and
 #                                      settings. "control menu" adds it to your menu, "control stop" ends the helper
+#   xlab.sh node ...                   run and manage programs on your other computers, through ssh: see "xlab.sh node help"
 #   xlab.sh leftovers                  check that gparted has undone its temporary changes to your system
 #   xlab.sh build                      build the servers (the other commands do it when needed)
 #
@@ -407,7 +408,7 @@ start_program() { # name, program
     local pick; pick="$(first_program)"
     if [ -n "$pick" ]; then read -r -a pick <<< "$pick"; set -- "${pick[@]}"; say "picked $1; see xlab.sh apps for others"; fi
   fi
-  local label="${1:-xterm}"; label="${label##*/}"
+  local label="${1:-xterm}"; label="${XLAB_LABEL:-${label##*/}}"
   if [ "$#" -gt 0 ]; then
     program "$1"; set -- "$(command -v "$1")" "${@:2}"
     if in_terminal "$1"; then
@@ -1052,6 +1053,10 @@ case "$cmd" in
   apps) apps ;;
   leftovers) leftovers ;;
   control) python3 "$HERE/scripts/control.py" "$@" ;;
+  node) python3 "$HERE/scripts/nodes.py" "$@" ;;
+  # In a terminal window of its own on your desktop, which stays open until you press Enter.
+  _terminal) a_terminal || { event FAILURE "no terminal that xlab.sh knows is installed"; exit 2; }
+    exec "${TERM_WORDS[@]}" bash -c '"$@"; printf "\n(code %s) Press Enter to close this window. " "$?"; read -r _' xlab "$@" ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" "${2:-}" ;;
   _opened) opened "$1" ;;
