@@ -56,12 +56,12 @@ As of 2026-12-27.
 - Xmodesetting needs the real display, so it is only planned here, not run.
 - It separates windows, keys and clipboards. It is **not** a sandbox for malware: programs run as you, with your files.
 
-**Known program problems**
+**Known program problems.** So far `compare` has not traced any failure to 25.3.0.
 
 | Program | What happens | What to do |
 | --- | --- | --- |
-| mpv | crashes when it tries to draw straight to the card (`drm_egl_init`, then the Mesa library) | `--vo=x11`; `xlab.sh` adds it after a test has seen the crash. `compare` shows whether the settings of these windows cause it |
-| dnfdragora | stops with a `DaemonError`, an error from its package service | `compare` shows whether it opens on your own desktop. Fedora has [similar reports][dnfdragora] of it not starting, outside XLibre as well |
+| mpv | crashes when it looks for a graphics card (`drm_egl_init`, then the Mesa library). `compare`: the settings of these windows are the cause, not 25.3.0 | nothing; `xlab.sh` starts it with `--vo=x11` |
+| dnfdragora | stops with a `DaemonError`, an error from its package service. `compare`: it does not start on the installed X server either | not a matter of XLibre. Fedora has [similar reports][dnfdragora] |
 | gparted | stops your disks from being mounted while it runs | close it normally; `scripts/xlab.sh leftovers` checks |
 
 ## How we got here
@@ -122,7 +122,7 @@ In order of value for the question above. None of this is built yet.
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
 | 7 | **Push instead of polling**: the page asks every 3 s today | Faster and quieter |
-| 8 | **Split `xlab.sh`**, and run ShellCheck and its tests on every push | The tests run in `ship.sh` only, and cover the decisions, not the windows |
+| 8 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
 
 ## Work on it
 

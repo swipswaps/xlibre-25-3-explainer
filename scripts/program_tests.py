@@ -97,6 +97,9 @@ def write(results):
 def save(program, status, seconds, text, path, command, needs):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "when": now, "picture": thumbnail(path)}
+    old = next((r for r in load() if r["program"] == program), {})
+    if status in ("failed", "empty") and old.get("status") == status and old.get("cause"):
+        new["cause"] = old["cause"]  # it fails as before, so what "xlab.sh compare" found still stands
     results = [new] + [r for r in load() if r["program"] != program]
     write(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
 

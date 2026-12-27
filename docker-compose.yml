@@ -1,7 +1,15 @@
 services:
   backend:
-    user: "1000:1000"
-    group_add: ["0"]
+    # Runs as the owner of the data folder, whoever that is, so that it can write there and you can read it.
+    # Group 0 may read the X server's log. Ref: https://docs.python.org/3/library/os.html#os.setuid
+    command:
+      - python3
+      - -c
+      - |
+        import os
+        me = os.stat("/data")
+        os.setgroups([0]); os.setgid(me.st_gid); os.setuid(me.st_uid)
+        os.execvp("uvicorn", ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"])
     build: ./backend
     pid: host
     ports:

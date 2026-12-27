@@ -30,6 +30,8 @@ jobs:
         run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - name: Test Xnamespace logic
         run: node scripts/test_xnamespace_logic.mjs
+      - name: Test how xlab.sh judges programs
+        run: bash scripts/test_xlab.sh
       - name: Build
         run: npm run build
       - name: Upload Pages artifact

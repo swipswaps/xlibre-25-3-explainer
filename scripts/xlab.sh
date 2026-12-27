@@ -9,7 +9,7 @@
 #   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
 #                                      close them. Quote a program that has arguments: "kate a.txt".
 #                                      Without PROGRAM it takes the next 6 that were not tested yet;
-#                                      "all" takes every one of them
+#                                      "all" takes every one of them, "again" those that failed
 #   xlab.sh compare [PROGRAM ...]      is 25.3.0 to blame? Opens a program on your own desktop, first with the
 #                                      settings used here, then normally. Without PROGRAM: all that failed
 #   xlab.sh menu PROGRAM               add "PROGRAM (XLibre 25.3.0)" to your desktop's menu
@@ -226,17 +226,20 @@ own_profile() { # name, program
   else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
 
-# Options to try when a program crashes. mpv turns down OpenGL and Vulkan that the processor draws, then
-# tries every other output it knows, down to the card itself. --vo=x11 skips all of them.
+# What a program needs because these windows have no graphics card. mpv turns down OpenGL and Vulkan that the
+# processor draws, then tries every other output it knows, down to the card itself, and crashes there. It does
+# the same on your own desktop with these settings ("xlab.sh compare"), so this is not a fault of 25.3.0.
 # Ref: https://mpv.io/manual/stable/#video-output-drivers-x11
-others() { case "${1##*/}" in mpv) printf '%s\n' "--vo=x11" "--vo=x11 --no-config --load-scripts=no" ;; esac; }
+always() { case "${1##*/}" in mpv) echo "--vo=x11" ;; esac; }
+# Options to try when a program crashes all the same.
+others() { case "${1##*/}" in mpv) echo "--no-config --load-scripts=no" ;; esac; }
 # Options that go right after the program's name, because files come last. Sets FIRST.
 # A test sets NEEDS; otherwise it is what an earlier test found out.
 first_options() { # program
   local need; FIRST=()
   [ -n "$(others "$1")" ] || return 0
   if [ -n "${TESTING:-}" ]; then need="$NEEDS"; else need="$(python3 "$HERE/scripts/program_tests.py" needs "${1##*/}")"; fi
-  read -r -a FIRST <<< "$need"
+  read -r -a FIRST <<< "$(always "$1") $need"
   if [ -n "$need" ]; then event INFO "${1##*/} gets $need, because it crashed here without it"; fi
   # Without this, mpv says nothing after its first few lines.
   case "${TESTING:-}${1##*/}" in 1mpv) FIRST+=(--terminal=yes) ;; esac
@@ -606,6 +609,7 @@ try_all() { # programs
   # "next" stands for the next 6 untested ones, "all" for every untested one. One window does for all.
   [ "$#" -gt 0 ] || set -- next
   for cmd in "$@"; do
+    if [ "$cmd" = again ]; then mapfile -t words < <(python3 "$HERE/scripts/program_tests.py" failed); list+=("${words[@]}"); continue; fi
     case "$cmd" in next) n=6 ;; all) n=999 ;; *) list+=("$cmd"); continue ;; esac
     mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n "$n" | cut -f1); list+=("${words[@]}")
   done
@@ -670,7 +674,9 @@ on_desktop() { # container with your desktop's key, same|normal, program
   mark="compare.$$.$mode.$SECONDS.$RANDOM"
   set -- "$(command -v "$1")" "${@:2}"
   if in_terminal "$1"; then a_terminal || return 1; set -- "${TERM_WORDS[@]}" "$@"; fi
-  own_profile compare "$1"; NEEDS="" first_options "$1"; set -- "$1" "${FIRST[@]}" "${@:2}"
+  own_profile compare "$1"; NEEDS="" first_options "$1"
+  if [ "$mode" = normal ]; then FIRST=(); fi
+  set -- "$1" "${FIRST[@]}" "${@:2}"
   ENV=(env)
   if [ "$mode" = same ]; then
     bus_start compare "${DISPLAY#:}" "$key"; program_env compare "${DISPLAY#:}" "$key"

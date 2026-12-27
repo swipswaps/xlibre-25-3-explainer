@@ -34,6 +34,11 @@ pgrep() { printf '%s\n' "11 dbus-launch" "13 gpartedbin"; }
 is "the program itself is found" "$(in_session 1)" "13 gpartedbin"
 unset -f pgrep
 
+TESTING=1 NEEDS="" first_options /usr/bin/mpv
+is "mpv never looks for a graphics card here" "${FIRST[*]}" "--vo=x11 --terminal=yes"
+first_options /usr/bin/kate
+is "kate gets no options" "${FIRST[*]}" ""
+
 mkdir -p "$work/data/applications"
 printf '[Desktop Entry]\nExec=/usr/bin/htop\nTerminal=true\n' > "$work/data/applications/a.desktop"
 printf '[Desktop Entry]\nExec=kate -b %%U\nTerminal=false\n[Desktop Action x]\nExec=vim\nTerminal=true\n' > "$work/data/applications/b.desktop"
