@@ -47,6 +47,18 @@ sleep() { :; }
 : > "$work/n"; : > "$work/keys"; mode=clock; is "keys: a clock tells nothing" "$(reacts x f)" moves
 is "keys: and nothing is pressed then" "$(cat "$work/keys")" ""
 is "keys: nothing that an editor would write down" "$(declare -f reacts | grep -cE 'in F10 Shift\+Tab;')" 1
+# An editor that works, one that swaps letters (a wrong keyboard layout) and one that never saves.
+own_titles() { echo "note.txt - Editor"; }
+keys() { case "$2:$mode" in type=*) ;; Control+s:good) printf 'Xlibre types and savesMade here\n' > "$work/note.txt" ;; Control+s:layout) printf 'Xlibre tzpes and savesMade here\n' > "$work/note.txt" ;; esac; }
+for mode in good layout deaf; do
+  printf 'Made here\n' > "$work/note.txt"
+  case "$mode" in good) want=saves ;; *) want=lost ;; esac
+  is "typing: $mode" "$(writes x "$work/note.txt")" "$want"
+done
+keys() { echo typed >> "$work/wrong"; }; own_titles() { echo "letter to the bank.odt"; }
+is "typing: never into another file" "$(writes x "$work/note.txt")$(cat "$work/wrong" 2>&1 | grep -c typed)" error0
+edits /usr/bin/kate -b; is "typing: kate is an editor" "$?" 0
+edits kate notes.txt; is "typing: not when you name a file" "$?" 1
 unset -f sleep
 
 mkdir -p "$work/data/applications"

@@ -9,7 +9,8 @@
 #   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
 #                                      close them. Quote a program that has arguments: "kate a.txt".
 #                                      Without PROGRAM it takes the next 6 that were not tested yet;
-#                                      "all" takes every one of them, "again" those that failed
+#                                      "all" takes every one of them, "again" those that failed,
+#                                      "editors" your text editors: these also type and save, in a file of their own
 #   xlab.sh compare [PROGRAM ...]      is 25.3.0 to blame? Opens a program on your own desktop, first with the
 #                                      settings used here, then normally. Without PROGRAM: all that failed
 #   xlab.sh menu PROGRAM               add "PROGRAM (XLibre 25.3.0)" to your desktop's menu
@@ -423,6 +424,9 @@ start_program() { # name, program
   else
     own_profile "$name" "$1"; first_options "$1"; set -- "$1" "${FIRST[@]}" "${@:2}"
     program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
+    # An editor under test starts empty. With your settings it could open your last files again, and the test types.
+    # Ref: https://specifications.freedesktop.org/basedir-spec/latest/ and https://docs.gtk.org/gio/overview.html
+    if [ -n "${EMPTY:-}" ]; then ENV+=("XDG_CONFIG_HOME=$EMPTY/config" "XDG_DATA_HOME=$EMPTY/data" "XDG_STATE_HOME=$EMPTY/state" GSETTINGS_BACKEND=memory); fi
     event INFO "starting in $name: $* ${EXTRA[*]}"
     # All output goes to the file, so "xlab.sh ... | tee" ends when this script does, not with the program.
     ( "${ENV[@]}" "XLAB_RUN=$mark" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/$name.pid" "$@" "${EXTRA[@]}"
@@ -564,6 +568,31 @@ keys() { # name, keys
   DISPLAY=":$(cat "$DIR/$1.display")" XAUTHORITY="$DIR/$1.xauth" python3 "$HERE/scripts/press_keys.py" "${@:2}" 2>>"$DIR/tools.log"
 }
 
+# Text editors get a harder test: type a sentence, press Ctrl+S, and look at the file itself. The file decides, not
+# the picture. Each has its own way to save under a new name, so the file exists before.
+EDITORS="kate kwrite mousepad gnome-text-editor gedit xed pluma geany featherpad"
+SENTENCE="Xlibre types and saves"
+edits() { # program and options: is it one of them, and was it named without a file?
+  local w
+  case " $EDITORS " in *" ${1##*/} "*) ;; *) return 1 ;; esac
+  for w in "${@:2}"; do case "$w" in -*) ;; *) return 1 ;; esac; done
+}
+# Prints saves, lost, or error. The title must name the file first, so that nothing is typed anywhere else.
+writes() { # name, file
+  local i before after
+  before="$(cat "$2")"
+  own_titles "$1" | grep -qF -- "${2##*/}" || { echo "no window shows the test file" >> "$DIR/tools.log"; echo error; return 0; }
+  keys "$1" "type=$SENTENCE" || { echo error; return 0; }
+  sleep 1; keys "$1" Control+s
+  for i in $(seq 1 20); do
+    after="$(cat "$2")"
+    # Exactly this sentence was added, once, and the rest is as it was.
+    if [ "$after" != "$before" ] && [ "${after/"$SENTENCE"/}" = "$before" ]; then echo saves; return 0; fi
+    sleep 0.5
+  done
+  echo lost
+}
+
 # After a test: wait until the program has ended, so that it does not slow down or disturb the next one.
 # It was started in a session of its own, so this cannot reach anything else.
 finish_program() { # name, label
@@ -629,16 +658,21 @@ in_session() { # session
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why typed
+  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why typed EMPTY="" file=()
   # "next" stands for the next 6 untested ones, "all" for every untested one. One window does for all.
   [ "$#" -gt 0 ] || set -- next
   for cmd in "$@"; do
     if [ "$cmd" = again ]; then mapfile -t words < <(python3 "$HERE/scripts/program_tests.py" failed); list+=("${words[@]}"); continue; fi
+    if [ "$cmd" = editors ]; then
+      n=0; for i in $EDITORS; do if command -v "$i" >/dev/null; then list+=("$i"); n=1; fi; done
+      [ "$n" = 1 ] || say "none of these editors is installed: $EDITORS"
+      continue
+    fi
     case "$cmd" in next) n=6 ;; all) n=999 ;; *) list+=("$cmd"); continue ;; esac
     mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n "$n" | cut -f1); list+=("${words[@]}")
   done
   set -- "${list[@]}"; n=0
-  [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found; name some: xlab.sh test PROGRAM ..."; return 0; }
+  [ "$#" -gt 0 ] || { say "nothing to test: every program in your menus has been tested, or none was found. Name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
   for cmd in "$@"; do
@@ -646,11 +680,17 @@ try_all() { # programs
     case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac  # libreoffice --draw is not libreoffice
     say ""; say "--- $n of $#: $cmd"
     running "$name" || { event FAILURE "the test window was closed, so $(($# - n + 1)) programs were not tested"; return 1; }
-    : > "$shot"; status=""; found=0; took=0; told=""; typed=""; OPENED_AFTER=0
+    : > "$shot"; status=""; found=0; took=0; told=""; typed=""; OPENED_AFTER=0; EMPTY=""; file=()
     if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
     else
       worked=""; NEEDS=""
-      if run "$name" "${words[@]}"; then worked=1
+      if edits "${words[@]}"; then
+        # In memory, and gone when you log out.
+        EMPTY="$(mktemp -d "$DIR/editor.XXXXXX")"; mkdir -p "$EMPTY/config" "$EMPTY/data" "$EMPTY/state"
+        file=("$EMPTY/typing-test.txt"); printf 'Made by xlab.sh test.\n' > "${file[0]}"
+        event INFO "$label is tested with empty settings and a file of its own, so yours are not touched"
+      fi
+      if run "$name" "${words[@]}" "${file[@]}"; then worked=1
       elif [ "$ENDED" -gt 128 ]; then
         mapfile -t again < <(others "${words[0]}")
         for NEEDS in "${again[@]}"; do
@@ -675,8 +715,10 @@ try_all() { # programs
     fi
     # Never press keys in a program that runs as administrator.
     if [ "$status" = opened ] && [ -z "$AS_ROOT" ]; then
-      typed="$(reacts "$name" "$shot")"
-      case "$typed" in yes) event INFO "$label answers the keyboard" ;; no) event INFO "$label showed no reaction to F10 or Shift+Tab; some programs do not use them" ;;
+      if [ -n "$EMPTY" ]; then typed="$(writes "$name" "${file[0]}")"; else typed="$(reacts "$name" "$shot")"; fi
+      case "$typed" in saves) event SUCCESS "$label: a typed sentence is in the saved file" ;;
+        lost) event INFO "$label: the typed sentence did not reach the file as it should. The file says: $(head -c 120 "${file[0]}" | paste -sd'|')" ;;
+        yes) event INFO "$label answers the keyboard" ;; no) event INFO "$label showed no reaction to F10 or Shift+Tab; some programs do not use them" ;;
         moves) event INFO "$label: keyboard not tested, because its picture changes all the time" ;; *) event INFO "$label: keyboard not tested: $(tail -n 1 "$DIR/tools.log" | cut -c1-150)"; typed="" ;; esac
     fi
     python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" "$typed" || say "this result was not saved"

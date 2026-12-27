@@ -2,7 +2,7 @@
 """Results of `scripts/xlab.sh test`, kept in data/program_tests.json (ignored by git).
 
   program_tests.py look FILE                               number of colors, and a short name for the picture
-  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS KEYS   keep one result, with a small picture; KEYS is yes, no, moves or empty
+  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS KEYS   keep one result, with a small picture; KEYS is saves, lost, yes, no, moves or empty
   program_tests.py unexplained                             failures that xlab.sh compare has not looked at
   program_tests.py failed                                  commands that failed, or that work only with an extra option
   program_tests.py cause PROGRAM server|setup|program|varies   what xlab.sh compare found out

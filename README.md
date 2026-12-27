@@ -27,6 +27,7 @@ Then open a program on 25.3.0. The first time builds the servers, which takes 2 
 | try a program | `scripts/xlab.sh run try kate` |
 | open a file with the program I normally use | `scripts/xlab.sh open ~/photo.jpg` |
 | find out which of my programs work | `scripts/xlab.sh test all` |
+| check that typing and saving work in my text editors | `scripts/xlab.sh test editors` |
 | know whether 25.3.0 is to blame for a failure | `scripts/xlab.sh compare` |
 | use a program on 25.3.0 every day | `scripts/xlab.sh menu kate` |
 | keep two things apart (windows, keys, clipboard) | `scripts/xlab.sh run work kate` and `scripts/xlab.sh run private firefox` |
@@ -36,8 +37,16 @@ Then open a program on 25.3.0. The first time builds the servers, which takes 2 
 | close the windows; programs may ask to save | `scripts/xlab.sh stop` |
 
 Step 1 of the page builds these commands for you, shows what is running, and keeps a picture of every tested program.
-A test shows that a program opens, draws something and answers the keyboard (F10, Shift+Tab, Escape). Whether it works well is for
-you to say, on the page.
+
+A test climbs as far as it safely can. Each level proves more than the one before:
+
+| Level | What is checked | For |
+| --- | --- | --- |
+| opened | a real window with a picture in it, not a password box or a start-up picture | every program |
+| answers | the picture changes after F10 or Shift+Tab, and does not change by itself | programs that do not run as administrator |
+| saves | a typed sentence is in the saved file, exactly once, and the rest of the file is as it was | nine common text editors, with empty settings and a file made for the test |
+
+Whether a program works *well* is for you to say, on the page.
 
 ## Where we are
 
@@ -48,6 +57,8 @@ As of 2026-12-27.
 - `test all` covers every program in the menus, except those that belong to the desktop itself.
 - Links, sign-in pages, password questions, crashes and unsaved work are handled, and each failure says why.
 - `compare` opens a failed program on your own X server too, and says whether 25.3.0 can be the cause.
+- `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany and FeatherPad.
+  All nine passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
 **Known limits**
@@ -55,6 +66,8 @@ As of 2026-12-27.
 - Xnamespace, the new way to separate programs inside one server, is shown but not used: GTK 3 programs stop with
   `BadAccess` in it on 25.3.0. Each window is a server of its own instead.
 - Xmodesetting needs the real display, so it is only planned here, not run.
+- The typing test uses the US keyboard layout that these windows start with. Your own typing follows your desktop's
+  layout; that was checked once with a German one, outside this test.
 - It separates windows, keys and clipboards. It is **not** a sandbox for malware: programs run as you, with your files.
 
 **Known program problems.** So far `compare` has not traced any failure to 25.3.0.
@@ -75,18 +88,24 @@ As of 2026-12-27.
 | 26 Dec, midday | `xlab.sh`: your own programs on 25.3.0 | The question changed from "how fast?" to "can I use it?" |
 | 26 to 27 Dec | Tests with pictures, menu entries, clipboard, files, passwords, crash reports | Almost every fault came from the space between programs: launchers, message buses, keyrings, helpers |
 | 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
+| 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
 
-Four rules came out of the mistakes on the way:
+Five rules came out of the mistakes on the way:
 
 1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
 2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
 3. **Show the reason, not the last lines.** The useful line is often not the last one.
 4. **Close programs the way a person does**, so that they can save and undo what they changed.
+5. **Test with things made for the test.** Never with your files, settings or profile.
 
 ## What this project is for
 
 *Research question.* Which programs that one person relies on keep working when the display server changes from the
 installed XLibre to 25.3.0, and what does it take to use them there every day?
+
+*Claim to be tested.* For each program *p* and each task *t* that matters to its user, *t* gives the same result on 25.3.0
+as on the installed server. One counterexample that repeats, and that a control pins on the server, refutes it. Passing
+tests only make it more believable, and only for the tasks that were tried.
 
 *Method.* Change one variable. The programs, files, settings and kernel stay the same; only the X server differs. Each
 program runs on a nested server built from the release tag, with its own key, message bus and clipboard. A run is scored
@@ -94,7 +113,12 @@ automatically (window, pixels, exit code, crash trace) and then by the person wh
 
 *What can mislead.*
 - A nested server is not a full desktop: no direct access to the card, and another window manager.
-- "It opened" is weaker than "it works".
+- "It opened" is weaker than "it works". How a test decides, its *oracle*, sets which faults it can find
+  ([Memon and others, 2003][oracle]). A picture is a weak oracle. The saved file is a strong one: it does not depend on
+  colors, fonts or timing.
+- Timing. In a study of 235 unreliable tests of user interfaces, [45% came from waiting wrongly][flaky]. The tests here
+  wait for something to happen (a window, a changed file) wherever they can, up to a limit.
+- Artificial keys come from [XTEST][xtest], not from your keyboard. X servers have had [layout faults there][xtestbug].
 - A failure alone does not accuse the server. `compare` therefore adds two controls and changes one thing at a time, the
   idea behind [differential testing][difftest]:
 
@@ -116,8 +140,8 @@ In order of value for the question above. None of this is built yet.
 
 | | Improvement | Why |
 | --- | --- | --- |
-| 1 | **Score what a program can do**, beyond answering a key: type, use a menu, save, through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" |
-| 2 | **A third control: the installed version in a window.** `compare` cannot yet tell 25.3.0 from running in a window | Needed before a fault is reported upstream |
+| 1 | **A third control: the installed version in a window.** `compare` cannot yet tell 25.3.0 from running in a window | Needed before a fault is reported upstream |
+| 2 | **Strong checks for more programs**: LibreOffice, VS Code, browsers. Menus and buttons through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" for more than text editors |
 | 3 | **Ready-made server image** from GitHub Actions, with a signed [build attestation][attest] | Replaces the 2 to 20 minute build by a download that can be verified |
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
@@ -142,6 +166,10 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
+[oracle]: https://obj.umiacs.umd.edu/papers_for_stories/MemonASE2003.pdf
+[flaky]: https://arxiv.org/pdf/2103.02669.pdf
+[xtest]: https://www.x.org/releases/current/doc/libXtst/xtestlib.html
+[xtestbug]: https://gitlab.freedesktop.org/xorg/xserver/-/issues/1155
 [difftest]: https://en.wikipedia.org/wiki/Differential_testing
 [attest]: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations
 [vgl]: https://github.com/VirtualGL/virtualgl

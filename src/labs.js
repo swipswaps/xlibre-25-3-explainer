@@ -313,6 +313,14 @@ export const testLabel = (command) => {
   const [first, second = ''] = command.split(/\s+/);
   return first.split('/').pop() + (second.startsWith('--') ? ` ${second}` : '');
 };
+// What the test of the keyboard found out, strongest first.
+export const KEYS = {
+  saves: ['ok', 'Typing and saving work: checked in the saved file'],
+  lost: ['warn', 'The typed sentence did not reach the saved file'],
+  yes: ['ok', 'Answers the keyboard'],
+  no: ['dim', 'No reaction to F10 or Shift+Tab seen'],
+  moves: ['dim', 'Keyboard not tested: the picture changes all the time']
+};
 // What xlab.sh compare found out: the same program on your own X server.
 export const CAUSES = {
   server: ['bad', 'Works on your own X server: 25.3.0, or running in a window, is the cause'],
@@ -325,7 +333,7 @@ export const testReport = (tests, verdictsList) => [
   `XLibre 25.3.0: ${tests.filter((t) => t.status === 'opened').length} of ${tests.length} programs opened`,
   ...tests.map((t) => {
     const said = verdictsList.find((v) => v.name === t.program);
-    return `${t.program}: ${t.status === 'opened' ? `opened in ${t.seconds} s${t.needs ? ` with ${t.needs}` : ''}` : `${TESTED[t.status]?.[1] || t.status}, ${t.text}`}${CAUSES[t.cause] ? `. ${CAUSES[t.cause][1]}` : ''}${said ? `; I say: ${said.text}` : ''}`;
+    return `${t.program}: ${t.status === 'opened' ? `opened in ${t.seconds} s${t.needs ? ` with ${t.needs}` : ''}` : `${TESTED[t.status]?.[1] || t.status}, ${t.text}`}${KEYS[t.keys] ? `. ${KEYS[t.keys][1]}` : ''}${CAUSES[t.cause] ? `. ${CAUSES[t.cause][1]}` : ''}${said ? `; I say: ${said.text}` : ''}`;
   })
 ].join('\n');
 export const verdictNote = (name, text) => `On XLibre 25.3.0: ${name} ${text}`;

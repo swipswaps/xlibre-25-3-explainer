@@ -68,13 +68,16 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh log                   what happened, with times (UTC)
   scripts/xlab.sh stop                  close them all
 
+  scripts/xlab.sh test editors          type a sentence in each text editor,
+                                        save, and check the saved file
   scripts/xlab.sh compare               is 25.3.0 to blame for the failures?
                                         opens them on your own desktop too
 
 A test opens each program, checks that it draws something and answers F10 or
 Shift+Tab, takes a small picture and closes it. It never types in a program that
 runs as administrator. The results are on the page. VS Code and browsers are
-tested with an empty profile. A test cannot tell whether a program works well:
+tested with an empty profile, and text editors with empty settings and a file
+made for the test, never one of yours. A test cannot tell whether a program works well:
 look at the picture, then press "It works" or "It has a problem".
 
 To use a program on 25.3 every day, put it in your menu:
