@@ -58,6 +58,9 @@ done
 keys() { echo typed >> "$work/wrong"; }; own_titles() { echo "letter to the bank.odt"; }
 is "typing: never into another file" "$(writes x "$work/note.txt")$(cat "$work/wrong" 2>&1 | grep -c typed)" error0
 edits /usr/bin/kate -b; is "typing: kate is an editor" "$?" 0
+edits libreoffice --writer; is "typing: LibreOffice needs --writer" "$?" 0
+printf '<x>Made by xlab.sh test.</x>' > "$work/note.fodt"; keys() { printf '<p><b>%s</b>%s</p>' "$SENTENCE" "$FIRST_LINE" > "$work/note.fodt"; }; own_titles() { echo note.fodt; }
+is "typing: LibreOffice marks up the text" "$(writes x "$work/note.fodt")" saves
 edits kate notes.txt; is "typing: not when you name a file" "$?" 1
 unset -f sleep
 
@@ -84,6 +87,7 @@ is "compare: chance with normal settings" "$(verdict 1 0 0)" varies
 is "compare: works nowhere" "$(verdict 1 1 "")" program
 is "compare: open on the desktop already" "$(verdict 1 3 "")" open
 is "compare: no password" "$(verdict 2 "" "")" password
+is "control: obeys only your page" "$(python3 "$HERE/scripts/test_control.py" "$(mktemp -d -p "$work")")" fine
 echo "1..$n"
 [ "$bad" -eq 0 ]
 # END test_xlab.sh

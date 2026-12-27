@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import * as L from './labs.js';
+import Desk from './Desk.jsx';
 
 const Buffers3D = lazy(() => import('./Buffers3D.jsx'));
 const API = 'http://127.0.0.1:8000';
@@ -748,6 +749,7 @@ export default function App() {
           {probe && <> · Your X server: <strong>{probe.x.vendor || 'not detected'} {release(probe.x)}</strong> · Graphics: <strong>{cards.map((c) => c.driver).join(', ') || 'none found'}</strong></>}
         </p>
       </header>
+      <Desk probe={probe} />
       <nav aria-label="Steps">{STEPS.map((s, i) => (
         <button key={s.id} type="button" aria-current={i === tour.step ? 'step' : undefined} onClick={() => goTo(i)}>{stepDone(s) ? '✓' : i + 1} {s.title}</button>))}
       </nav>
@@ -798,5 +800,9 @@ th,td{text-align:left;padding:.4rem .6rem .4rem 0;border-bottom:1px solid #33415
 svg{width:100%;height:auto;color:#cbd5e1}svg text{fill:#cbd5e1;font-size:12px}
 canvas{max-width:100%;border-radius:4px;image-rendering:pixelated}figure{margin:0}figcaption,.dim,small{color:#a3b1c6;font-size:.88rem}
 .tasks,.notes{list-style:none;padding:0}.notes li{padding:.4rem 0;border-bottom:1px solid #334155}.notes small{display:block}
-.log{list-style:none;padding:0;font-size:.88rem;overflow-wrap:anywhere}.log time{color:#a3b1c6}.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}.cards li{background:#0b101b;border-radius:6px;padding:.6rem;overflow-wrap:anywhere}.cards img,.none{width:100%;height:130px;object-fit:contain;background:#1e293b;border-radius:4px}.none{display:grid;place-items:center;color:#a3b1c6}.cards .row{gap:.4rem;margin:.4rem 0 0}fieldset{border:1px solid #334155;border-radius:6px}.pick{max-height:190px;overflow:auto}.update{background:#0369a1;border-radius:6px;padding:.6rem .8rem}.how li{margin:.6rem 0}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
+.log{list-style:none;padding:0;font-size:.88rem;overflow-wrap:anywhere}.log time{color:#a3b1c6}.cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}.cards li{background:#0b101b;border-radius:6px;padding:.6rem;overflow-wrap:anywhere}.cards img,.none{width:100%;height:130px;object-fit:contain;background:#1e293b;border-radius:4px}.none{display:grid;place-items:center;color:#a3b1c6}.cards .row{gap:.4rem;margin:.4rem 0 0}fieldset{border:1px solid #334155;border-radius:6px}.pick{max-height:190px;overflow:auto}.update{background:#0369a1;border-radius:6px;padding:.6rem .8rem}.how li{margin:.6rem 0}
+.desk{border:1px solid #38bdf8;padding:0 1.1rem 1.1rem;background:linear-gradient(180deg,#12233d,#111827 45%)}.desk h3{margin:0;font-size:1rem}.desk .bar{justify-content:space-between;margin:0}.desk>.bar{padding:.8rem 0}.desk .said:empty{display:none}.said{overflow-wrap:anywhere;color:#fde68a}
+.two{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:1.4rem}@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}.two select,.two label input{max-width:100%;min-width:0}.two .row{gap:.6rem .8rem}.two label input{width:8rem}
+.tabs [aria-pressed=true]{background:#0369a1;border-color:#38bdf8}.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.5rem;max-height:330px;overflow:auto;padding:3px;margin:.5rem 0}.items button{text-align:left;overflow-wrap:anywhere}.items small,.jobs small{display:block;font-size:.78rem;overflow-wrap:anywhere}.items small.ok{color:#4ade80}.items small.bad{color:#f87171}.items small.warn{color:#fbbf24}
+article{border:1px solid #475569;border-radius:8px;margin:.7rem 0;overflow:hidden}article .bar{background:#1e3a5f;padding:.4rem .6rem}article ul,.jobs{list-style:none;margin:0;padding:.4rem .6rem}article li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.3rem .6rem;padding:.3rem 0}article li>span:first-child{overflow-wrap:anywhere}.tools{display:flex;flex-wrap:wrap;gap:.3rem}.jobs{padding:0}.jobs li{padding:.3rem 0;border-bottom:1px solid #334155}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}a{color:#7dd3fc}
 `;

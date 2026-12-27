@@ -150,6 +150,51 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await expect(page.getByText('All steps complete')).toBeVisible();
 });
 
+// The helper itself is tested by scripts/test_control.py. Here it is played by the test.
+test('local: the control desk asks its helper, and copies commands without one', async ({ page, context }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page, LOCAL_URL);
+  await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands');
+  await page.getByLabel('Any command').fill('kate notes.txt');
+  await page.getByRole('button', { name: 'Run command' }).click();
+  await expect(page.getByTestId('desk-said')).toContainText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/xlab\.sh run try kate notes\.txt$/);
+
+  const asked: object[] = [];
+  let on = true;
+  await page.route('http://127.0.0.1:45678/**', async (r) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type' };
+    const path = new URL(r.request().url()).pathname;
+    if (r.request().method() === 'OPTIONS') { await r.fulfill({ status: 204, headers: cors }); return; }
+    if (path === '/key') { await r.fulfill({ headers: cors, json: { key: 'k' } }); return; }
+    if (!on || r.request().headers().authorization !== 'Bearer k') { await r.fulfill({ status: 403, headers: cors, json: { error: 'wrong key' } }); return; }
+    if (path === '/do') asked.push(r.request().postDataJSON());
+    await r.fulfill({ headers: cors, json: path === '/do' ? { ok: true } : { programs: [{ name: 'Kate', command: 'kate -b' }, { name: 'Calculator', command: 'xcalc' }], settings: [{ name: 'Mouse', command: 'mouse-settings' }],
+      screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', hidden: false, zoomed: false }] }], jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }] } });
+  });
+  await page.goto('about:blank');
+  await page.goto(`${LOCAL_URL}#control=45678.once`);
+  await expect(page.getByTestId('desk-status')).toHaveText('Buttons work directly');
+  expect(page.url()).not.toContain('control');
+  await page.getByLabel('Find in programs').fill('calc');
+  await page.getByLabel('Find in programs').press('Enter');
+  await page.getByLabel('Open on').selectOption('work');
+  await page.getByLabel('Any command').fill('kate a.txt');
+  await page.getByRole('button', { name: 'Run command' }).click();
+  await page.getByRole('button', { name: 'Hide: notes' }).click();
+  await page.getByRole('article', { name: 'Screen work' }).getByRole('button', { name: 'To front' }).click();
+  await page.getByRole('button', { name: 'Stop it' }).click();
+  await page.getByRole('button', { name: 'Settings (1)' }).click();
+  await page.getByRole('button', { name: 'Mouse' }).click();
+  await page.getByRole('button', { name: 'Tools', exact: true }).click();
+  await page.getByRole('button', { name: 'Is 25.3.0 to blame?' }).click();
+  await expect.poll(() => asked).toEqual([{ do: 'run', command: 'xcalc', where: 'try', size: '1100x700' }, { do: 'run', command: 'kate a.txt', where: 'work' }, { do: 'window', screen: 'work', action: 'hide', id: '0x1' },
+    { do: 'screen', action: 'front', screen: 'work' }, { do: 'stopjob', id: 1 }, { do: 'setting', command: 'mouse-settings' }, { do: 'tool', tool: 'compare', command: 'kate -b' }]);
+  on = false;
+  await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands', { timeout: 8000 });
+});
+
 test('local: an outdated copy of the page fetches the new one', async ({ page, request }) => {
   test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
   const old = (await (await request.get(LOCAL_URL)).text()).replace(/index-[\w-]+\.js/, 'index-gone.js');

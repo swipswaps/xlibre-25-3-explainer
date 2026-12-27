@@ -270,7 +270,7 @@ export function namespaceConfig(table, cookies) {
 // The lab container (lab/Dockerfile) is the 25.3.0 tag, so this works whatever X server you run.
 export const LAB_BUILD = 'docker build -t xlibre-lab lab';
 // Ways to use 25.3.0 with the reader's own programs. Ref: scripts/xlab.sh
-const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 export const USES = {
   window: { label: 'Try a program on 25.3', why: 'Find out whether a program you rely on works before you upgrade your desktop.',
     see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
@@ -313,6 +313,31 @@ export const testLabel = (command) => {
   const [first, second = ''] = command.split(/\s+/);
   return first.split('/').pop() + (second.startsWith('--') ? ` ${second}` : '');
 };
+// The tools of the control desk: name, whether it needs a program, label, explanation.
+export const DESK_TOOLS = [
+  ['test', true, 'Test it on 25.3.0', 'Opens it, tries the keyboard, takes a picture, closes it'],
+  ['compare', true, 'Is 25.3.0 to blame?', 'Opens it on your own desktop too, and compares'],
+  ['menu', true, 'Add to my menu', 'Adds an entry that starts it on 25.3.0'],
+  ['unmenu', true, 'Take out of my menu', 'Removes that entry. Your normal one stays'],
+  ['test', false, 'Test the next 6', 'Programs that were not tested yet'],
+  ['again', false, 'Test the failed ones again', 'Repeats every test that failed'],
+  ['editors', false, 'Test typing and saving', 'In text editors and LibreOffice Writer, with a file made for it'],
+  ['leftovers', false, 'Check after GParted', 'Did it undo its temporary changes to your system?']
+];
+// The command that does the same as a button of the control desk.
+export function deskCommand(want, tool) {
+  const { command = '', screen = '' } = want;
+  if (want.do === 'control') return `${tool} control`;
+  if (want.do === 'setting') return command;
+  if (want.do === 'run') {
+    if (want.where === 'desktop') return command;
+    if (want.where === 'terminal') return `${tool} sixel ${command}`;
+    return `${want.size && want.size !== '1100x700' ? `XLAB_SIZE=${want.size} ` : ''}${tool} run ${want.where} ${command}`;
+  }
+  const words = { test: command ? `test ${quote(command)}` : 'test next', again: 'test again', editors: 'test editors', compare: `compare ${command && quote(command)}`, leftovers: 'leftovers',
+    menu: `menu ${command}`, unmenu: `menu --remove ${command}`, stopall: 'stop', stop: `stop ${screen}`, copyin: `copy-in ${screen}`, copyout: `copy-out ${screen}` }[want.tool];
+  return `${tool} ${words}`.trimEnd();
+}
 // What the test of the keyboard found out, strongest first.
 export const KEYS = {
   saves: ['ok', 'Typing and saving work: checked in the saved file'],

@@ -85,6 +85,10 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.equal(L.testReport([{ program: 'mpv', status: 'empty', text: 'why' }, { program: 'kate', status: 'opened', seconds: 2 }], [{ name: 'kate', text: 'works' }]),
     'XLibre 25.3.0: 1 of 2 programs opened\nmpv: opened, but stayed empty, why\nkate: opened in 2 s; I say: works');
   assert.equal(L.useCommands('many', '', {}, ['kate -b', 'xterm']), "scripts/xlab.sh test 'kate -b' xterm");
+  assert.deepEqual([{ do: 'run', where: 'try', command: 'kate -b' }, { do: 'run', where: 'big', size: '1600x900', command: 'kate' }, { do: 'run', where: 'desktop', command: 'kate' },
+    { do: 'run', where: 'terminal', command: 'kate' }, { do: 'setting', command: 'xfce4-mouse-settings' }, { do: 'tool', tool: 'test' }, { do: 'tool', tool: 'compare', command: 'kate -b' }, { do: 'control' }].map((w) => L.deskCommand(w, 'x')),
+  ['x run try kate -b', 'XLAB_SIZE=1600x900 x run big kate', 'kate', 'x sixel kate', 'xfce4-mouse-settings', 'x test next', "x compare 'kate -b'", 'x control']);
+  for (const [tool, one] of L.DESK_TOOLS) assert.doesNotMatch(L.deskCommand({ do: 'tool', tool, ...(one && { command: 'kate' }) }, 'x'), /undefined/);
   assert.equal(L.useCommands('apart', 'kate').split('\n').length, 3);
   const said = [L.verdictNote('kate', 'works'), L.verdictNote('kate', 'has a problem: blank'), L.verdictNote('My app', 'has a problem: it works slowly'), 'kate works'];
   assert.deepEqual(L.verdicts(said.map((note) => ({ note }))).map((v) => [v.name, v.works]), [['kate', true], ['My app', false]]);

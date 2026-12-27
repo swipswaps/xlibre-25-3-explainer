@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Tests for the helper behind the page's buttons: whom it obeys, and what it refuses. Opens no window.
+
+  python3 scripts/test_control.py FOLDER      FOLDER must be empty; everything is written there
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+BAD = []
+
+
+def main(folder):
+    work = pathlib.Path(folder).resolve()
+    entries = work / "data/applications"
+    entries.mkdir(parents=True)
+    (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
+    env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"),
+           "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work)}
+    with subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], env=env, stdout=subprocess.DEVNULL) as proc:
+        card = work / "xlab/control.json"
+        for _ in range(100):
+            if card.exists() and card.read_text().endswith("}"):
+                break
+            time.sleep(0.1)
+        me = json.loads(card.read_text())
+        try:
+            check(me, card, work)
+        finally:
+            proc.terminate()
+    same("it tidies up when it ends", card.exists(), False)
+    print("fine" if not BAD else "; ".join(BAD))
+
+
+def same(name, got, want):
+    if got != want:
+        BAD.append(f"{name}: got {got!r}, want {want!r}")
+
+
+def check(me, card, work):
+    def call(path, body=None, **change):
+        head = {"Origin": me["page"], "Authorization": "Bearer " + me["key"], **change}
+        req = urllib.request.Request(f"http://127.0.0.1:{me['port']}{path}", headers={k: v for k, v in head.items() if v},
+                                     data=None if body is None else json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read())
+
+    def do(**want):
+        return call("/do", want)
+
+    same("only you can read the key", oct(card.stat().st_mode & 0o777), "0o600")
+    same("your page may look", call("/state")[0], 200)
+    for name, change in {"a wrong key": {"Authorization": "Bearer x"}, "no key": {"Authorization": ""}, "the public page": {"Origin": "https://swipswaps.github.io"},
+                         "no page at all": {"Origin": ""}, "a name that points here": {"Host": f"evil.example:{me['port']}"}}.items():
+        same(name, (call("/state", **change)[0], call("/do", {"do": "run", "command": "touch " + str(work / "bad"), "where": "desktop"}, **change)[0]), (403, 403))
+    same("a new code needs the key", call("/code", {}, Authorization="")[0], 403)
+    code = call("/code", {})[1]["code"]
+    same("a code gives the key", call("/key", {"code": code}, Authorization="")[1].get("key") == me["key"], True)
+    same("but only once", call("/key", {"code": code}, Authorization="")[0], 400)
+    same("and not to another site", call("/key", {"code": call("/code", {})[1]["code"]}, Authorization="", Origin="https://evil.example")[0], 403)
+
+    same("your settings are listed", [s["name"] for s in call("/state")[1]["settings"]], ["My setting"])
+    same("only your settings start as settings", do(do="setting", command="touch x")[0], 400)
+    same("a command runs", do(do="run", where="desktop", command=f"touch '{work}/one' '{work}/two;touch {work}/bad'")[0], 200)
+    for _ in range(50):
+        if (work / "one").exists():
+            break
+        time.sleep(0.1)
+    same("without a shell", ((work / "one").exists(), (work / "bad").exists()), (True, False))
+    for name, want in {"an unknown program": {"do": "run", "command": "no-such-program-x", "where": "try"}, "a bad screen name": {"do": "run", "command": "true", "where": "../x"},
+                       "an option as a name": {"do": "run", "command": "true", "where": "--now"}, "a bad size": {"do": "run", "command": "true", "where": "try", "size": "1x1;id"},
+                       "an open quote": {"do": "run", "command": "true '", "where": "try"}, "a closed screen": {"do": "tool", "tool": "stop", "screen": "gone"},
+                       "an unknown tool": {"do": "tool", "tool": "build"}, "an unknown action": {"do": "window", "screen": "try", "action": "list"}, "nonsense": {}}.items():
+        same("refuses " + name, do(**want)[0], 400)
+    same("a list is not a request", call("/do", [1])[0], 400)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    main(sys.argv[1])
+# END test_control.py

@@ -150,10 +150,11 @@ KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "Termi
 
 
 # These call themselves settings, but they are programs of their own and work in any window.
+DESKTOP = "part of your own desktop"
 STANDALONE = ("pavucontrol", "firewall-config", "dnfdragora", "system-config-language", "xfce4-about")
 
 
-def programs(files=False, left_out=None):
+def programs(files=False, left_out=None, settings=None):
     """Graphical programs in this computer's menus.
 
     Ref: https://specifications.freedesktop.org/desktop-entry-spec/latest/
@@ -175,6 +176,9 @@ def programs(files=False, left_out=None):
         if why:
             if left_out is not None and why != "hidden":  # hidden entries are not in your menus either
                 left_out.append((why, entry.get("Name", path.stem), shlex.join(words)))
+            if settings is not None and why == DESKTOP and "Settings" in entry.get("Categories", "") and shutil.which(words[0]) \
+                    and all(path.name != pathlib.Path(s["file"]).name for s in settings):
+                settings.append({"name": entry.get("Name", path.stem), "command": shlex.join(words), "file": str(path)})
             continue
         if path.name in found:
             continue
@@ -201,7 +205,7 @@ def why_not(entry, words):
         return "hidden"
     # Settings, log-out and panel entries act on your own desktop. They mean nothing in another window.
     if (entry.get("OnlyShowIn") or "Settings" in entry.get("Categories", "")) and os.path.basename(words[0]) not in STANDALONE:
-        return "part of your own desktop"
+        return DESKTOP
     if words[0] in ("env", "flatpak", "sh", "bash"):
         return f"started through {words[0]}, which xlab.sh has not been tested with"
     if not shutil.which(words[0]):

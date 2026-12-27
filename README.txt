@@ -19,6 +19,23 @@ Port 8080 taken?  FRONTEND_PORT=8081 docker compose up -d --build
 The ship script reuses whichever port your frontend already has.
 
 
+THE CONTROL DESK
+
+  scripts/xlab.sh control         open the page with working buttons
+  scripts/xlab.sh control stop    end the helper; your programs stay open
+  scripts/xlab.sh control url     an address that works once, if no page opened
+
+At the top of the page:
+  Programs   press one to start it on a 25.3.0 screen, inside a terminal, or
+             on your normal desktop. You can type any command too.
+  Tools      test, compare, add to your menu, check after GParted.
+  Settings   your desktop's own settings. They always open on your desktop.
+  Screens    each 25.3.0 window is a screen. Bring it to the front or back,
+             and do the same with each window on it, or hide, zoom, close it.
+Without the helper, and on the public site, the buttons copy the command.
+README.md says who may press them.
+
+
 THE SEVEN STEPS
 
 Each step lists tasks. They tick themselves off when you do them. Press
@@ -68,7 +85,8 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh log                   what happened, with times (UTC)
   scripts/xlab.sh stop                  close them all
 
-  scripts/xlab.sh test editors          type a sentence in each text editor,
+  scripts/xlab.sh test editors          type a sentence in each text editor
+                                        and LibreOffice Writer,
                                         save, and check the saved file
   scripts/xlab.sh compare               is 25.3.0 to blame for the failures?
                                         opens them on your own desktop too
@@ -206,6 +224,9 @@ OTHER SCRIPTS
 
   scripts/explainer_deps.sh   check, install or verify this project's tools
   scripts/xlab.sh             use 25.3.0 with your own programs
+  scripts/control.py          the helper behind the page's buttons
+  scripts/test_control.py     tests whom that helper obeys
+  scripts/windows.py          lists and arranges windows, used by control.py
   scripts/close_windows.py    asks windows to close, used by xlab.sh
   scripts/menu_entry.py       menu entries, used by xlab.sh menu
   scripts/press_keys.py       presses keys in a window, used by xlab.sh test

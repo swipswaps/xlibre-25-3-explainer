@@ -20,10 +20,14 @@ docker compose up -d --build        # the page and its storage
 xdg-open http://127.0.0.1:8080/     # port taken? put FRONTEND_PORT=8081 before "docker compose"
 ```
 
-Then open a program on 25.3.0. The first time builds the servers, which takes 2 to 20 minutes.
+Then run `scripts/xlab.sh control`. It opens the page with working buttons at the top: start any program, tool or
+setting, and arrange or close what is open. On the public site the same buttons copy the command instead.
+
+Or open a program from a terminal. The first time builds the servers, which takes 2 to 20 minutes.
 
 | I want to | Command |
 | --- | --- |
+| use buttons instead of commands | `scripts/xlab.sh control` |
 | try a program | `scripts/xlab.sh run try kate` |
 | open a file with the program I normally use | `scripts/xlab.sh open ~/photo.jpg` |
 | find out which of my programs work | `scripts/xlab.sh test all` |
@@ -44,9 +48,21 @@ A test climbs as far as it safely can. Each level proves more than the one befor
 | --- | --- | --- |
 | opened | a real window with a picture in it, not a password box or a start-up picture | every program |
 | answers | the picture changes after F10 or Shift+Tab, and does not change by itself | programs that do not run as administrator |
-| saves | a typed sentence is in the saved file, exactly once, and the rest of the file is as it was | nine common text editors, with empty settings and a file made for the test |
+| saves | a typed sentence is in the saved file, exactly once, and the rest of the file is as it was | nine common text editors and LibreOffice Writer, with empty settings and a file made for the test |
 
 Whether a program works *well* is for you to say, on the page.
+
+### Who may press the buttons
+
+A page cannot start programs, so `scripts/control.py` does it, and only while you want it: `scripts/xlab.sh control stop`
+ends it. It listens on 127.0.0.1 only. Every request needs a random key and must come from your local page; the page
+trades a code that works once for that key. Commands never pass through a shell. Other sites are refused, this
+project's public site too. `scripts/test_control.py` checks each of these. What was started is in `xlab/control.log`, in
+the folder that `$XDG_RUNTIME_DIR` names.
+
+The desk follows ideas from the manual of [amiwm][amiwm], a window manager after the Amiga's: a stack of screens, windows
+to front, back, hide and zoom, a menu of tools, a box for a command. It contains no code from amiwm, whose
+[license][amiwmlic] does not allow modified versions to be distributed without the author's consent.
 
 ## Where we are
 
@@ -57,8 +73,9 @@ As of 2026-12-27.
 - `test all` covers every program in the menus, except those that belong to the desktop itself.
 - Links, sign-in pages, password questions, crashes and unsaved work are handled, and each failure says why.
 - `compare` opens a failed program on your own X server too, and says whether 25.3.0 can be the cause.
-- `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany and FeatherPad.
-  All nine passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
+- `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany, FeatherPad
+  and LibreOffice Writer. All ten passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
+- The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
 **Known limits**
@@ -68,6 +85,7 @@ As of 2026-12-27.
 - Xmodesetting needs the real display, so it is only planned here, not run.
 - The typing test uses the US keyboard layout that these windows start with. Your own typing follows your desktop's
   layout; that was checked once with a German one, outside this test.
+- Whoever has the key of the control desk can start programs as you. See [who may press the buttons](#who-may-press-the-buttons).
 - It separates windows, keys and clipboards. It is **not** a sandbox for malware: programs run as you, with your files.
 
 **Known program problems.** So far `compare` has not traced any failure to 25.3.0.
@@ -89,6 +107,7 @@ As of 2026-12-27.
 | 26 to 27 Dec | Tests with pictures, menu entries, clipboard, files, passwords, crash reports | Almost every fault came from the space between programs: launchers, message buses, keyrings, helpers |
 | 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
 | 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
+| 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
 
 Five rules came out of the mistakes on the way:
 
@@ -141,12 +160,12 @@ In order of value for the question above. None of this is built yet.
 | | Improvement | Why |
 | --- | --- | --- |
 | 1 | **A third control: the installed version in a window.** `compare` cannot yet tell 25.3.0 from running in a window | Needed before a fault is reported upstream |
-| 2 | **Strong checks for more programs**: LibreOffice, VS Code, browsers. Menus and buttons through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" for more than text editors |
+| 2 | **Strong checks for more programs**: VS Code, browsers, spreadsheets. Menus and buttons through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" for more programs |
 | 3 | **Ready-made server image** from GitHub Actions, with a signed [build attestation][attest] | Replaces the 2 to 20 minute build by a download that can be verified |
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
-| 7 | **Push instead of polling**: the page asks every 3 s today | Faster and quieter |
+| 7 | **Push instead of polling**: the page and its control desk ask every 3 s today | Faster and quieter |
 | 8 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
 
 ## Work on it
@@ -166,6 +185,8 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
+[amiwm]: https://github.com/sdomi/amiwm
+[amiwmlic]: https://github.com/sdomi/amiwm/blob/master/LICENSE.md
 [oracle]: https://obj.umiacs.umd.edu/papers_for_stories/MemonASE2003.pdf
 [flaky]: https://arxiv.org/pdf/2103.02669.pdf
 [xtest]: https://www.x.org/releases/current/doc/libXtst/xtestlib.html

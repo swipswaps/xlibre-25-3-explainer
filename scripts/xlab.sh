@@ -24,6 +24,8 @@
 #   xlab.sh check NAME OTHER           show that OTHER cannot reach NAME
 #   xlab.sh stop [NAME]                close one window, or all of them. Programs may ask to save first;
 #                                      stop --now does not wait for that
+#   xlab.sh control                    open the page with working buttons: run, arrange and close programs, tools and
+#                                      settings. "control stop" ends the helper that does it
 #   xlab.sh leftovers                  check that gparted has undone its temporary changes to your system
 #   xlab.sh build                      build the servers (the other commands do it when needed)
 #
@@ -571,9 +573,23 @@ keys() { # name, keys
 # Text editors get a harder test: type a sentence, press Ctrl+S, and look at the file itself. The file decides, not
 # the picture. Each has its own way to save under a new name, so the file exists before.
 EDITORS="kate kwrite mousepad gnome-text-editor gedit xed pluma geany featherpad"
+FIRST_LINE="Made by xlab.sh test."
+# LibreOffice Writer gets a file in its own format, as plain text: .fodt. For .txt it would ask about the format.
+# Ref: https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html
+test_file() { # folder, program and options; prints the file's name
+  case "${2##*/}${3:-}" in
+    libreoffice--writer)
+      # New settings make it greet you in a window of its own, which would catch the typing.
+      mkdir -p "$1/config/libreoffice/4/user"
+      printf '%s' '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop></item><item oor:path="/org.openoffice.Setup/Product"><prop oor:name="ooSetupLastVersion" oor:op="fuse"><value>'"$("$2" --version | cut -d' ' -f2 | cut -d. -f1,2)"'</value></prop></item></oor:items>' > "$1/config/libreoffice/4/user/registrymodifications.xcu"
+      printf '%s' '<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><text:p>'"$FIRST_LINE"'</text:p></office:text></office:body></office:document>' > "$1/typing-test.fodt"; echo "$1/typing-test.fodt" ;;
+    *) printf '%s\n' "$FIRST_LINE" > "$1/typing-test.txt"; echo "$1/typing-test.txt" ;;
+  esac
+}
 SENTENCE="Xlibre types and saves"
 edits() { # program and options: is it one of them, and was it named without a file?
   local w
+  if [ "${1##*/}" = libreoffice ]; then [ "$#" = 2 ] && [ "$2" = --writer ]; return; fi
   case " $EDITORS " in *" ${1##*/} "*) ;; *) return 1 ;; esac
   for w in "${@:2}"; do case "$w" in -*) ;; *) return 1 ;; esac; done
 }
@@ -588,6 +604,8 @@ writes() { # name, file
     after="$(cat "$2")"
     # Exactly this sentence was added, once, and the rest is as it was.
     if [ "$after" != "$before" ] && [ "${after/"$SENTENCE"/}" = "$before" ]; then echo saves; return 0; fi
+    # Writer adds its styles to the file, so there the sentence must stand right before the first line.
+    case "$2$(printf '%s' "$after" | awk '{ gsub(/<[^>]*>/, "") } 1')" in *.fodt*"$SENTENCE$FIRST_LINE"*) echo saves; return 0 ;; esac
     sleep 0.5
   done
   echo lost
@@ -665,14 +683,15 @@ try_all() { # programs
     if [ "$cmd" = again ]; then mapfile -t words < <(python3 "$HERE/scripts/program_tests.py" failed); list+=("${words[@]}"); continue; fi
     if [ "$cmd" = editors ]; then
       n=0; for i in $EDITORS; do if command -v "$i" >/dev/null; then list+=("$i"); n=1; fi; done
-      [ "$n" = 1 ] || say "none of these editors is installed: $EDITORS"
+      if command -v libreoffice >/dev/null; then list+=("libreoffice --writer"); n=1; fi
+      if [ "$n" = 0 ]; then say "no program for this test is installed. It knows: $EDITORS, LibreOffice Writer"; [ "$#" -gt 1 ] || return 0; fi
       continue
     fi
     case "$cmd" in next) n=6 ;; all) n=999 ;; *) list+=("$cmd"); continue ;; esac
     mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n "$n" | cut -f1); list+=("${words[@]}")
   done
   set -- "${list[@]}"; n=0
-  [ "$#" -gt 0 ] || { say "nothing to test: every program in your menus has been tested, or none was found. Name some: xlab.sh test PROGRAM ..."; return 0; }
+  [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found. Name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
   for cmd in "$@"; do
@@ -687,7 +706,7 @@ try_all() { # programs
       if edits "${words[@]}"; then
         # In memory, and gone when you log out.
         EMPTY="$(mktemp -d "$DIR/editor.XXXXXX")"; mkdir -p "$EMPTY/config" "$EMPTY/data" "$EMPTY/state"
-        file=("$EMPTY/typing-test.txt"); printf 'Made by xlab.sh test.\n' > "${file[0]}"
+        file=("$(test_file "$EMPTY" "${words[@]}")")
         event INFO "$label is tested with empty settings and a file of its own, so yours are not touched"
       fi
       if run "$name" "${words[@]}" "${file[@]}"; then worked=1
@@ -828,7 +847,7 @@ compare() { # programs
   build || return 2
   desktop -d --name "$box" "$IMAGE" sleep 3600 >/dev/null || return 2
   # shellcheck disable=SC2064
-  trap "docker rm -f $box >/dev/null; if [ -s '$DIR/compare.pid' ]; then pkill -TERM -s \$(cat '$DIR/compare.pid'); fi; exit 130" INT
+  trap "docker rm -f $box >/dev/null; if [ -s '$DIR/compare.pid' ]; then pkill -TERM -s \$(cat '$DIR/compare.pid'); fi; exit 130" INT TERM
   event INFO "comparing $(printf '%s; ' "${list[@]}" | cut -c1-200)each opens on your desktop for a moment and closes again; please leave it alone"
   for cmd in "${list[@]}"; do
     n=$((n + 1)); read -r -a words <<< "$cmd"; label="${words[0]##*/}"
@@ -1032,6 +1051,7 @@ case "$cmd" in
   _clip) clipboard "$1" ;;
   apps) apps ;;
   leftovers) leftovers ;;
+  control) python3 "$HERE/scripts/control.py" "$@" ;;
   log) cat "$DIR/xlab.log" ;;
   _watch) watch "$1" "${2:-}" ;;
   _opened) opened "$1" ;;
