@@ -262,6 +262,19 @@ live() { # the file name holds a hash of the content, so an equal name means thi
   return 2
 }
 
+live_tests() { # a network that drops for a moment says nothing about the page, so wait for it and look again
+  local i out=".backups/live-${STAMP}.log"
+  for i in 1 2 3; do
+    npx playwright test --retries=1 -g "GitHub Pages" 2>&1 | tee "$out"
+    if [ "${PIPESTATUS[0]}" -eq 0 ]; then return 0; fi
+    # Ref: https://source.chromium.org/chromium/chromium/src/+/main:net/base/net_error_list.h
+    grep -qE 'net::ERR_(NETWORK_CHANGED|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|CONNECTION_TIMED_OUT)' "$out" || return 1
+    [ "$i" -lt 3 ] || return 1
+    echo "your network dropped during this check; waiting for it, then checking again"
+    curl -fsS -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$(page_url)" || return 1
+  done
+}
+
 finish() { # hard gate: every required result must be PASS; SKIP is never PASS
   python3 - "$RESULTS" <<'PY'
 import datetime, pathlib, sqlite3, sys
@@ -306,7 +319,7 @@ work() {
   gate deploy deploy || return 2
   gate "live site" live || return 2
   printf '\nLocal copy, never needs permission: http://127.0.0.1:%s/\n' "$FRONTEND_PORT"
-  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" PAGES_URL="$(page_url)" gate "e2e live" npx playwright test --retries=1 -g "GitHub Pages"
+  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" PAGES_URL="$(page_url)" gate "e2e live" live_tests
 }
 
 evidence() {

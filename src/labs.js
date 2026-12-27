@@ -322,21 +322,39 @@ export const DESK_TOOLS = [
   ['test', false, 'Test the next 6', 'Programs that were not tested yet'],
   ['again', false, 'Test the failed ones again', 'Repeats every test that failed'],
   ['editors', false, 'Test typing and saving', 'In text editors and LibreOffice Writer, with a file made for it'],
-  ['leftovers', false, 'Check after GParted', 'Did it undo its temporary changes to your system?']
+  ['leftovers', false, 'Check after GParted', 'Did it undo its temporary changes to your system?'],
+  ['deskmenu', false, 'Put this desk in my menu', 'Then you can open it without a terminal']
 ];
 // The command that does the same as a button of the control desk.
 export function deskCommand(want, tool) {
   const { command = '', screen = '' } = want;
   if (want.do === 'control') return `${tool} control`;
   if (want.do === 'setting') return command;
+  if (want.do === 'open') return `${tool} open ${quote(want.file)}`;
   if (want.do === 'run') {
     if (want.where === 'desktop') return command;
     if (want.where === 'terminal') return `${tool} sixel ${command}`;
     return `${want.size && want.size !== '1100x700' ? `XLAB_SIZE=${want.size} ` : ''}${tool} run ${want.where} ${command}`;
   }
-  const words = { test: command ? `test ${quote(command)}` : 'test next', again: 'test again', editors: 'test editors', compare: `compare ${command && quote(command)}`, leftovers: 'leftovers',
+  const words = { test: command ? `test ${quote(command)}` : 'test next', again: 'test again', editors: 'test editors', compare: `compare ${command && quote(command)}`, leftovers: 'leftovers', deskmenu: 'control menu',
     menu: `menu ${command}`, unmenu: `menu --remove ${command}`, stopall: 'stop', stop: `stop ${screen}`, copyin: `copy-in ${screen}`, copyout: `copy-out ${screen}` }[want.tool];
   return `${tool} ${words}`.trimEnd();
+}
+// What fits the text in the desk's box, best first, and always what was typed itself: as a file or as a command.
+// Every word must occur. The start of the name counts most, then the start of a word, then any other place.
+export function deskFind(text, items, most = 8) {
+  const typed = text.trim();
+  const words = typed.toLowerCase().split(/\s+/);
+  const score = ({ label, more = '' }) => {
+    const name = label.toLowerCase();
+    if (!words.every((w) => `${name} ${more.toLowerCase()}`.includes(w))) return 0;
+    if (name.startsWith(words[0])) return 3;
+    return name.split(/[^\p{L}\p{N}]+/u).some((part) => part.startsWith(words[0])) ? 2 : 1;
+  };
+  const fits = items.map((item) => [score(item), item]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, most).map(([, item]) => item);
+  const own = /^(\/|~\/)/.test(typed) ? { kind: 'file', label: typed, more: '', want: { do: 'open', file: typed } } : { kind: 'command', label: typed, more: '', want: { do: 'run', command: typed } };
+  // "gimp photo.png" is meant as a command, also if something fits.
+  return fits.length ? [...fits, own] : [own];
 }
 // What the test of the keyboard found out, strongest first.
 export const KEYS = {

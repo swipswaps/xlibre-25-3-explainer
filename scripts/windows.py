@@ -2,19 +2,23 @@
 """List and arrange the program windows on one display.
 
   DISPLAY=:90 XAUTHORITY=FILE windows.py list               one JSON list, the front window first
+  DISPLAY=:90 XAUTHORITY=FILE windows.py watch [END]        the same, and again after every change; only titles with this END
   DISPLAY=:90 XAUTHORITY=FILE windows.py ACTION ID...       ACTION: front, back, hide, zoom, close
 
 Every action is a request to the window manager, as a taskbar makes it, so programs notice nothing unusual.
-It runs once and ends: Xlib ends the whole process when a display goes away, so the helper must not do this itself.
+It is a process of its own, because Xlib ends the whole process when a display goes away.
 Ref: https://specifications.freedesktop.org/wm-spec/latest/
 Ref: https://www.x.org/releases/current/doc/libX11/libX11/libX11.html
 """
 import ctypes
 import json
+import signal
 import sys
+import time
 
 import close_windows as cw
 
+PROPERTY_CHANGE = 1 << 22
 BELOW, TOGGLE, TOOL = 1, 2, 2  # stacking mode, _NET_WM_STATE_TOGGLE, "asked by a tool that acts for the user"
 
 
@@ -29,6 +33,7 @@ class Desk:
         x.XSendEvent.argtypes = [ptr, num, ctypes.c_int, ctypes.c_long, ptr]
         x.XIconifyWindow.argtypes = [ptr, num, ctypes.c_int]
         x.XLowerWindow.argtypes = [ptr, num]
+        x.XSelectInput.argtypes, x.XNextEvent.argtypes, x.XPending.argtypes = [ptr, num, ctypes.c_long], [ptr, ptr], [ptr]
         x.XGetWindowProperty.argtypes = [ptr, num, num, ctypes.c_long, ctypes.c_long, ctypes.c_int, num] + [ptr] * 5
         self.d = x.XOpenDisplay(None)
         if not self.d:
@@ -65,6 +70,28 @@ class Desk:
                          "hidden": hidden in state, "zoomed": tall in state and wide in state})
         return rows
 
+    def watch(self, end):
+        """The X server announces each change of a window list, title or state, so this sleeps in between."""
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # end with the helper. Ref: man 2 PR_SET_PDEATHSIG
+        self.x.XSelectInput(self.d, self.root, PROPERTY_CHANGE)
+        event, known, last = (ctypes.c_long * 24)(), set(), None
+        while True:
+            now = self.list()
+            new = {int(r["id"], 16) for r in now} - known
+            if new:
+                for w in new:
+                    self.x.XSelectInput(self.d, w, PROPERTY_CHANGE)
+                known |= new
+                continue  # a title may have changed before we listened
+            now = [r for r in now if r["title"].endswith(end)]
+            if now != last:
+                print(json.dumps(now), flush=True)
+                last = now
+            self.x.XNextEvent(self.d, event)
+            time.sleep(0.05)  # one action causes several events
+            while self.x.XPending(self.d):
+                self.x.XNextEvent(self.d, event)
+
     def ask(self, window, message, *data):
         event = cw.Event()
         event.client.type, event.client.window, event.client.format = cw.CLIENT_MESSAGE, window, 32
@@ -97,6 +124,8 @@ ACTIONS = ("front", "back", "hide", "zoom", "close")
 if __name__ == "__main__":
     if sys.argv[1:] == ["list"]:
         print(json.dumps(Desk().list()))
+    elif sys.argv[1:2] == ["watch"] and len(sys.argv) < 4:
+        Desk().watch("".join(sys.argv[2:]))
     elif len(sys.argv) > 2 and sys.argv[1] in ACTIONS:
         desk = Desk()
         known = {row["id"] for row in desk.list()}

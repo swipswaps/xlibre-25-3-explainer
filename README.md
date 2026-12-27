@@ -20,8 +20,15 @@ docker compose up -d --build        # the page and its storage
 xdg-open http://127.0.0.1:8080/     # port taken? put FRONTEND_PORT=8081 before "docker compose"
 ```
 
-Then run `scripts/xlab.sh control`. It opens the page with working buttons at the top: start any program, tool or
-setting, and arrange or close what is open. On the public site the same buttons copy the command instead.
+Then run `scripts/xlab.sh control`. It opens the page with a control desk that works directly:
+
+- **One box for everything.** Type part of a name and press Enter: a program, setting, tool, open window, file or command.
+  `/` goes to the box, the arrow keys choose.
+- **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
+- **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
+
+To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
+command instead.
 
 Or open a program from a terminal. The first time builds the servers, which takes 2 to 20 minutes.
 
@@ -61,7 +68,8 @@ project's public site too. `scripts/test_control.py` checks each of these. What 
 the folder that `$XDG_RUNTIME_DIR` names.
 
 The desk follows ideas from the manual of [amiwm][amiwm], a window manager after the Amiga's: a stack of screens, windows
-to front, back, hide and zoom, a menu of tools, a box for a command. It contains no code from amiwm, whose
+to front, back, hide and zoom, icons for what is hidden, a menu of tools with hotkeys, a box for a command. amiwm itself
+cannot run these screens: it does not publish its list of windows in the [form that today's tools read][ewmh]. The desk contains no code from amiwm, whose
 [license][amiwmlic] does not allow modified versions to be distributed without the author's consent.
 
 ## Where we are
@@ -108,6 +116,7 @@ As of 2026-12-27.
 | 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
 | 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
 | 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
+| 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
 
 Five rules came out of the mistakes on the way:
 
@@ -165,7 +174,7 @@ In order of value for the question above. None of this is built yet.
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
-| 7 | **Push instead of polling**: the page and its control desk ask every 3 s today | Faster and quieter |
+| 7 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
 | 8 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
 
 ## Work on it
@@ -186,6 +195,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
 [amiwm]: https://github.com/sdomi/amiwm
+[ewmh]: https://specifications.freedesktop.org/wm-spec/latest/
 [amiwmlic]: https://github.com/sdomi/amiwm/blob/master/LICENSE.md
 [oracle]: https://obj.umiacs.umd.edu/papers_for_stories/MemonASE2003.pdf
 [flaky]: https://arxiv.org/pdf/2103.02669.pdf

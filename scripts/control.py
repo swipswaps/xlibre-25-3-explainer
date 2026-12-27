@@ -3,6 +3,7 @@
 
   control.py start       start it if needed, then open the page (same as: xlab.sh control)
   control.py stop        end it. Your programs stay open
+  control.py menu        put an entry for this desk in your desktop's menu
   control.py url         print an address for the page that works once, within 2 minutes
 
 What it obeys, and what it refuses:
@@ -17,9 +18,12 @@ What it obeys, and what it refuses:
 How the desk is arranged follows the documented ideas of amiwm, a window manager after the Amiga's: several screens
 in a stack, each with its own windows; to front, to back, hide, zoom; a menu of tools; and a box to type a command.
 No code was taken from it, because its license does not allow modified copies to be passed on.
+From the same manual come hotkeys for the items of the tool menu, and icons for what is hidden.
 Ref: https://github.com/sdomi/amiwm (manual: amiwm.1, license: LICENSE.md)
 """
+import base64
 import collections
+import configparser
 import hashlib
 import hmac
 import http.server
@@ -35,9 +39,11 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import host_probe
+import menu_entry
 import windows
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -49,7 +55,7 @@ SIZE = re.compile(r"[1-9]\d{2,3}x[1-9]\d{2,3}")
 TITLE = " (XLibre 25.3.0)"
 # Tools that work without more words, on one program, or on one screen.
 PLAIN = {"test": ["test", "next"], "again": ["test", "again"], "editors": ["test", "editors"], "compare": ["compare"],
-         "leftovers": ["leftovers"], "stopall": ["stop"]}
+         "leftovers": ["leftovers"], "stopall": ["stop"], "deskmenu": ["control", "menu"]}
 PROGRAM = {"test": ["test"], "compare": ["compare"], "menu": ["menu"], "unmenu": ["menu", "--remove"]}
 SCREEN = {"copyin": ["copy-in"], "copyout": ["copy-out"], "stop": ["stop"]}
 
@@ -79,16 +85,119 @@ def words_of(text):
     return [os.path.expanduser(w) if w.startswith("~") else w for w in words]
 
 
+def data_dirs():
+    return [pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")] + \
+        [pathlib.Path(d) for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+
+
+def icon(entry, themes):
+    """The picture of a menu entry as a data: address, or an empty text. 48 dots are enough for a button.
+    Ref: https://specifications.freedesktop.org/icon-theme-spec/latest/"""
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        ini.read_string(pathlib.Path(entry).read_text(errors="replace"))
+        name = ini["Desktop Entry"].get("Icon", "")
+    except (OSError, KeyError, configparser.Error):
+        return ""
+    if not name:
+        return ""
+    name = re.sub(r"\.(png|svg|xpm)$", "", name) if "/" not in name else name
+    places = [pathlib.Path(name)] if name.startswith("/") else [
+        t / part / f"{name}.{kind}" for t in themes for size in ("48x48", "64x64", "scalable", "128x128", "256x256", "32x32", "48", "64")
+        for part in ((f"{size}/apps", f"{size}/categories", f"apps/{size}") if t.name != "pixmaps" else (".",)) for kind in ("png", "svg")]
+    for place in places:
+        kind = {".png": "png", ".svg": "svg+xml"}.get(place.suffix)
+        try:
+            if kind and place.stat().st_size < 60000:
+                return f"data:image/{kind};base64," + base64.b64encode(place.read_bytes()).decode()
+        except OSError:
+            continue
+    return ""
+
+
+class News:
+    """A number that grows with every change, so that the page can wait for the next one instead of asking again."""
+
+    def __init__(self):
+        self.lock, self.boot, self.count = threading.Condition(), secrets.token_hex(4), 0
+
+    def now(self):
+        return f"{self.boot}.{self.count}"
+
+    def tell(self):
+        with self.lock:
+            self.count += 1
+            self.lock.notify_all()
+
+    def wait(self, since, seconds):
+        with self.lock:
+            self.lock.wait_for(lambda: since != self.now(), seconds)
+
+
+class Eyes:
+    """One watcher (windows.py watch) for your desktop, named "", and one for each screen. They sleep until something changes."""
+
+    def __init__(self, news):
+        self.news, self.rows, self.busy = news, {}, set()
+        threading.Thread(target=self.look, daemon=True).start()
+
+    def look(self):
+        menus = None
+        while True:
+            names = {p.stem for p in DIR.glob("*.display") if NAME.fullmatch(p.stem)} | ({""} if os.environ.get("DISPLAY") else set())
+            for name in names - self.busy:
+                env = {} if name == "" else screen_env(name)
+                if env is None:
+                    continue
+                # From this thread, which lives as long as the helper: the watchers end with it.
+                proc = subprocess.Popen([sys.executable, str(HERE / "windows.py"), "watch", *([] if name else [TITLE])], env={**os.environ, **env},
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                self.busy.add(name)
+                threading.Thread(target=self.follow, args=(name, proc), daemon=True).start()
+            now = menu_stamp()
+            if now != menus:
+                menus = now
+                self.news.tell()
+            time.sleep(0.5)
+
+    def follow(self, name, proc):
+        for line in proc.stdout:
+            self.rows[name] = json.loads(line)
+            self.news.tell()
+        proc.wait()
+        self.rows.pop(name, None)
+        self.news.tell()
+        time.sleep(1)  # the screen's files go away a moment later
+        self.busy.discard(name)
+
+
+def menu_stamp():
+    """Changes when a program is installed or removed."""
+    out = []
+    for d in data_dirs():
+        try:
+            out.append((d / "applications").stat().st_mtime_ns)
+        except OSError:
+            out.append(0)
+    return hashlib.sha256(repr(out).encode()).hexdigest()[:12]
+
+
+def screen_env(name):
+    display = host_probe.read(DIR / f"{name}.display") if NAME.fullmatch(name) else ""
+    return {"DISPLAY": ":" + display, "XAUTHORITY": str(DIR / f"{name}.xauth")} if display and host_probe.in_use(display) else None
+
+
 class Jobs:
     """What the page started: the last 12, with the last line that each one said."""
 
-    def __init__(self):
+    def __init__(self, news):
+        self.news = news
         self.all, self.lock, self.count = collections.deque(maxlen=12), threading.Lock(), 0
 
     def start(self, label, argv, size="", stoppable=False, detached=False):
         with self.lock:
             self.count += 1
-            job = {"id": self.count, "label": label, "state": "running", "text": "", "since": time.time(), "stoppable": stoppable}
+            job = {"id": self.count, "label": label, "state": "running", "text": "", "stoppable": stoppable}
             self.all.appendleft(job)
         env = {**os.environ, **({"XLAB_SIZE": size} if size else {})}
         print(json.dumps({"at": time.strftime("%FT%TZ", time.gmtime()), "job": job["id"], "run": argv}), flush=True)
@@ -97,22 +206,30 @@ class Jobs:
                                               text=True, errors="replace", env=env, start_new_session=True, cwd=str(pathlib.Path.home() if detached else HERE.parent))
         except OSError as exc:
             job.update(state="failed", text=str(exc))
+            self.news.tell()
             return job
+        self.news.tell()
         threading.Thread(target=self.follow, args=(job, detached), daemon=True).start()
         return job
 
     def follow(self, job, detached):
         """Pass every line on as it comes. A program on the desktop counts as started when it lives for 3 s."""
+        def alive():
+            if job["state"] == "running":
+                job.update(state="done", text="started on your desktop")
+                self.news.tell()
         if detached:
-            threading.Timer(3, lambda: job["state"] == "running" and job.update(state="done", text="started on your desktop")).start()
+            threading.Timer(3, alive).start()
         for line in job["process"].stdout:
             print(f"job {job['id']}: {line}", end="", flush=True)
             if line.strip() and not detached:
                 job["text"] = re.sub(r"^\[(INFO|SUCCESS|FAILURE)\] ", "", line.strip())[:300]
+                self.news.tell()
         code = job["process"].wait()
         if job["state"] == "running":
             ended = "stopped" if job.get("stopping") else "done" if code == 0 else "failed"
             job.update(state=ended, **({"text": f"ended with code {code}"} if detached and code else {}))
+            self.news.tell()
 
     def stop(self, number):
         job = next((j for j in self.all if j["id"] == number and j["state"] == "running" and j["stoppable"]), None)
@@ -125,21 +242,29 @@ class Jobs:
             self.start("close the test window", [XLAB, "stop", "test"])
 
     def shown(self):
-        now = time.time()
-        return [{**{k: j[k] for k in ("id", "label", "state", "text", "stoppable")}, "seconds": int(now - j["since"])} for j in list(self.all)]
+        return [{k: j[k] for k in ("id", "label", "state", "text", "stoppable")} for j in list(self.all)]
 
 
 class Control:
     def __init__(self):
-        self.jobs, self.lists, self.listed = Jobs(), None, 0.0
+        self.news = News()
+        self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
+        self.lists, self.listed, self.reading = None, "", threading.Lock()
 
     def menus(self):
-        """Programs and settings from your menus, read again after a minute because you may install something."""
-        if not self.lists or time.time() - self.listed > 60:
-            settings = []
-            self.lists = {"programs": host_probe.programs(files=True, settings=settings), "settings": settings}
-            self.listed = time.time()
-        return self.lists
+        """Programs and settings from your menus with their pictures, read again when you install or remove something."""
+        with self.reading:
+            now = menu_stamp()
+            if self.listed != now:
+                settings = []
+                lists = {"programs": host_probe.programs(files=True, settings=settings), "settings": settings}
+                folders = [d / "icons" for d in data_dirs()]
+                themes = [f / "hicolor" for f in folders] + [d / "pixmaps" for d in data_dirs()]
+                themes += [t for f in folders if f.is_dir() for t in sorted(f.iterdir()) if t.name not in ("hicolor", "default") and t.is_dir()]
+                for row in lists["programs"] + settings:
+                    row["icon"] = icon(row["file"], themes)
+                self.lists, self.listed = lists, now
+            return self.lists
 
     def arrange(self, env, *words):
         done = subprocess.run([sys.executable, str(HERE / "windows.py"), *words], env={**os.environ, **env}, stdout=subprocess.PIPE,
@@ -149,37 +274,29 @@ class Control:
         return done.stdout
 
     def on(self, name):
-        display = host_probe.read(DIR / f"{name}.display") if NAME.fullmatch(name) else ""
-        if not display or not host_probe.in_use(display):
+        env = screen_env(name)
+        if not env:
             raise Refused(f"screen {name} is not open")
-        return {"DISPLAY": ":" + display, "XAUTHORITY": str(DIR / f"{name}.xauth")}
+        return env
 
     def frames(self):
         """The frames of the screens on your desktop, front first. Other windows of yours are not reported."""
-        if not os.environ.get("DISPLAY"):
-            return []
-        try:
-            rows = json.loads(self.arrange({}, "list"))
-        except (Refused, subprocess.TimeoutExpired):
-            return []
-        return [r for r in rows if r["title"].endswith(TITLE)]
+        return self.eyes.rows.get("", [])
 
     def screens(self):
         order = [f["title"][:-len(TITLE)] for f in self.frames()]
-        names = [p.stem for p in sorted(DIR.glob("*.display")) if NAME.fullmatch(p.stem)]
-        out = []
-        for name in sorted(names, key=lambda n: order.index(n) if n in order else len(order)):
-            try:
-                out.append({"name": name, "windows": json.loads(self.arrange(self.on(name), "list"))})
-            except (Refused, subprocess.TimeoutExpired):
-                continue  # closing right now
-        return out
+        rows = dict(self.eyes.rows)
+        return [{"name": n, "windows": rows[n]} for n in sorted(rows, key=lambda n: (order.index(n) if n in order else len(order), n)) if n]
 
-    def state(self):
-        def plain(rows):
-            return [{"name": r["name"], "command": r["command"]} for r in rows]
-        lists = self.menus()
-        return {"screens": self.screens(), "programs": plain(lists["programs"]), "settings": plain(lists["settings"]), "jobs": self.jobs.shown()}
+    def state(self, since=""):
+        """What is open and running. With the number of the last answer, wait up to 25 s until something is different."""
+        if since:
+            self.news.wait(since, 25)
+        now = self.news.now()  # read first: a change during the next line is then sent again, not lost
+        return {"now": now, "menus": menu_stamp(), "screens": self.screens(), "jobs": self.jobs.shown()}
+
+    def items(self):
+        return {kind: [{k: r[k] for k in ("name", "command", "icon")} for r in rows] for kind, rows in self.menus().items()}
 
     def do(self, want):
         act, size = str(want.get("do", "")), str(want.get("size", ""))
@@ -196,6 +313,14 @@ class Control:
             return self.tool(str(want.get("tool", "")), want, size)
         if act == "stopjob":
             return self.jobs.stop(want.get("id"))
+        if act == "open":
+            file = os.path.expanduser(str(want.get("file", "")))
+            if not os.path.isabs(file) or not os.path.exists(file):
+                raise Refused(f"no such file: {file}")
+            return self.jobs.start(f"open {os.path.basename(file)}", [XLAB, "open", file], size)
+        if act == "go":  # to a window: its screen comes to the front as well
+            self.arrange(self.on(str(want.get("screen", ""))), "front", str(want.get("id", "")))
+            return self.screen("front", str(want.get("screen", "")))
         if act == "window" and want.get("action") in windows.ACTIONS:
             return self.arrange(self.on(str(want.get("screen", ""))), want["action"], str(want.get("id", "")))
         if act == "screen" and want.get("action") in ("front", "back", "next"):
@@ -248,7 +373,7 @@ def handler(control, key, port, origins):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        timeout = 20
+        timeout = 60
 
         def reply(self, code, body=None):
             data = json.dumps(body).encode() if body is not None else b""
@@ -276,8 +401,15 @@ def handler(control, key, port, origins):
             self.reply(204 if self.headers.get("Origin") in origins else 403)
 
         def do_GET(self):
-            if self.allowed():
-                self.reply(200, control.state()) if self.path == "/state" else self.reply(404, {"error": "not here"})
+            if not self.allowed():
+                return
+            path, _, query = self.path.partition("?")
+            if path == "/state":
+                self.reply(200, control.state(urllib.parse.parse_qs(query).get("since", [""])[0]))
+            elif path == "/menus":
+                self.reply(200, control.items())
+            else:
+                self.reply(404, {"error": "not here"})
 
         def do_POST(self):
             if not self.allowed(need_key=self.path != "/key"):
@@ -350,12 +482,31 @@ def stop():
     raise SystemExit("the helper did not end")
 
 
+def fail(text):
+    """Started from the menu there is no terminal to read this in."""
+    if not sys.stderr.isatty() and shutil.which("notify-send"):
+        subprocess.run(["notify-send", "XLibre control desk", text], stdin=subprocess.DEVNULL, check=False)
+    raise SystemExit(text)
+
+
+def menu():
+    """The entry can be taken out again with: xlab.sh menu --remove control desk"""
+    file = data_dirs()[0] / "applications/xlab-control-desk.desktop"
+    body = "\n".join(["[Desktop Entry]", "Type=Application", "Name=XLibre control desk", "Comment=Start and arrange programs on XLibre 25.3.0",
+                      "Icon=preferences-system-windows", "Categories=Utility;", "Terminal=false", f"Exec={menu_entry.quote(XLAB)} control"]) + "\n"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(body)
+    if file.read_text() != body:
+        raise SystemExit("read-after-write mismatch: " + str(file))
+    print("added to your menu: XLibre control desk")
+
+
 def start():
     try:
         with urllib.request.urlopen(page(), timeout=5) as res:
             res.read(1)
     except OSError as exc:
-        raise SystemExit(f"your local page does not answer at {page()}: {exc}. Start it with: docker compose up -d") from exc
+        fail(f"your local page does not answer at {page()}: {exc}. Start it with: docker compose up -d")
     info = card()
     if info and (info["version"], info["page"]) != (version(), page()):
         stop()
@@ -370,7 +521,7 @@ def start():
                 break
             time.sleep(0.1)
         else:
-            raise SystemExit("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
+            fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
         subprocess.Popen([opener, address(info)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -394,6 +545,8 @@ if __name__ == "__main__":
         start()
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")
+    elif todo == "menu":
+        menu()
     elif todo == "url" and card():
         print(address(card()))
     else:

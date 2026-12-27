@@ -8,6 +8,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -16,9 +17,13 @@ HERE = pathlib.Path(__file__).resolve().parent
 BAD = []
 
 
+def entries_of(work):
+    return work / "data/applications"
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
-    entries = work / "data/applications"
+    entries = entries_of(work)
     entries.mkdir(parents=True)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"),
@@ -68,7 +73,13 @@ def check(me, card, work):
     same("but only once", call("/key", {"code": code}, Authorization="")[0], 400)
     same("and not to another site", call("/key", {"code": call("/code", {})[1]["code"]}, Authorization="", Origin="https://evil.example")[0], 403)
 
-    same("your settings are listed", [s["name"] for s in call("/state")[1]["settings"]], ["My setting"])
+    same("your settings are listed", [s["name"] for s in call("/menus")[1]["settings"]], ["My setting"])
+    same("the lists need the key", call("/menus", Authorization="")[0], 403)
+    before = call("/state")[1]["now"]
+    begun = time.monotonic()
+    threading.Timer(1, lambda: (entries_of(work) / "new.desktop").write_text("")).start()
+    after = call("/state?since=" + before)[1]["now"]
+    same("the page is told of a change at once", (before != after, 0.8 < time.monotonic() - begun < 5), (True, True))
     same("only your settings start as settings", do(do="setting", command="touch x")[0], 400)
     same("a command runs", do(do="run", where="desktop", command=f"touch '{work}/one' '{work}/two;touch {work}/bad'")[0], 200)
     for _ in range(50):
@@ -79,6 +90,7 @@ def check(me, card, work):
     for name, want in {"an unknown program": {"do": "run", "command": "no-such-program-x", "where": "try"}, "a bad screen name": {"do": "run", "command": "true", "where": "../x"},
                        "an option as a name": {"do": "run", "command": "true", "where": "--now"}, "a bad size": {"do": "run", "command": "true", "where": "try", "size": "1x1;id"},
                        "an open quote": {"do": "run", "command": "true '", "where": "try"}, "a closed screen": {"do": "tool", "tool": "stop", "screen": "gone"},
+                       "a file that is not there": {"do": "open", "file": str(work / "none")}, "a file without its folder": {"do": "open", "file": "one"},
                        "an unknown tool": {"do": "tool", "tool": "build"}, "an unknown action": {"do": "window", "screen": "try", "action": "list"}, "nonsense": {}}.items():
         same("refuses " + name, do(**want)[0], 400)
     same("a list is not a request", call("/do", [1])[0], 400)

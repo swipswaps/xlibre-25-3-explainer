@@ -23,15 +23,21 @@ THE CONTROL DESK
 
   scripts/xlab.sh control         open the page with working buttons
   scripts/xlab.sh control stop    end the helper; your programs stay open
+  scripts/xlab.sh control menu    put it in your desktop's menu. To take it out:
+                                  scripts/xlab.sh menu --remove control desk
   scripts/xlab.sh control url     an address that works once, if no page opened
 
 At the top of the page:
+  The box    type part of a name and press Enter: a program, setting, tool,
+             open window, file or command. Key / goes there.
+  Pins       the star puts anything at the top. Keys 1 to 9 start it.
   Programs   press one to start it on a 25.3.0 screen, inside a terminal, or
-             on your normal desktop. You can type any command too.
+             on your normal desktop.
   Tools      test, compare, add to your menu, check after GParted.
   Settings   your desktop's own settings. They always open on your desktop.
   Screens    each 25.3.0 window is a screen. Bring it to the front or back,
              and do the same with each window on it, or hide, zoom, close it.
+             Hidden windows wait at the bottom of their screen.
 Without the helper, and on the public site, the buttons copy the command.
 README.md says who may press them.
 
