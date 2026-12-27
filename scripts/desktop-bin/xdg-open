@@ -12,6 +12,7 @@ for name in DISPLAY XAUTHORITY WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_
   if [ -n "${!saved:-}" ]; then export "$name=${!saved}"; else unset "$name"; fi
   unset "$saved"
 done
+unset XLAB_RUN  # what opens on your desktop does not belong to the window any more
 bash "$here/../xlab.sh" _opened "${*: -1}"
 opener="${XLAB_OPEN_WITH:-xdg-open}"; unset XLAB_OPEN_WITH
 exec "$opener" "$@"

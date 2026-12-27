@@ -1,4 +1,7 @@
-XLIBRE 25.3 GUIDED EXPLAINER
+XLIBRE 25.3 GUIDED EXPLAINER: MANUAL
+
+README.md says where the project is, how it got there and what comes next.
+This file is the full manual, for reading in a terminal.
 
 Try XLibre 25.3's four new graphics features in a browser before you try
 them on your desktop. XLibre 25.3.0 is a beta.
@@ -132,6 +135,12 @@ A program does not appear in its xlab window
   xlab.sh waits about a minute, then prints the program's last messages.
   scripts/xlab.sh log  shows every step. If it says that the program opened
   on your desktop, close it there and try again.
+
+A program ends without a window
+  xlab.sh prints the line that explains it best. The whole output is in the
+  file that it names. dnfdragora, for example, hides an error of the message
+  bus. Try the program on your own desktop as well: if it fails there too,
+  XLibre 25.3 is not the cause.
 
 "Unlock Login Keyring" appears in a window
   Chrome and some others keep passwords in your login keyring. Each window has

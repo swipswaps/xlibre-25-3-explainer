@@ -336,8 +336,9 @@ open_window() { # name
 
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
 
-reason() { # log file: the last line that sounds like an explanation
-  grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$1" | grep -avE 'libEGL warning|VDPAU|Configuration:|List of enabled|Setting option|^scripts/|/xlab.sh: line' | tail -n 1 | cut -c1-200
+reason() { # log file: the line that sounds most like an explanation
+  grep -aim1 -E 'unexpected error|fatal error' "$1" | cut -c1-200 | grep . && return 0
+  grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$1" | grep -avE 'libEGL warning|VDPAU|Configuration:|List of enabled|Setting option|Skipped exception|^scripts/|/xlab.sh: line' | tail -n 1 | cut -c1-200
 }
 ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
   local how="stopped with code $1" why
@@ -409,6 +410,7 @@ start_program() { # name, program
   start_window "$name" || return 2
   before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
+  local mark="$name.$$.$STARTS" gone=0
   local limit="${LIMIT:-60}" tell=15 asked="" admin=0 typed=0; WHY=""; ENDED=0; ADMIN=""; AS_ROOT=""
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
@@ -418,7 +420,7 @@ start_program() { # name, program
     program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
     event INFO "starting in $name: $* ${EXTRA[*]}"
     # All output goes to the file, so "xlab.sh ... | tee" ends when this script does, not with the program.
-    ( "${ENV[@]}" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/$name.pid" "$@" "${EXTRA[@]}"
+    ( "${ENV[@]}" "XLAB_RUN=$mark" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/$name.pid" "$@" "${EXTRA[@]}"
       rc=$?; if [ -e "$CODE" ]; then echo "$rc" > "$CODE"; fi ) >"$LOG" 2>&1 </dev/null &
   fi
   # Success means that a window appeared, not that a process exists: launchers such as "code" exit at once.
@@ -461,6 +463,11 @@ start_program() { # name, program
       asked=answered; SECONDS=0; limit="${LIMIT:-60}"; tell=15; event INFO "the password box is closed; waiting for $label"
     fi
     if [ -n "$code" ] && [ "$code" != 0 ] && [ "$i" -gt 3 ]; then break; fi
+    # It ended without an error and left nothing behind. Allow 6 s for one that the message bus starts.
+    if [ "$code" = 0 ] && [ "$before" -eq 0 ] && ! alive "$mark"; then
+      [ "$gone" -ne 0 ] || gone="$SECONDS"
+      if [ $((SECONDS - gone)) -ge 6 ]; then break; fi
+    fi
     # Many programs keep one copy: started again, they hand over to it without a new window. Most end
     # then; some, such as "kate -b", stay until you close the file.
     if [ "$before" -gt 0 ] && { { [ "$code" = 0 ] && [ "$i" -ge 6 ]; } || [ "$SECONDS" -ge 10 ]; }; then
@@ -480,7 +487,8 @@ start_program() { # name, program
   elif [ "$admin" -ge 2 ]; then
     ADMIN=1; WHY="did not start, because the administrator password was not given within 5 minutes"
     pkill -TERM -s "$(cat "$DIR/$name.pid")" 2>>"$DIR/tools.log"
-  elif [ "$code" = 0 ]; then WHY="ended by itself and showed no window in $name. Some programs need a file to open"
+  elif [ "$code" = 0 ]; then WHY="$(reason "$LOG")"; WHY="ended by itself after ${SECONDS} s without a window${WHY:+: $WHY}"
+    [ -s "$LOG" ] || WHY="$WHY. It gave no reason; some programs need a file to open"
   else WHY="showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
   if [ -n "$ADMIN" ]; then event INFO "$label $WHY"; else event FAILURE "$label $WHY"; fi
   report
@@ -534,18 +542,18 @@ finish_program() { # name, label
   [ -n "$sid" ] && command -v pgrep >/dev/null || return 0
   if [ -n "${AS_ROOT:-}" ]; then
     for i in $(seq 1 120); do
-      pgrep -s "$sid" >/dev/null || break
+      in_session "$sid" >/dev/null || break
       if [ "$i" -eq 20 ]; then say "waiting for $2 to undo its changes and end"; fi
       sleep 0.5
     done
     case "$2$ADMIN" in
       gparted) leftovers ;;
-      *) if pgrep -s "$sid" >/dev/null; then event INFO "part of $2 still runs as administrator, in session $sid"; fi ;;
+      *) if in_session "$sid" >/dev/null; then event INFO "$2 still runs as administrator: $(in_session "$sid" | paste -sd','). To end it: sudo pkill -s $sid"; fi ;;
     esac
     return 0
   fi
   for i in $(seq 1 40); do
-    pgrep -s "$sid" >/dev/null || return 0
+    in_session "$sid" >/dev/null || return 0
     if [ "$i" -eq 20 ]; then say "still ending; asking it to stop"; pkill -TERM -s "$sid" 2>>"$DIR/tools.log"; fi
     if [ "$i" -eq 36 ]; then pkill -KILL -s "$sid" 2>>"$DIR/tools.log"; fi
     sleep 0.5
@@ -570,6 +578,23 @@ leftovers() {
   if [ -z "$found" ]; then event SUCCESS "gparted left nothing behind: no process, blocked disk or switched-off device rule"; fi
   report
   [ -z "$found" ]
+}
+
+# Is anything that this start brought to life still there? Launchers such as "code" end at once and leave
+# their program behind in a session of its own, but every descendant inherits the mark in its environment.
+# Ref: https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html
+alive() { # mark
+  local f
+  for f in /proc/[0-9]*/environ; do
+    if [ -r "$f" ] && grep -qsz "^XLAB_RUN=$1\$" "$f"; then return 0; fi
+  done
+  return 1
+}
+# Programs still in this session. Helpers of the message bus do not count: a program that runs as
+# administrator starts its own (dbus-launch), and they stay without doing anything.
+# Ref: https://dbus.freedesktop.org/doc/dbus-launch.1.html
+in_session() { # session
+  pgrep -l -s "$1" | grep -vE ' (dbus-(launch|daemon|broker.*)|at-spi.*|dconf-service|gvfsd.*)$'
 }
 
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
