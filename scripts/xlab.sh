@@ -244,7 +244,7 @@ crashed_in() { # process id
   for i in $(seq 1 15); do
     where="$(coredumpctl info --no-pager "$1" 2>>"$DIR/tools.log" | awk '
       /Stack trace of thread/ { if (seen++) exit; next }
-      seen && $1 ~ /^#[0-9]+$/ { lib = $4; gsub(/[()]/, "", lib); sub(/^.*\//, "", lib)
+      seen && $1 ~ /^#[0-9]+$/ { lib = $4; gsub(/[()]/, "", lib); if (lib == "n/a") lib = "unknown code"; sub(/^.*\//, "", lib)
         printf "%s%s", (n++ ? " < " : ""), ($3 == "n/a" ? lib : $3 " (" lib ")"); if (n == 6) exit }')"
     if [ -n "$where" ]; then printf '%s\n' "$where"; return 0; fi
     sleep 1
@@ -374,7 +374,7 @@ start_program() { # name, program
   start_window "$name" || return 2
   before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
-  local limit="${LIMIT:-60}" tell=15 asked="" admin=0; WHY=""; ENDED=0; ADMIN=""
+  local limit="${LIMIT:-60}" tell=15 asked="" admin=0 typed=0; WHY=""; ENDED=0; ADMIN=""
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
@@ -402,6 +402,8 @@ start_program() { # name, program
     t="$(printf '%s\n' "$t" | grep -vE '^(Password box|Start-up picture): ')"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
       set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
+      # Your typing is not part of how long the program took.
+      if [ "$asked" = admin ]; then SECONDS=$((SECONDS - typed)); fi
       OPENED_AFTER="$SECONDS"
       event SUCCESS "${1##*/} is visible in $name after ${SECONDS} s: $(printf '%s\n' "$t" | tail -n 1)"; report
       return 0
@@ -416,12 +418,13 @@ start_program() { # name, program
     done < <(windows_on "xlab-$name")
     if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
     # Twice in a row, because an administrator rule may let it through without a question.
-    if wants_admin "$name"; then admin=$((admin + 1)); else admin=0; fi
+    if wants_admin "$name"; then admin=$((admin + 1)); typed="$SECONDS"; else admin=0; fi
     if [ "$admin" -eq 2 ]; then
-      if [ -n "${TESTING:-}" ]; then
-        ADMIN=1; WHY="asks for the administrator password, so it was not tested. Start it yourself with: xlab.sh run try $label"
-        event INFO "$label $WHY"; pkill -TERM -s "$(cat "$DIR/$name.pid")"; return 1
-      elif [ -z "$asked" ]; then asked=1; limit=300; event INFO "$label asks for the administrator password, in a box on your desktop"; report; fi
+      asked=admin; limit=$((SECONDS + 300)); tell=$((SECONDS + 30))
+      event INFO "$label asks for the administrator password, in a box on your desktop. Type it there, or press Cancel. Waiting up to 5 minutes"
+      printf '\a' >&2; report
+    elif [ "$admin" -eq 0 ] && [ "$asked" = admin ] && [ -z "$code" ]; then
+      asked=answered; SECONDS=0; limit="${LIMIT:-60}"; tell=15; event INFO "the password box is closed; waiting for $label"
     fi
     if [ -n "$code" ] && [ "$code" != 0 ] && [ "$i" -gt 3 ]; then break; fi
     # Many programs keep one copy: started again, they hand over to it without a new window. Most end
@@ -434,15 +437,18 @@ start_program() { # name, program
         fi
       done < <(windows_in "$name")
     fi
-    if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for ${label}: ${SECONDS} s of ${limit}${code:+ (its first process has ended, as launchers do)}"; tell=$((SECONDS + 15)); fi
+    if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for $([ "$admin" -lt 2 ] || echo 'your password for ')${label}: ${SECONDS} s of ${limit}${code:+ (its first process has ended, as launchers do)}"; tell=$((SECONDS + 15)); fi
   done
   if [ -n "$code" ] && [ "$code" != 0 ]; then
     sleep 0.5; ENDED="$code"; WHY="$(ending "$code" "$LOG")"
-    case "$code" in 126|127) if [ -n "$asked" ] && [ -z "${TESTING:-}" ]; then WHY="did not start, because no administrator password was given"; fi ;; esac
+    case "$code$asked" in 126a*|127a*) ADMIN=1; WHY="did not start, because the administrator password was not given" ;; esac
     case "$code" in 132|134|135|136|139) t="$(crashed_in "$(cat "$DIR/$name.pid")")"; [ -z "$t" ] || WHY="crashed (signal $(kill -l $((code - 128)))) in: $t" ;; esac
+  elif [ "$admin" -ge 2 ]; then
+    ADMIN=1; WHY="did not start, because the administrator password was not given within 5 minutes"
+    pkill -TERM -s "$(cat "$DIR/$name.pid")" 2>>"$DIR/tools.log"
   elif [ "$code" = 0 ]; then WHY="ended by itself and showed no window in $name. Some programs need a file to open"
   else WHY="showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
-  event FAILURE "$label $WHY"
+  if [ -n "$ADMIN" ]; then event INFO "$label $WHY"; else event FAILURE "$label $WHY"; fi
   report
   if [ -s "$LOG" ]; then say "Its last messages, from $LOG:"; tail -n 8 "$LOG" >&2; fi
   say "To try another program: xlab.sh apps"
@@ -475,10 +481,11 @@ finish_program() { # name
   [ -n "$sid" ] && command -v pgrep >/dev/null || return 0
   for i in $(seq 1 40); do
     pgrep -s "$sid" >/dev/null || return 0
-    if [ "$i" -eq 20 ]; then say "still ending; asking it to stop"; pkill -TERM -s "$sid"; fi
-    if [ "$i" -eq 36 ]; then pkill -KILL -s "$sid"; fi
+    if [ "$i" -eq 20 ]; then say "still ending; asking it to stop"; pkill -TERM -s "$sid" 2>>"$DIR/tools.log"; fi
+    if [ "$i" -eq 36 ]; then pkill -KILL -s "$sid" 2>>"$DIR/tools.log"; fi
     sleep 0.5
   done
+  event INFO "part of ${2:-the program} still runs as administrator and ends by itself"
 }
 
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
@@ -536,12 +543,12 @@ try_all() { # programs
       for id in $ids; do inside "$name" xkill -id "$id" >>"$DIR/tools.log" 2>&1; done
       sleep 0.5
     done
-    finish_program "$name"
+    finish_program "$name" "$label"
   done
   rm -f -- "${shot:?}"
   stop "$name"
-  text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin asked for the administrator password"; fi
-  if [ "$((ok + admin))" -eq "$#" ]; then event SUCCESS "$text"; else event FAILURE "$text"; fi
+  text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin did not get the administrator password"; fi
+  if [ "$ok" -eq "$#" ]; then event SUCCESS "$text"; elif [ "$((ok + admin))" -eq "$#" ]; then event INFO "$text"; else event FAILURE "$text"; fi
   report; say "Pictures and details are on the page, in step 1."
   [ "$((ok + admin))" -eq "$#" ]
 }

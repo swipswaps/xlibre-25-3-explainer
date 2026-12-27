@@ -307,7 +307,7 @@ export function useCommands(use, program, { repo = '', login = 'you@this-compute
   }[use].trimEnd();
 }
 // Your verdicts are notes in this fixed form. Notes come newest first, so the first one per program counts.
-export const TESTED = { opened: ['ok', 'opened'], empty: ['bad', 'opened, but stayed empty'], failed: ['bad', 'did not open'], missing: ['warn', 'not installed'], admin: ['warn', 'needs your administrator password'] };
+export const TESTED = { opened: ['ok', 'opened'], empty: ['bad', 'opened, but stayed empty'], failed: ['bad', 'did not open'], missing: ['warn', 'not installed'], admin: ['warn', 'did not get the administrator password'] };
 // The name of a result: the program, plus its first option when that starts with -- (libreoffice --draw).
 export const testLabel = (command) => {
   const [first, second = ''] = command.split(/\s+/);

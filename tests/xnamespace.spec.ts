@@ -147,6 +147,15 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await expect(page.getByText('All steps complete')).toBeVisible();
 });
 
+test('local: an outdated copy of the page fetches the new one', async ({ page, request }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  const old = (await (await request.get(LOCAL_URL)).text()).replace(/index-[\w-]+\.js/, 'index-gone.js');
+  await page.route(LOCAL_URL, (r) => r.fulfill({ contentType: 'text/html', body: old }));
+  await page.goto(LOCAL_URL);
+  await expect(page.locator('h1')).toHaveText('XLibre 25.3 Guided Explainer');
+  expect(page.url()).toContain('fresh=');
+});
+
 test('local: notes written offline reach the backend later', async ({ page }) => {
   test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
   await page.route('**/127.0.0.1:8000/**', (r) => r.abort());

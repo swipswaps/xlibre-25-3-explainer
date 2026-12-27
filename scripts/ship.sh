@@ -214,6 +214,7 @@ deploy() {
   local repo sha id="" state="" i
   repo="$(slug)" || return 2
   sha="$(git rev-parse HEAD)"
+  if [ -z "$(run_id "$repo" "$sha")" ] && is_live "$(page_url)" 0; then echo "this build is live already, so there is nothing to deploy"; return 0; fi
   # A rerun may sit on top of an evidence commit, which has no run of its own.
   for i in 1 2 3 4 5 6; do id="$(run_id "$repo" "$sha")"; [ -n "$id" ] && break; sleep 5; done
   if [ -z "$id" ]; then
@@ -233,16 +234,21 @@ deploy() {
 
 page_url() { local repo; repo="$(slug)" && printf 'https://%s.github.io/%s/\n' "${repo%%/*}" "${repo##*/}"; }
 
+is_live() { # the page names this build's script, and that script has arrived complete
+  local url="$1" want; want="$(asset dist/index.html)"
+  [ "$(curl -fsS "${url}?t=${STAMP}${2}" | asset)" = "$want" ] || return 1
+  [ "$(curl -fsS "${url}${want}?t=${STAMP}${2}" | sha256sum)" = "$(sha256sum < "dist/${want}")" ]
+}
+
 live() { # the file name holds a hash of the content, so an equal name means this exact build is live
-  local url want got="" i
+  local url want i
   url="$(page_url)" || return 2
   want="$(asset dist/index.html)"
   for i in $(seq 1 24); do
-    got="$(curl -fsS "${url}?t=${STAMP}${i}" | asset)"
-    if [ "$got" = "$want" ]; then printf 'live: %s%s\n' "$url" "$got"; return 0; fi
+    if is_live "$url" "$i"; then printf 'live: %s%s\n' "$url" "$want"; return 0; fi
     sleep 5
   done
-  printf 'live site has %s, this build is %s\n' "$got" "$want"
+  printf 'the live site does not have this build yet: %s\n' "$want"
   return 2
 }
 
@@ -290,7 +296,7 @@ work() {
   gate deploy deploy || return 2
   gate "live site" live || return 2
   printf '\nLocal copy, never needs permission: http://127.0.0.1:%s/\n' "$FRONTEND_PORT"
-  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" PAGES_URL="$(page_url)" gate "e2e live" npx playwright test -g "GitHub Pages"
+  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" PAGES_URL="$(page_url)" gate "e2e live" npx playwright test --retries=1 -g "GitHub Pages"
 }
 
 evidence() {

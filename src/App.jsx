@@ -419,7 +419,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const failedFirst = [...tests.filter((t) => t.status !== 'opened'), ...tests.filter((t) => t.status === 'opened')];
   const shown = all ? failedFirst : failedFirst.slice(0, 12);
   const untested = programs.filter((p) => !tests.some((t) => t.program === L.testLabel(p.command))).length;
-  const again = tests.filter((t) => ['failed', 'empty'].includes(t.status)).map((t) => t.command || t.program);
+  const again = tests.filter((t) => ['failed', 'empty', 'admin'].includes(t.status)).map((t) => t.command || t.program);
   const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
   // scripts/xlab.sh reports what it opened; look every 3 s while this step is on screen.
   useEffect(() => {
@@ -498,7 +498,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
           <li>Chrome and others may ask to unlock your login keyring, because each window has its own message bus. Type your login password in that box, or press Cancel to go on without saved passwords.</li>
-          <li>GParted and other system tools ask for the administrator password in a box on your desktop. They then change your real disks and settings, also from a window here.</li>
+          <li>GParted and other system tools ask for the administrator password in a box on your desktop, and a test waits up to 5 minutes for it. They then change your real disks and settings, also from a window here.</li>
           <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
           <li>3D works (OpenGL 4.5) but is drawn by the processor, so Blender, games and video are slow.</li>

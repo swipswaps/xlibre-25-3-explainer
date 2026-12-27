@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>XLibre 25.3 Explainer</title>
+    <script>
+      // After an update, a cached copy of this page can ask for a script that is gone. Then nothing would
+      // show, so fetch the page again, once. Ref: https://vite.dev/guide/build#load-error-handling
+      addEventListener('error', (e) => {
+        if (e.target.tagName !== 'SCRIPT') return;
+        if (!/[?&]fresh=/.test(location.search)) location.replace(`${location.pathname}?fresh=${Date.now()}${location.hash}`);
+        else document.getElementById('root').textContent = 'This page did not load completely. Reload it in a minute.';
+      }, true);
+    </script>
   </head>
   <body style="margin:0;background:#0b101b;color:#e2e8f0;font-family:system-ui,sans-serif;">
     <div id="root"></div>
