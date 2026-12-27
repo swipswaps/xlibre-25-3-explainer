@@ -36,7 +36,8 @@ Then open a program on 25.3.0. The first time builds the servers, which takes 2 
 | close the windows; programs may ask to save | `scripts/xlab.sh stop` |
 
 Step 1 of the page builds these commands for you, shows what is running, and keeps a picture of every tested program.
-A test only shows that a program opens and draws something. Whether it works well is for you to say, on the page.
+A test shows that a program opens, draws something and answers the keyboard (Tab, F10, Escape). Whether it works well is for
+you to say, on the page.
 
 ## Where we are
 
@@ -115,7 +116,7 @@ In order of value for the question above. None of this is built yet.
 
 | | Improvement | Why |
 | --- | --- | --- |
-| 1 | **Score what a program can do**, not only that it opens: type, open a menu, save, through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" |
+| 1 | **Score what a program can do**, beyond answering a key: type, use a menu, save, through the accessibility tree, as [dogtail][dogtail] does | Turns "opened" into "usable" |
 | 2 | **A third control: the installed version in a window.** `compare` cannot yet tell 25.3.0 from running in a window | Needed before a fault is reported upstream |
 | 3 | **Ready-made server image** from GitHub Actions, with a signed [build attestation][attest] | Replaces the 2 to 20 minute build by a download that can be verified |
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |

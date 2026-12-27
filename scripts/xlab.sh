@@ -540,6 +540,30 @@ close_windows() { # name, patience, "keep" to leave them open after that
   done
 }
 
+# Does the program answer the keyboard? Presses Tab, then F10 (menu), then Escape. None of these starts or
+# deletes anything, unlike letters, which are commands in some mail programs. Prints yes, no, or nothing when
+# the picture changes by itself.
+reacts() { # name, file
+  local seen=() key i
+  for i in 1 2 3 4 5 6; do seen+=("$(screen "$1" "$2")"); sleep 0.4; done
+  # A blinking cursor gives two pictures. More than two means a clock, a game or a video.
+  [ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -le 2 ] || return 0
+  for key in Tab F10; do
+    keys "$1" "$key" || return 0
+    sleep 1
+    i="$(screen "$1" "$2")"
+    if ! printf '%s\n' "${seen[@]}" | grep -qxF -- "$i"; then keys "$1" Escape; echo yes; return 0; fi
+  done
+  keys "$1" Escape; echo no
+}
+screen() { # name, file: a short name for what the whole window shows now
+  inside "$1" xwd -silent -root > "$2.root" 2>>"$DIR/tools.log"
+  python3 "$HERE/scripts/program_tests.py" look "$2.root"; : > "$2.root"
+}
+keys() { # name, keys
+  DISPLAY=":$(cat "$DIR/$1.display")" XAUTHORITY="$DIR/$1.xauth" python3 "$HERE/scripts/press_keys.py" "${@:2}" 2>>"$DIR/tools.log"
+}
+
 # After a test: wait until the program has ended, so that it does not slow down or disturb the next one.
 # It was started in a session of its own, so this cannot reach anything else.
 finish_program() { # name, label
@@ -605,7 +629,7 @@ in_session() { # session
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why
+  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why typed
   # "next" stands for the next 6 untested ones, "all" for every untested one. One window does for all.
   [ "$#" -gt 0 ] || set -- next
   for cmd in "$@"; do
@@ -622,7 +646,7 @@ try_all() { # programs
     case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac  # libreoffice --draw is not libreoffice
     say ""; say "--- $n of $#: $cmd"
     running "$name" || { event FAILURE "the test window was closed, so $(($# - n + 1)) programs were not tested"; return 1; }
-    : > "$shot"; status=""; found=0; took=0; told=""; OPENED_AFTER=0
+    : > "$shot"; status=""; found=0; took=0; told=""; typed=""; OPENED_AFTER=0
     if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
     else
       worked=""; NEEDS=""
@@ -649,19 +673,24 @@ try_all() { # programs
         if [ -s "$log" ]; then say "Its last messages, from $log:"; tail -n 12 "$log" >&2; why="$(reason "$log")"; text="$text${why:+: $why}"; fi
       fi
     fi
-    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" || say "this result was not saved"
+    # Never press keys in a program that runs as administrator.
+    if [ "$status" = opened ] && [ -z "$AS_ROOT" ]; then
+      typed="$(reacts "$name" "$shot")"
+      case "$typed" in yes) event INFO "$label answers the keyboard" ;; no) event INFO "$label showed no reaction to Tab or F10; some programs do not use them" ;; esac
+    fi
+    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" "$typed" || say "this result was not saved"
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
     report
     # Close its windows before the next one.
     close_windows "$name" "$([ -n "$AS_ROOT" ] && echo 120 || echo 8)"
     finish_program "$name" "$label"
   done
-  rm -f -- "${shot:?}"
+  rm -f -- "${shot:?}" "${shot:?}.root"
   stop "$name"
   text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin did not get the administrator password"; fi
   if [ "$ok" -eq "$#" ]; then event SUCCESS "$text"; elif [ "$((ok + admin))" -eq "$#" ]; then event INFO "$text"; else event FAILURE "$text"; fi
   report; say "Pictures and details are on the page, in step 1."
-  if [ "$ok" -lt "$#" ]; then say "To find out whether 25.3.0 is to blame: scripts/xlab.sh compare"; fi
+  if [ -n "$(python3 "$HERE/scripts/program_tests.py" unexplained)" ]; then say "To find out whether 25.3.0 is to blame: scripts/xlab.sh compare"; fi
   [ "$((ok + admin))" -eq "$#" ]
 }
 

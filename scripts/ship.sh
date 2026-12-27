@@ -223,7 +223,8 @@ deploy() {
   local repo sha id="" state="" i
   repo="$(slug)" || return 2
   sha="$(git rev-parse HEAD)"
-  if [ -z "$(run_id "$repo" "$sha")" ] && is_live "$(page_url)" 0; then echo "this build is live already, so there is nothing to deploy"; return 0; fi
+  # Only an evidence commit has no run. After any other push, wait for GitHub's own tests, also if the page did not change.
+  if git log -1 --format=%s | grep -qF '[skip ci]' && is_live "$(page_url)" 0; then echo "this build is live already, so there is nothing to deploy"; return 0; fi
   # A rerun may sit on top of an evidence commit, which has no run of its own.
   for i in 1 2 3 4 5 6; do id="$(run_id "$repo" "$sha")"; [ -n "$id" ] && break; sleep 5; done
   if [ -z "$id" ]; then

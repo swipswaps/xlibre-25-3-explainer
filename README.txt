@@ -71,8 +71,9 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh compare               is 25.3.0 to blame for the failures?
                                         opens them on your own desktop too
 
-A test opens each program, checks that it draws something, takes a small
-picture and closes it. The results are on the page. VS Code and browsers are
+A test opens each program, checks that it draws something and answers Tab or
+F10, takes a small picture and closes it. It never types in a program that
+runs as administrator. The results are on the page. VS Code and browsers are
 tested with an empty profile. A test cannot tell whether a program works well:
 look at the picture, then press "It works" or "It has a problem".
 
@@ -204,6 +205,7 @@ OTHER SCRIPTS
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/close_windows.py    asks windows to close, used by xlab.sh
   scripts/menu_entry.py       menu entries, used by xlab.sh menu
+  scripts/press_keys.py       presses keys in a window, used by xlab.sh test
   scripts/program_tests.py    keeps the results of xlab.sh test
   scripts/test_xlab.sh        tests for the decisions that xlab.sh makes
   scripts/ship.sh             apply a patch, test it, publish it

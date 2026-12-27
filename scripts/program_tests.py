@@ -2,7 +2,8 @@
 """Results of `scripts/xlab.sh test`, kept in data/program_tests.json (ignored by git).
 
   program_tests.py look FILE                               number of colors, and a short name for the picture
-  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS   keep one result, with a small picture
+  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS KEYS   keep one result, with a small picture; KEYS is yes, no or empty
+  program_tests.py unexplained                             failures that xlab.sh compare has not looked at
   program_tests.py failed                                  commands that failed, or that work only with an extra option
   program_tests.py cause PROGRAM server|setup|program|varies   what xlab.sh compare found out
   program_tests.py needs PROGRAM                           the options without which it crashed, if any
@@ -94,9 +95,9 @@ def write(results):
     os.replace(part, STORE)
 
 
-def save(program, status, seconds, text, path, command, needs):
+def save(program, status, seconds, text, path, command, needs, keys):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "when": now, "picture": thumbnail(path)}
+    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "keys": keys, "when": now, "picture": thumbnail(path)}
     old = next((r for r in load() if r["program"] == program), {})
     if status in ("failed", "empty") and old.get("status") == status and old.get("cause"):
         new["cause"] = old["cause"]  # it fails as before, so what "xlab.sh compare" found still stands
@@ -107,8 +108,10 @@ def save(program, status, seconds, text, path, command, needs):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["look"] and len(sys.argv) == 3:
         print(colors(sys.argv[2]), zlib.crc32(pathlib.Path(sys.argv[2]).read_bytes()))
-    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 9:
+    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 10:
         save(*sys.argv[2:])
+    elif sys.argv[1:] == ["unexplained"]:
+        print("\n".join(r["program"] for r in load() if r["status"] in ("failed", "empty") and not r.get("cause")))
     elif sys.argv[1:] == ["failed"]:
         for r in load():
             if r["status"] in ("failed", "empty") or r.get("needs"):

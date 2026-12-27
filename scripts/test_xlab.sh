@@ -39,6 +39,15 @@ is "mpv never looks for a graphics card here" "${FIRST[*]}" "--vo=x11 --terminal
 first_options /usr/bin/kate
 is "kate gets no options" "${FIRST[*]}" ""
 
+keys() { pressed="$*"; echo "$*" >> "$work/keys"; }
+screen() { local i; i="$(wc -l < "$work/n")"; echo >> "$work/n"; case "$mode" in blink) [ -s "$work/keys" ] && [ -n "${answers:-}" ] && echo menu || echo "$((i % 2))" ;; clock) echo "$i" ;; esac; }
+sleep() { :; }
+: > "$work/n"; : > "$work/keys"; mode=blink answers=1; is "keys: a menu opens" "$(reacts x f)" yes
+: > "$work/n"; : > "$work/keys"; mode=blink answers=""; is "keys: a blinking cursor is not an answer" "$(reacts x f)" no
+: > "$work/n"; : > "$work/keys"; mode=clock; is "keys: a clock tells nothing" "$(reacts x f)" ""
+is "keys: and nothing is pressed then" "$(cat "$work/keys")" ""
+unset -f sleep
+
 mkdir -p "$work/data/applications"
 printf '[Desktop Entry]\nExec=/usr/bin/htop\nTerminal=true\n' > "$work/data/applications/a.desktop"
 printf '[Desktop Entry]\nExec=kate -b %%U\nTerminal=false\n[Desktop Action x]\nExec=vim\nTerminal=true\n' > "$work/data/applications/b.desktop"
