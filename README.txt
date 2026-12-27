@@ -131,6 +131,12 @@ A program does not appear in its xlab window
   scripts/xlab.sh log  shows every step. If it says that the program opened
   on your desktop, close it there and try again.
 
+"Unlock Login Keyring" appears in a window
+  Chrome and some others keep passwords in your login keyring. Each window has
+  its own message bus, so it has to be unlocked there too. Type your login
+  password, or press Cancel to go on without saved passwords. A test closes
+  the box and never types anything.
+
 "Firefox is already running, but is not responding"
   Press OK. Links now open in the browser on your desktop instead. A program
   that was open before this fix needs a restart:

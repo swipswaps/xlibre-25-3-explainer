@@ -414,6 +414,10 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const [several, setSeveral] = useState([]);
   const { windows = [], used = [], log = [], tests = [], menu = [] } = probe?.xlab || {};
   const verdicts = L.verdicts(notes);
+  const [all, setAll] = useState(false);
+  const failedFirst = [...tests.filter((t) => t.status !== 'opened'), ...tests.filter((t) => t.status === 'opened')];
+  const shown = all ? failedFirst : failedFirst.slice(0, 12);
+  const untested = programs.filter((p) => !tests.some((t) => t.program === L.testLabel(p.command))).length;
   const again = tests.filter((t) => ['failed', 'empty'].includes(t.status)).map((t) => t.command || t.program);
   const built = used.length > 0 || log.some(([, , text]) => /^(servers built|window .* is open)/.test(text));
   // scripts/xlab.sh reports what it opened; look every 3 s while this step is on screen.
@@ -466,13 +470,14 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
           <p>To close them: <code>{stop}</code> <Copy text={stop} label="Copy stop" /></p>
         </> : <p className="dim">{online ? 'Nothing is running yet. This page notices within a few seconds when a window opens.' : 'With the backend connected, this page shows what is running.'}</p>}
       </div>
-      {tests.length > 0 && <div data-testid="use-tests"><p>Tested on XLibre 25.3.0: {tests.filter((t) => t.status === 'opened').length} of {tests.length} opened. Look at the pictures and say whether they are right.</p>
-        <ul className="cards">{tests.map((t) => <li key={t.program}>
+      {tests.length > 0 && <div data-testid="use-tests"><p>Tested on XLibre 25.3.0: {tests.filter((t) => t.status === 'opened').length} of {tests.length} opened. Look at the pictures and say whether they are right.{programs.length > 0 && ` Not tested yet: ${untested} of the ${programs.length} programs in your menus.`}</p>
+        <ul className="cards">{shown.map((t) => <li key={t.program}>
           {t.picture ? <img src={t.picture} alt={`${t.program} on XLibre 25.3.0`} /> : <div className="none">No picture</div>}
           <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
           <small>{t.text}</small>
           {t.status === 'opened' && <Verdict name={t.program} record={record} said={verdicts.find((v) => v.name === t.program)} />}
         </li>)}</ul>
+        <div className="row">{tests.length > 12 && <button type="button" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${tests.length}`}</button>}<Copy text={L.testReport(failedFirst, verdicts)} label="Copy results as text" /></div>
         {again.length > 0 && <p>To test the {again.length === 1 ? 'one' : again.length} that failed again: <Copy text={L.useCommands('many', '', probe || {}, again)} label="Copy command for the failed ones" /></p>}</div>}
       {verdicts.length > 0 && <div data-testid="use-verdicts"><p>Your results so far:</p>
         <ul>{verdicts.map((v) => <li key={v.name}><strong>{v.name}</strong> <span className={v.works ? 'ok' : 'bad'}>{v.text}</span> <span className="dim">{new Date(v.when).toLocaleDateString()}</span></li>)}</ul></div>}
@@ -482,6 +487,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       <details><summary>What this does and does not do</summary>
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
+          <li>Chrome and others may ask to unlock your login keyring, because each window has its own message bus. Type your login password in that box, or press Cancel to go on without saved passwords.</li>
           <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
           <li>3D works (OpenGL 4.5) but is drawn by the processor, so Blender, games and video are slow.</li>

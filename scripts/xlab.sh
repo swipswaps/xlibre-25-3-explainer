@@ -121,13 +121,29 @@ inside() { # name, command: run an X tool on that window's display
   local n="$1"; shift
   docker exec -e "DISPLAY=:$(cat "$DIR/$n.display")" -e "XAUTHORITY=$DIR/$n.xauth" "xlab-$n" "$@"
 }
-# One line per open window: id, then title.
-windows_on() { # docker exec options..., container
-  docker exec "$@" bash -c '
-    for id in $(xprop -root _NET_CLIENT_LIST | grep -oE "0x[0-9a-f]+"); do
-      printf "%s %s\n" "$id" "$(xprop -id "$id" WM_NAME | cut -d\" -f2)"; done' 2>>"$DIR/tools.log"; }
+# One line per open window: id, then title. Password boxes are marked, because they are not the program.
+LIST_WINDOWS="$(cat <<'SH'
+for id in $(xprop -root _NET_CLIENT_LIST | grep -oE '0x[0-9a-f]+'); do
+  printf '%s ' "$id"
+  xprop -id "$id" WM_CLASS WM_NAME _NET_WM_NAME | awk -F'"' '
+    /^WM_CLASS/ { class = tolower($2 " " $4) } /^WM_NAME/ { name = $2 } /^_NET_WM_NAME/ { other = $2 }
+    END { if (name == "") name = other; if (name == "") name = (class ~ /[a-z]/ ? "no title (" class ")" : "no title")
+          print (class ~ /prompter|pinentry|askpass|polkit|kwallet/ ? "Password box: " : "") name }'
+done
+SH
+)"
+windows_on() { docker exec "$@" bash -c "$LIST_WINDOWS" 2>>"$DIR/tools.log"; } # docker exec options..., container
 windows_in() { windows_on -e "DISPLAY=:$(cat "$DIR/$1.display")" -e "XAUTHORITY=$DIR/$1.xauth" "xlab-$1"; }
 titles() { windows_in "$1" | cut -d' ' -f2-; }
+own_windows() { windows_in "$1" | grep -v '^0x[0-9a-f]* Password box: '; }
+# A test has nobody to type a password. Closing the box is the same as pressing Cancel.
+close_boxes() { # name
+  local id title
+  while read -r id title; do
+    event INFO "closed a password box during the test (${title#Password box: }); no password was given"
+    inside "$1" xkill -id "$id" >>"$DIR/tools.log" 2>&1
+  done < <(windows_in "$1" | grep '^0x[0-9a-f]* Password box: ')
+}
 
 # One message bus per window, shared by its programs. Without it a program finds the copy on your
 # desktop and opens there. It must outlive launchers such as "code", which exit at once.
@@ -148,6 +164,10 @@ bus_stop() { # name
 program_env() { # name, display, key file; sets ENV
   ENV=(env -u WAYLAND_DISPLAY -u SESSION_MANAGER XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb
     ELECTRON_OZONE_PLATFORM_HINT=x11 NO_AT_BRIDGE=1 GTK_A11Y=none "DISPLAY=:$2" "XAUTHORITY=$3")
+  # These windows have no direct path to the graphics card (DRI3), so go straight to the processor
+  # instead of trying the card first. Ref: https://docs.mesa3d.org/envvars.html
+  ENV+=("LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}")
+  if [ -n "${TESTING:-}" ]; then ENV+=(MPV_VERBOSE=1); fi
   if [ -s "$DIR/$1.bus" ]; then ENV+=("DBUS_SESSION_BUS_ADDRESS=$(head -n 1 "$DIR/$1.bus")"); fi
   # Links open in the browser on your desktop, if there is one (not over ssh): scripts/desktop-bin/xdg-open
   local v
@@ -185,7 +205,7 @@ own_profile() { # name, program
   if [ "$base" = firefox ]; then EXTRA=(--profile "$dir"); else EXTRA=("--user-data-dir=$dir"); fi
   # Chromium can stop without a word. In a test, have it say why.
   # Ref: https://www.chromium.org/for-testers/enable-logging/
-  case "${TESTING:-}$base" in 1chromium*|1google-chrome*|1brave*|1vivaldi*|1microsoft-edge*) EXTRA+=(--enable-logging=stderr --no-first-run) ;; esac
+  case "${TESTING:-}$base" in 1chromium*|1google-chrome*|1brave*|1vivaldi*|1microsoft-edge*) EXTRA+=(--enable-logging=stderr --no-first-run --password-store=basic) ;; esac
   if [ -n "${TESTING:-}" ]; then event INFO "$base is tested with an empty profile, so yours is not touched: $dir"
   else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
@@ -262,10 +282,13 @@ open_window() { # name
 
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
 
+reason() { # log file: the last line that sounds like an explanation
+  grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$1" | grep -avE 'DRI3|libEGL warning|VDPAU' | tail -n 1 | cut -c1-200
+}
 ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
   local how="stopped with code $1" why
   if [ "$1" -gt 128 ]; then how="crashed (signal $(kill -l $(($1 - 128))))"; fi
-  why="$(grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$2" | tail -n 1 | cut -c1-200)"
+  why="$(reason "$2")"
   if [ -n "$why" ]; then printf '%s: %s' "$how" "$why"
   elif [ -s "$2" ]; then printf '%s before it showed a window' "$how"
   else printf '%s before it showed a window, without a message' "$how"; fi
@@ -298,9 +321,9 @@ start_program() { # name, program
   fi
   if [ "$#" -gt 0 ]; then program "$1"; set -- "$(command -v "$1")" "${@:2}"; fi
   start_window "$name" || return 2
-  before="$(windows_in "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
+  before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
-  local limit="${LIMIT:-60}" tell=15
+  local limit="${LIMIT:-60}" tell=15 asked=""
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
@@ -320,6 +343,12 @@ start_program() { # name, program
     # Any event makes the window manager look again at windows it has not framed yet.
     inside "$name" xprop -root -f XLAB 32c -set XLAB "$i" || { event FAILURE "window $name was closed"; return 1; }
     t="$(titles "$name")"
+    case "$t" in *"Password box: "*)
+      if [ -n "${TESTING:-}" ]; then close_boxes "$name"
+      elif [ -z "$asked" ]; then asked=1; event INFO "a password box is open in $name. Type the password there, or press Cancel in it"; report; fi
+      if [ "$limit" -lt 300 ]; then limit=$((SECONDS + 60)); fi ;;
+    esac
+    t="$(printf '%s\n' "$t" | grep -v '^Password box: ')"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
       set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
       OPENED_AFTER="$SECONDS"
@@ -362,7 +391,8 @@ settle() { # name, file
   local id look="" last="" same=0 found=0 until=$((SECONDS + 45))
   while [ "$SECONDS" -lt "$until" ] && [ "$same" -lt 2 ]; do
     sleep 1.5
-    id="$(windows_in "$1" | tail -n 1 | cut -d' ' -f1)"
+    close_boxes "$1"
+    id="$(own_windows "$1" | tail -n 1 | cut -d' ' -f1)"
     [ -n "$id" ] && inside "$1" xwd -silent -id "$id" > "$2.new" 2>>"$DIR/tools.log" || continue
     mv "$2.new" "$2"; look="$(python3 "$HERE/scripts/program_tests.py" look "$2")"; found="${look% *}"
     if [ "$look" = "$last" ] && [ "$found" -gt 1 ] && ! inside "$1" xprop -id "$id" _NET_WM_WINDOW_TYPE 2>>"$DIR/tools.log" | grep -q SPLASH; then same=$((same + 1)); else same=0; fi
@@ -387,7 +417,7 @@ finish_program() { # name
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told
+  local TESTING=1 LIMIT=120 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told log why
   if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n 6 | cut -f1); set -- "${words[@]}"; fi
   [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found; name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
@@ -405,7 +435,10 @@ try_all() { # programs
       found="$(settle "$name" "$shot")"; text="$(titles "$name" | tail -n 1)"
       if [ -z "$text" ]; then status=failed; text="its window closed again"
       elif [ "$found" -eq 0 ]; then text="$text (no picture could be taken)"
-      elif [ "$found" -eq 1 ]; then status=empty; text="its window stayed empty"; fi
+      elif [ "$found" -eq 1 ]; then
+        status=empty; text="its window stayed empty"; log="$DIR/$name-${words[0]##*/}.log"
+        if [ -s "$log" ]; then say "Its last messages, from $log:"; tail -n 12 "$log" >&2; why="$(reason "$log")"; text="$text${why:+: $why}"; fi
+      fi
     fi
     python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" || say "this result was not saved"
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi

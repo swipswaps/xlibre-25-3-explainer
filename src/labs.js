@@ -305,6 +305,19 @@ export function useCommands(use, program, { repo = '', login = 'you@this-compute
 }
 // Your verdicts are notes in this fixed form. Notes come newest first, so the first one per program counts.
 export const TESTED = { opened: ['ok', 'opened'], empty: ['bad', 'opened, but stayed empty'], failed: ['bad', 'did not open'], missing: ['warn', 'not installed'] };
+// The name of a result: the program, plus its first option when that starts with -- (libreoffice --draw).
+export const testLabel = (command) => {
+  const [first, second = ''] = command.split(/\s+/);
+  return first.split('/').pop() + (second.startsWith('--') ? ` ${second}` : '');
+};
+// Text to paste elsewhere, for example when you report a problem.
+export const testReport = (tests, verdictsList) => [
+  `XLibre 25.3.0: ${tests.filter((t) => t.status === 'opened').length} of ${tests.length} programs opened`,
+  ...tests.map((t) => {
+    const said = verdictsList.find((v) => v.name === t.program);
+    return `${t.program}: ${t.status === 'opened' ? `opened in ${t.seconds} s` : `${TESTED[t.status]?.[1] || t.status}, ${t.text}`}${said ? `; I say: ${said.text}` : ''}`;
+  })
+].join('\n');
 export const verdictNote = (name, text) => `On XLibre 25.3.0: ${name} ${text}`;
 export function verdicts(notes) {
   const seen = new Map();

@@ -80,6 +80,9 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.equal(L.useCommands('menu', 'kate -b'), 'scripts/xlab.sh menu kate -b');
   assert.equal(L.useCommands('copyin', ''), 'scripts/xlab.sh copy-in');
   assert.equal(L.useCommands('copyout', '', { xlab: { windows: [{ name: 'try' }] } }), 'scripts/xlab.sh copy-out try');
+  assert.deepEqual(['/usr/bin/kate -b', 'libreoffice --draw', 'mpv'].map(L.testLabel), ['kate', 'libreoffice --draw', 'mpv']);
+  assert.equal(L.testReport([{ program: 'mpv', status: 'empty', text: 'why' }, { program: 'kate', status: 'opened', seconds: 2 }], [{ name: 'kate', text: 'works' }]),
+    'XLibre 25.3.0: 1 of 2 programs opened\nmpv: opened, but stayed empty, why\nkate: opened in 2 s; I say: works');
   assert.equal(L.useCommands('many', '', {}, ['kate -b', 'xterm']), "scripts/xlab.sh test 'kate -b' xterm");
   assert.equal(L.useCommands('apart', 'kate').split('\n').length, 3);
   const said = [L.verdictNote('kate', 'works'), L.verdictNote('kate', 'has a problem: blank'), L.verdictNote('My app', 'has a problem: it works slowly'), 'kate works'];

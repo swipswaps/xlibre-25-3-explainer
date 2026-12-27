@@ -18,7 +18,7 @@ import sys
 import zlib
 
 STORE = pathlib.Path(__file__).resolve().parent.parent / "data/program_tests.json"
-KEEP, WIDTH = 24, 240
+PICTURES, WIDTH = 24, 240  # every result is kept, but only the newest have a picture
 
 
 def picture(path):
@@ -84,7 +84,8 @@ def load():
 def save(program, status, seconds, text, path, command):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "when": now, "picture": thumbnail(path)}
-    body = json.dumps(([new] + [r for r in load() if r["program"] != program])[:KEEP])
+    results = [new] + [r for r in load() if r["program"] != program]
+    body = json.dumps(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
     STORE.parent.mkdir(exist_ok=True)
     part = STORE.with_name(f"{STORE.name}.{os.getpid()}")
     part.write_text(body)
