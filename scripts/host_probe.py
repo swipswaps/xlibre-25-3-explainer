@@ -149,6 +149,10 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "TerminalEmulator", "WebBrowser")
 
 
+# These call themselves settings, but they are programs of their own and work in any window.
+STANDALONE = ("pavucontrol", "firewall-config", "dnfdragora", "system-config-language", "xfce4-about")
+
+
 def programs(files=False, left_out=None):
     """Graphical programs in this computer's menus.
 
@@ -179,6 +183,8 @@ def programs(files=False, left_out=None):
         rank = next((i for i, k in enumerate(KINDS) if k in kinds), len(KINDS))
         if {"Development", "IDE", "Office", "3DGraphics"} & set(kinds):
             rank += 10
+        if entry.get("Terminal", "false").lower() == "true":  # xlab.sh puts a terminal around these
+            rank += 15
         if "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
@@ -194,10 +200,8 @@ def why_not(entry, words):
     if any(entry.get(k, "false").lower() == "true" for k in ("NoDisplay", "Hidden")) or entry.get("Type") != "Application" or not words:
         return "hidden"
     # Settings, log-out and panel entries act on your own desktop. They mean nothing in another window.
-    if "Settings" in entry.get("Categories", "") or entry.get("OnlyShowIn"):
-        return "controls your own desktop"
-    if entry.get("Terminal", "false").lower() == "true":
-        return "runs in a terminal"
+    if (entry.get("OnlyShowIn") or "Settings" in entry.get("Categories", "")) and os.path.basename(words[0]) not in STANDALONE:
+        return "part of your own desktop"
     if words[0] in ("env", "flatpak", "sh", "bash"):
         return f"started through {words[0]}, which xlab.sh has not been tested with"
     if not shutil.which(words[0]):

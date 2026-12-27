@@ -57,7 +57,8 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh run work              the same; it picks a program
   scripts/xlab.sh open FILE             a file, in the program you use for it
   scripts/xlab.sh test                  try the next 6 programs not yet tested
-  scripts/xlab.sh test firefox "kate a.txt"     or the ones you name; "next" adds the next 6
+  scripts/xlab.sh test firefox "kate a.txt"     or the ones you name; "next" adds the next 6,
+                                                "all" every untested one
   scripts/xlab.sh sixel PROGRAM         inside a terminal
   ssh -t YOU@COMPUTER 'FOLDER/scripts/xlab.sh sixel PROGRAM'
   scripts/xlab.sh list

@@ -4,10 +4,12 @@
 #   xlab.sh run NAME [PROGRAM ARGS]    run a program from this computer in a separate 25.3.0 window.
 #                                      Each NAME you choose is its own X server and clipboard.
 #                                      Without PROGRAM it picks one that you have
+#                                      Programs such as htop get a terminal around them
 #   xlab.sh open FILE                  open a file in a window, with the program that your desktop uses for it
 #   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
 #                                      close them. Quote a program that has arguments: "kate a.txt".
-#                                      Without PROGRAM it takes the next 6 that were not tested yet
+#                                      Without PROGRAM it takes the next 6 that were not tested yet;
+#                                      "all" takes every one of them
 #   xlab.sh menu PROGRAM               add "PROGRAM (XLibre 25.3.0)" to your desktop's menu
 #   xlab.sh menu --remove PROGRAM      take it out again; without PROGRAM, menu lists them
 #   xlab.sh apps                       list the programs you have
@@ -354,6 +356,30 @@ belongs() { # program, command that prints a WM_CLASS: is that window the progra
   [ -n "$class" ] && [[ "$class" == *"$base"* || "$base" == *"$class"* ]]
 }
 
+# Does this program need a terminal around it, as htop does? Its menu entry says so.
+# Ref: https://specifications.freedesktop.org/desktop-entry-spec/latest/recognized-keys.html
+in_terminal() { # program
+  local d dirs files=()
+  IFS=: read -r -a dirs <<< "${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for d in "${dirs[@]}"; do
+    for d in "$d"/applications/*.desktop; do if [ -r "$d" ]; then files+=("$d"); fi; done
+  done
+  [ "${#files[@]}" -gt 0 ] || return 1
+  awk -v want="${1##*/}" 'FNR == 1 { exe = term = "" } /^\[/ { main = /^\[Desktop Entry\]/ }
+    main && /^Exec=/ { split(substr($0, 6), word, " "); exe = word[1]; gsub(/"/, "", exe); sub(/.*\//, "", exe) }
+    main && /^Terminal=true/ { term = 1 }
+    term && exe == want { found = 1; exit } END { exit !found }' "${files[@]}"
+}
+# The first terminal that you have, with the option that makes it run a program. Sets TERM_WORDS.
+a_terminal() {
+  local line
+  for line in "xfce4-terminal --disable-server -x" "konsole -e" "kitty" "alacritty -e" "xterm -e" "wezterm start --"; do
+    read -r -a TERM_WORDS <<< "$line"
+    if command -v "${TERM_WORDS[0]}" >/dev/null; then TERM_WORDS[0]="$(command -v "${TERM_WORDS[0]}")"; return 0; fi
+  done
+  return 1
+}
+
 # Each start has its own log and its own file for the exit code. A program that is still ending must
 # not write into those of the next one: that made Chromium and Firefox look as if they had failed.
 run() { # name, program
@@ -372,12 +398,18 @@ start_program() { # name, program
     local pick; pick="$(first_program)"
     if [ -n "$pick" ]; then read -r -a pick <<< "$pick"; set -- "${pick[@]}"; say "picked $1; see xlab.sh apps for others"; fi
   fi
-  if [ "$#" -gt 0 ]; then program "$1"; set -- "$(command -v "$1")" "${@:2}"; fi
+  local label="${1:-xterm}"; label="${label##*/}"
+  if [ "$#" -gt 0 ]; then
+    program "$1"; set -- "$(command -v "$1")" "${@:2}"
+    if in_terminal "$1"; then
+      a_terminal || { event FAILURE "$label needs a terminal, and none that xlab.sh knows is installed. For example: sudo dnf install xterm"; return 2; }
+      set -- "${TERM_WORDS[@]}" "$@"
+    fi
+  fi
   start_window "$name" || return 2
   before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
   local limit="${LIMIT:-60}" tell=15 asked="" admin=0 typed=0; WHY=""; ENDED=0; ADMIN=""; AS_ROOT=""
-  local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
     docker exec -d -e "DISPLAY=:$(cat "$DIR/$name.display")" -e "XAUTHORITY=$DIR/$name.xauth" "xlab-$name" xterm
@@ -403,11 +435,11 @@ start_program() { # name, program
     esac
     t="$(printf '%s\n' "$t" | grep -vE '^(Password box|Start-up picture): ')"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
-      set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
+      echo "$label" > "$DIR/$name.program"
       # Your typing is not part of how long the program took.
       if [ "$asked" = admin ]; then SECONDS=$((SECONDS - typed)); fi
       OPENED_AFTER="$SECONDS"
-      event SUCCESS "${1##*/} is visible in $name after ${SECONDS} s: $(printf '%s\n' "$t" | tail -n 1)"; report
+      event SUCCESS "$label is visible in $name after ${SECONDS} s: $(printf '%s\n' "$t" | tail -n 1)"; report
       return 0
     fi
     # Did it open on your desktop instead?
@@ -544,13 +576,13 @@ leftovers() {
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
   local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why
-  # "next" stands for the next 6 untested ones, so that one window can do for all.
+  # "next" stands for the next 6 untested ones, "all" for every untested one. One window does for all.
   [ "$#" -gt 0 ] || set -- next
   for cmd in "$@"; do
-    if [ "$cmd" != next ]; then list+=("$cmd"); continue; fi
-    mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n 6 | cut -f1); list+=("${words[@]}")
+    case "$cmd" in next) n=6 ;; all) n=999 ;; *) list+=("$cmd"); continue ;; esac
+    mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n "$n" | cut -f1); list+=("${words[@]}")
   done
-  set -- "${list[@]}"
+  set -- "${list[@]}"; n=0
   [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found; name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
