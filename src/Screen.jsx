@@ -1,14 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { follow, newName } from './stream.js';
 
 // The desktop of another node, live, with mouse and keyboard. scripts/screen.py on that node makes the pictures and
 // presses the keys; they come through ssh and the helper on this computer.
-// One picture and one message of input are on their way at a time, so a slow connection skips pictures and does not lag.
+// The page says which picture it has drawn. The node waits when too many are on their way, so a slow connection skips
+// pictures and does not lag. Only one message goes there at a time; what happens meanwhile is collected for the next.
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta'];
 
-export default function Screen({ link, node, ask, onClose }) {
+export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   const [state, setState] = useState('');
   const [using, setUsing] = useState(false);
   const [round, setRound] = useState(0);
+  const [rate, setRate] = useState('');
+  const [ready, setReady] = useState(false); // the first picture is there
+  const drawn = useRef(0);
   const canvas = useRef(null);
   const frame = useRef(null);
   const by = useRef('');
@@ -17,37 +22,55 @@ export default function Screen({ link, node, ask, onClose }) {
 
   useEffect(() => {
     const stop = new AbortController();
-    by.current = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => n.toString(16).padStart(2, '0')).join('');
+    let count = 0;
+    let size = 0;
     queue.current = [];
     setState(`Connecting to ${node}…`);
+    setReady(false);
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s` : ''); count = 0; size = 0; }, 1000);
+    const show = async (one) => {
+      by.current = newName(); drawn.current = 0;
+      const stream = await follow(link, `/screen?node=${node}&by=${by.current}`, one);
+      for (;;) {
+        const { n, w, h, rects, end } = await stream.line();
+        if (end) throw new Error(end);
+        const pictures = [];
+        for (const [, , , , length, kind] of rects) { pictures.push(createImageBitmap(new Blob([await stream.bytes(length)], { type: `image/${kind}` }))); size += length; }
+        const done = await Promise.all(pictures);
+        const to = canvas.current;
+        if (!to || one.aborted) return;
+        if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
+        const draw = to.getContext('2d', { alpha: false });
+        rects.forEach(([x, y], i) => { draw.drawImage(done[i], x, y); done[i].close(); });
+        if (n === 1) { setState(''); setReady(true); }
+        if (rects.length) count += 1;
+        drawn.current = n;
+        flush();
+      }
+    };
     (async () => {
-      let first = true;
-      try {
-        while (!stop.signal.aborted) {
-          if (document.hidden) { await new Promise((ok) => { setTimeout(ok, 500); }); first = true; continue; } // nobody is looking
-          const res = await fetch(`http://127.0.0.1:${link.port}/screen?node=${node}&by=${by.current}${first ? '&full=1' : ''}`, { headers: { Authorization: `Bearer ${link.key}` }, signal: stop.signal });
-          if (!res.ok) throw new Error((await res.json()).error);
-          const data = new Uint8Array(await res.arrayBuffer());
-          let at = data.indexOf(10) + 1;
-          const { w, h, rects } = JSON.parse(new TextDecoder().decode(data.subarray(0, at)));
-          const pictures = await Promise.all(rects.map(([, , , , size]) => { at += size; return createImageBitmap(new Blob([data.subarray(at - size, at)], { type: 'image/png' })); }));
-          const to = canvas.current;
-          if (!to || stop.signal.aborted) return;
-          if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
-          const draw = to.getContext('2d');
-          rects.forEach(([x, y], i) => { draw.drawImage(pictures[i], x, y); pictures[i].close(); });
-          if (first) { first = false; setState(''); }
-        }
-      } catch (e) { if (!stop.signal.aborted) { setState(e.message); setUsing(false); } }
+      while (!stop.signal.aborted) {
+        // Nobody looks at a hidden page, so the node need not work for it.
+        const one = new AbortController();
+        const change = () => { if (document.hidden) one.abort(); };
+        stop.signal.addEventListener('abort', () => one.abort());
+        document.addEventListener('visibilitychange', change);
+        try {
+          if (!document.hidden) await show(one.signal);
+        } catch (e) { if (!one.signal.aborted) { setState(e.message); setUsing(false); setReady(false); return; } } finally { document.removeEventListener('visibilitychange', change); }
+        if (!stop.signal.aborted) await new Promise((ok) => { setTimeout(ok, 300); });
+      }
     })();
-    return () => stop.abort();
+    return () => { stop.abort(); clearInterval(clock); };
   }, [link, node, round]);
 
   const flush = async () => {
     if (sending.current) return;
     sending.current = true;
-    while (queue.current.length) {
-      try { await ask(link, '/do', { do: 'input', by: by.current, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; setUsing(false); setState(e.message); }
+    while (queue.current.length || drawn.current) {
+      const seen = drawn.current;
+      drawn.current = 0;
+      try { await ask(link, '/do', { do: 'input', by: by.current, seen, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
     }
     sending.current = false;
   };
@@ -88,8 +111,9 @@ export default function Screen({ link, node, ask, onClose }) {
   };
 
   return <div className="screen" ref={frame} data-testid="desk-screen">
-    <div className="row bar"><strong>The desktop of {node}</strong><span className="tools">
-      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} onClick={() => { if (using) send('up'); else canvas.current.focus(); setUsing(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
+    <div className="row bar"><strong>The desktop of {node} <small className="dim" data-testid="desk-rate">{rate}</small></strong><span className="tools">
+      <button type="button" className="small" aria-pressed={heard} onClick={onHear}>{heard ? 'Sound off' : 'Sound on'}</button>
+      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (using) send('up'); else canvas.current.focus(); setUsing(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
       {using && <button type="button" className="small" title="Types it there, up to 2000 characters" onClick={paste}>Type what I copied</button>}
       <button type="button" className="small" onClick={() => { if (document.fullscreenElement) document.exitFullscreen(); else frame.current.requestFullscreen().then(() => navigator.keyboard?.lock?.()).catch(() => {}); }}>Full screen</button>
       <button type="button" className="small" onClick={() => { if (using) send('up'); onClose(); }}>Close the view</button></span></div>

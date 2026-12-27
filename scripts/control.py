@@ -234,16 +234,16 @@ def screen_env(name):
 
 
 class Look:
-    """The desktop of a node, as one page sees it. It ends when that page has not asked for 40 s."""
+    """The desktop or the sound of a node, for as long as one page has it open."""
 
-    def __init__(self, node, every):
-        self.note, self.using, self.typing, self.asked = DIR / f"view-{node['name']}.err", threading.Lock(), threading.Lock(), time.monotonic()
-        argv, text = nodes.agent(node, every, "view")
+    def __init__(self, node, every, op):
+        self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
+        # Each has a connection of its own, so a large picture does not hold up the sound.
+        argv, text = nodes.agent(node, every, op, share=False)
         with open(self.note, "wb") as err:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
         self.write(text)
-        self.control = self.read()[0].get("control")  # what comes next must not arrive together with the program itself
-        threading.Thread(target=self.watch, daemon=True).start()
+        self.control = self.head()[0].get("control")  # what comes next must not arrive together with the program itself
 
     def write(self, data):
         with self.typing:
@@ -253,26 +253,33 @@ class Look:
             except OSError:
                 pass  # it ended; reading says why
 
-    def read(self):
+    def head(self):
         for line in self.proc.stdout:
             if line.startswith(b"{"):  # not a greeting that the shell there prints
-                head = json.loads(line)
-                return head, line + self.proc.stdout.read(sum(r[4] for r in head.get("rects", [])))
+                return json.loads(line), line
+        raise Refused(self.why())
+
+    def why(self):
         self.proc.wait()
         said = self.note.read_text(errors="replace").strip()
-        raise Refused(nodes.why(said)[1] if said and self.proc.returncode == 255 else said[-300:] or "the connection to that node ended")
+        return nodes.why(said)[1] if said and self.proc.returncode == 255 else said[-300:] or "the connection to that node ended"
 
-    def next(self, full):
-        with self.using:
-            self.asked = time.monotonic()
-            self.write(json.dumps({"next": 1, "full": int(full)}).encode() + b"\n")
-            return self.read()[1]
+    def pieces(self):
+        """Whole pictures or pieces of sound, one after another."""
+        try:
+            while self.op == "listen":
+                piece = self.proc.stdout.read(3840)
+                if len(piece) < 3840:
+                    return
+                yield piece
+            while True:
+                head, line = self.head()
+                yield line + self.proc.stdout.read(sum(r[4] for r in head["rects"]))
+        except Refused as exc:
+            yield json.dumps({"end": str(exc)}).encode() + b"\n"
 
-    def watch(self):
-        while self.proc.poll() is None:
-            if time.monotonic() - self.asked > 40:
-                self.proc.terminate()
-            time.sleep(2)
+    def end(self):
+        self.proc.terminate()
 
 
 class Jobs:
@@ -385,19 +392,18 @@ class Control:
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
 
-    def look(self, name, by, full):
-        """The next picture of a node's desktop, for the page that calls itself BY."""
+    def look(self, name, by, op):
+        """The desktop or the sound of a node, for the page that calls itself BY."""
         node = self.far.node(name)
         if not re.fullmatch(r"[a-z0-9]{4,40}", by):
             raise Refused("not a request that I know")
+        look = Look(node, self.far.list, op)
         with self.opening:
             self.looks = {k: v for k, v in self.looks.items() if v.proc.poll() is None}
-            if by not in self.looks:
-                if len(self.looks) > 3:  # the one that nobody has asked for the longest makes room
-                    self.looks.pop(min(self.looks, key=lambda k: self.looks[k].asked)).proc.terminate()
-                self.looks[by] = Look(node, self.far.list)
-                full = True
-        return self.looks[by].next(full)
+            if len(self.looks) > 5:  # the oldest makes room
+                self.looks.pop(next(iter(self.looks))).end()
+            self.looks[by] = look
+        return look
 
     def do(self, want):
         act, size = str(want.get("do", "")), str(want.get("size", ""))
@@ -409,6 +415,10 @@ class Control:
             look, events = self.looks.get(str(want.get("by"))), want.get("events")
             if not look or not isinstance(events, list) or not all(isinstance(e, list) and e and isinstance(e[0], str) for e in events):
                 raise Refused("that desktop is not shown any more")
+            if want.get("seen"):
+                look.write(json.dumps({"seen": int(want["seen"])}).encode() + b"\n")
+            if not events:
+                return None
             if not look.control:
                 raise Refused("mouse and keyboard need the library libXtst there: sudo dnf install libXtst")
             return look.write(json.dumps({"input": events}).encode() + b"\n")
@@ -531,6 +541,7 @@ def handler(control, key, port, origins):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = 60
+        disable_nagle_algorithm = True  # small pieces go out at once
 
         def reply(self, code, body=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
@@ -538,11 +549,28 @@ def handler(control, key, port, origins):
             if self.headers.get("Origin") in origins:
                 self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
                 self.send_header("Access-Control-Allow-Headers", "authorization, content-type")
+                self.send_header("Access-Control-Max-Age", "600")  # so the browser does not ask before every movement
                 self.send_header("Vary", "Origin")
             for name, value in (("Content-Type", "application/octet-stream" if isinstance(body, bytes) else "application/json"), ("Cache-Control", "no-store"), ("Content-Length", str(len(data)))):
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
+
+        def stream(self, look):
+            """An answer without an end: it goes on until the page closes it or the node is gone."""
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                for name, value in (("Access-Control-Allow-Origin", self.headers["Origin"]), ("Vary", "Origin"), ("Content-Type", "application/octet-stream"),
+                                    ("Cache-Control", "no-store"), ("Connection", "close")):
+                    self.send_header(name, value)
+                self.end_headers()
+                for piece in look.pieces():
+                    self.wfile.write(piece)
+            except OSError:
+                pass  # the page was closed
+            finally:
+                look.end()
 
         def allowed(self, need_key=True):
             given = (self.headers.get("Authorization") or "").encode()
@@ -563,12 +591,13 @@ def handler(control, key, port, origins):
             path, _, query = self.path.partition("?")
             if path == "/state":
                 self.reply(200, control.state(urllib.parse.parse_qs(query).get("since", [""])[0]))
-            elif path in ("/menus", "/screen"):
-                node, by, full = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by", "full"))
+            elif path in ("/menus", "/screen", "/sound"):
+                node, by = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by"))
                 try:
-                    self.reply(200, control.items(node) if path == "/menus" else control.look(node, by, bool(full)))
-                except (BrokenPipeError, ConnectionResetError):
-                    self.close_connection = True  # the page was closed
+                    if path == "/menus":
+                        self.reply(200, control.items(node))
+                    else:
+                        self.stream(control.look(node, by, "view" if path == "/screen" else "listen"))
                 except (Refused, nodes.Problem, ValueError, OSError) as exc:
                     self.reply(400, {"error": str(exc)})
             else:

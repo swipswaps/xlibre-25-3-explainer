@@ -133,10 +133,10 @@ def bundle():
     return "\n".join(lines).encode() + b"\n"
 
 
-def agent(node, nodes, op, *rest):
+def agent(node, nodes, op, *rest, share=True):
     """The ssh command that runs the agent, and what to write to it first."""
     text = bundle()
-    return ssh(node, nodes, "-T") + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])], text
+    return ssh(node, nodes, "-T", share=share) + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])], text
 
 
 def why(text):

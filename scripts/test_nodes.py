@@ -101,6 +101,30 @@ def main(folder):
     same("only the part that changed", (parts, screen.changed(old, old, 200, 100)), ([[128, 64, 64, 36]], []))
     raw = zlib.decompress(screen.png(screen.cut(bytes(new), 200, parts[0]), 64, 36)[41:-16])
     same("its colours", (len(raw), raw[6 * 193 + 1 + 2 * 3:][:3]), (36 * 193, b"\0\0\xff"))
+    same("only the rows asked for", screen.changed(old, bytes(new), 200, 100, 0, 60), [])
+
+    class Fake:  # a desktop of 640 x 256 dots without an X server
+        size, dots = (640, 256), bytes(640 * 256 * 4)
+        watch, measure, grab = (lambda s: False), (lambda s: s.size), (lambda s: s.dots)
+    fake = Fake()
+    stream = screen.Stream(fake)
+    stream.jpeg = type("Stub", (), {"make": lambda *_: b"rough"})()
+    first = stream.pack(stream.look())
+    same("the first picture is everything", ([r[0] for r in first], first[0][2]), ([[0, 0, 640, 256]], "jpeg"))
+    for _ in range(5):
+        stream.head(first)
+    same("the brake", (stream.room(), stream.drawn(1), stream.room()), (False, None, True))
+    stream.rough = dict.fromkeys(stream.rough, 0.0)
+    last = [stream.pack(stream.still(), exact=True) for _ in range(3)]
+    same("what stands still becomes exact", ([[r[0] for r in rows] for rows in last], {r[2] for rows in last for r in rows}, stream.rough),
+         ([[[0, 0, 640, 64], [0, 64, 640, 64]], [[0, 128, 640, 64], [0, 192, 640, 64]], []], {"png"}, {}))
+    fake.dots = b"\1" + fake.dots[1:]
+    same("small parts are exact at once", [(r[0], r[2]) for r in stream.pack(stream.look())], [([0, 0, 64, 64], "png")])
+    try:
+        shot = screen.Jpeg().make(bytearray(fake.dots), 640, [64, 0, 128, 64], 80)
+        same("a JPEG picture", (shot[:3], shot[-2:]), (b"\xff\xd8\xff", b"\xff\xd9"))
+    except OSError:
+        pass  # this computer has another libjpeg, so PNG is used
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)

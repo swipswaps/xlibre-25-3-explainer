@@ -8,6 +8,7 @@ Operations, chosen by nodes.py:
   plan COMMAND...        how to start it so that its window can open on another node
   screen                 the display of that desktop and its key, so that a window from another node can open on it
   view                   show that desktop to the page, and pass its mouse and keyboard on: screen.py
+  listen                 send what its speakers play: screen.py
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
@@ -261,6 +262,10 @@ def main(op, rest):
             raise SystemExit("that desktop uses Wayland, which does not let other programs see the screen. Log in there with an X11 session")
         os.environ.update(env)
         screens.serve()
+    elif op == "listen" and not rest:
+        env = desktop() or {}
+        os.environ["XDG_RUNTIME_DIR"] = env.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        screens.listen()
     elif op == "screen" and not rest:
         print(json.dumps(screen()))
     elif op == "window" and len(rest) == 2 and rest[0] in windows.ACTIONS:

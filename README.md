@@ -3,7 +3,10 @@
 Try XLibre 25.3.0 with **your own programs**, in ordinary windows, before you put it on your desktop.
 Your desktop keeps its own X server the whole time.
 
-**Live site:** <https://swipswaps.github.io/xlibre-25-3-explainer/> · **Full manual and troubleshooting:** [README.txt](README.txt)
+**Live site:** <https://swipswaps.github.io/xlibre-25-3-explainer/> · **Every command:** [README.txt](README.txt)
+
+[How to use it](#how-to-use-it) · [Your other computers](#your-other-computers) · [Troubleshooting](#troubleshooting) · [Where we are](#where-we-are) ·
+[How we got here](#how-we-got-here) · [What comes next](#what-comes-next) · [Sources](#sources)
 
 > XLibre 25.3.0 is the first beta of its series, released on 2026-12-21. Upstream expects two more betas before a
 > stable release ([25.3 changes][changes]).
@@ -26,8 +29,7 @@ Then run `scripts/xlab.sh control`. It opens the page with a control desk that w
   `/` goes to the box, the arrow keys choose.
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
-
-- **Nodes.** Your other computers, behind the same buttons. See [below](#your-other-computers).
+- **Nodes.** Your other computers, behind the same buttons, with their desktops and sound. See [below](#your-other-computers).
 
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
 command instead.
@@ -79,8 +81,9 @@ on its screen, its load, memory and disk. The second row says where the window o
 | another node | a 25.3.0 screen here | `scripts/xlab.sh node show attic try kate` |
 | another node | nowhere: what it prints is shown here | `scripts/xlab.sh node text attic df -h` |
 
-**See its desktop** shows the whole desktop of a node in the page, live. "Use mouse and keyboard" lets you work there, also
-in windows that are open already. "Type what I copied" types your clipboard there. **Copy files** copies a file or folder
+**See its desktop** shows the whole desktop of a node in the page, live, with its sound. "Use mouse and keyboard" lets you work there, also
+in windows that are open already. "Type what I copied" types your clipboard there. **Hear its sound** plays only the sound,
+for example for a window from that node that is open here. **Copy files** copies a file or folder
 between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
 there** comes back to the same session after a dropped connection, if `tmux` is installed on that node.
 
@@ -93,10 +96,11 @@ there** comes back to the same session after a dropped connection, if `tmux` is 
 - Between two other nodes, everything goes through the computer that you sit at, so they need no keys for each other.
 - A window needs its connection. It closes when the network drops for a minute or a computer in between sleeps, so save first.
 - A window that is open already cannot move to another node, because X11 has no way to do that. Use it with "See its desktop".
-- Whoever sits at that node sees what you do there. The view needs an X11 session; Wayland does not let other programs see the screen. It has no sound.
+- Whoever sits at that node sees what you do there. The view needs an X11 session; see [Troubleshooting](#troubleshooting) for Wayland. While something moves the picture is a little rough; what stands still becomes exact.
+- The sound is what the speakers of that node play, never its microphone. It plays there too.
 - Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them.
 - A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
-- Sound stays on the node that runs the program, and pictures are drawn without a graphics card, so video is slow.
+- In a window that opens on another node, pictures are drawn without a graphics card, so video is slow. "See its desktop" is better for video.
 - Whoever controls the desk can start programs on every node that you have signed in to.
 
 The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything;
@@ -116,6 +120,33 @@ to front, back, hide and zoom, icons for what is hidden, a menu of tools with ho
 cannot run these screens: it does not publish its list of windows in the [form that today's tools read][ewmh]. The desk contains no code from amiwm, whose
 [license][amiwmlic] does not allow modified versions to be distributed without the author's consent.
 
+## Troubleshooting
+
+First look: `scripts/xlab.sh log` says what happened with your programs, and "What the buttons did" on the page does it for
+the desk. The helper writes to `xlab/control.log`, and the last words of ssh about a node are in `xlab/node-NAME.err`,
+`view-NAME.err` and `listen-NAME.err`, all in the folder that `$XDG_RUNTIME_DIR` names.
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control` |
+| "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
+| **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
+| **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
+| **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
+| "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
+| "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
+| the picture is slow | the numbers next to its title say how many pictures and Mbit/s arrive. Few pictures and few Mbit/s: the connection. Few pictures, high load of the node: its processor | use a cable instead of Wi-Fi; make the video window smaller; close other programs there |
+| about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
+| the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
+| "no sound server of yours answers there" | PipeWire or PulseAudio does not run for you on that node | log in at its screen; check there: `systemctl --user status pipewire-pulse` |
+| the sound is connected but silent | nothing plays, or another output became the default after you connected | "Stop its sound", then "Hear its sound" |
+| no sound in the browser at all | browsers may keep a page silent until you click on it ([Web Audio][s-audio]) | click a button of the page; look at the volume of the tab |
+| mouse and keyboard need `libXtst` | the library that presses the keys is missing there | `sudo dnf install libXtst` on that node |
+| "opened no window" with a node | a copy that is open there already took over | close that copy, or use it with "See its desktop" |
+| "it is there already, so nothing was copied" | copying never replaces anything | choose another folder, or move the old one away |
+| a program fails in a 25.3.0 window | it can be the program, these windows or 25.3.0 | `scripts/xlab.sh compare PROGRAM` finds out |
+| an update stopped with FAIL | a check failed. Before the commit, all files are put back | the reason is above the word FAIL; run the same command again after a network fault |
+
 ## Where we are
 
 As of 2026-12-27.
@@ -128,6 +159,16 @@ As of 2026-12-27.
 - `test editors` types and saves in Kate, KWrite, Mousepad, GNOME Text Editor, gedit, xed, Pluma, Geany, FeatherPad
   and LibreOffice Writer. All ten passed on 25.3.0 in the Fedora 43 container this project is developed in. Your own results are on the page.
 - The desk manages other nodes too, and a window can open on any node from any node. Tested between three Fedora 43 computers in containers, in every direction.
+- The desktop of a node is live in the page, with sound. Measured with a film full of detail, 1280×720 at 60 pictures/s, filling the screen of a node:
+
+  | Connection between two containers on one computer with two processors | Before | Now |
+  | --- | --- | --- |
+  | direct | 9 to 11 pictures/s | 48 to 52 pictures/s |
+  | direct, with the compositor of Xfce | not measured | 35 to 51 pictures/s in 80 s; once 17 in an earlier run |
+  | 25 Mbit/s, 8 ms each way | not measured | 19 to 27 pictures/s |
+  | 4 Mbit/s, 40 ms each way | not measured | up to 9 pictures/s |
+
+  The sound came without gaps in all four, 60 to 90 ms after it arrived. Real computers with a graphics card were not measured here: the page shows your own numbers.
 - The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
@@ -165,6 +206,7 @@ As of 2026-12-27.
 | 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
 | 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
 | 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
+| 27 Dec, 22:00 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
 
 Five rules came out of the mistakes on the way:
 
@@ -225,6 +267,31 @@ In order of value for the question above. None of this is built yet.
 | 7 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
 | 8 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
 
+## Sources
+
+What this project relies on, in the words of those who made it. Each quote was compared with the original on 2026-12-27.
+
+| What it is about | Source | Quote |
+| --- | --- | --- |
+| 25.3.0 is a beta | [XLibre 25.3 changes][changes] | "We released 25.3.0 on 2026-12-21 as the first beta of the 25.3 series." |
+| what Xnamespace does | [Xnamespace.md][s-ns], XLibre | "This extension separates clients into several namespaces" |
+| the page asks, the node answers | [RFC 6143][s-vnc], The Remote Framebuffer Protocol, section 3 | "The update protocol is demand-driven by the client." |
+| the X server says what changed | [DAMAGE extension][s-damage], X.Org | "reasonably efficient in the face of server-client latency" |
+| small pictures quickly | [libjpeg-turbo][s-jpeg], README | "uses SIMD instructions to accelerate baseline JPEG compression and decompression" |
+| the sound of the speakers | [pacat manual][s-monitor], PulseAudio | "can be used to specify the default sink, source and monitor respectively" |
+| recording it | [PulseAudio simple API][s-simple] | "designed for applications with very basic sound playback or capture needs" |
+| the same with PipeWire | [pipewire-pulse manual][s-pw] | "This daemon is a drop-in replacement for the PulseAudio daemon." |
+| silence until you click | [Web Audio API][s-audio], W3C | "A user agent may disallow this initial transition" |
+| a changed key stops everything | [ssh_config manual][s-ssh], OpenSSH | "refuses to connect to hosts whose host key has changed" |
+| terminals that survive | [tmux manual][s-tmux] | "may be detached from a screen and continue running in the background" |
+| Wayland asks the person first | [ScreenCast portal][s-portal] | "presenting a dialog letting the user do the selection" |
+| unreliable tests | [Romano and others, 2021][flaky], *An Empirical Analysis of UI-based Flaky Tests* | "We analyze 235 flaky UI test samples found in 62 projects" |
+
+Books for the background, not quoted here. The numbers were looked up in Open Library:
+
+- *SSH, The Secure Shell: The Definitive Guide*, 2nd edition, O'Reilly 2005, [ISBN 978-0-596-00895-6](https://openlibrary.org/isbn/9780596008956): keys, forwarding, jump hosts.
+- *Unix Network Programming, Volume 1: The Sockets Networking API*, 3rd edition, Addison-Wesley 2003, [ISBN 978-0-13-141155-5](https://openlibrary.org/isbn/9780131411555): connections, buffers and delays.
+
 ## Work on it
 
 ```bash
@@ -242,6 +309,17 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
+[s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
+[s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
+[s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt
+[s-jpeg]: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.1.3/README.md
+[s-monitor]: https://github.com/pulseaudio/pulseaudio/blob/master/man/pacat.1.xml.in
+[s-simple]: https://www.freedesktop.org/software/pulseaudio/doxygen/simple.html
+[s-pw]: https://docs.pipewire.org/page_man_pipewire-pulse_1.html
+[s-audio]: https://webaudio.github.io/web-audio-api/#AudioContext
+[s-ssh]: https://man.openbsd.org/ssh_config#StrictHostKeyChecking
+[s-tmux]: https://github.com/tmux/tmux/blob/master/tmux.1
+[s-portal]: https://github.com/flatpak/xdg-desktop-portal/blob/main/data/org.freedesktop.portal.ScreenCast.xml
 [detour]: https://github.com/INotSleep/Detour
 [haven]: https://github.com/GlassHaven/Haven
 [amiwm]: https://github.com/sdomi/amiwm

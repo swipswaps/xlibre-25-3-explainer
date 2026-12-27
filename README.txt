@@ -256,7 +256,7 @@ OTHER SCRIPTS
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/control.py          the helper behind the page's buttons
   scripts/nodes.py            your other computers, through ssh
-  scripts/screen.py           shows a node's desktop to the page
+  scripts/screen.py           shows a node's desktop to the page, with its sound
   scripts/node_agent.py       what it runs there; nothing is installed
   scripts/menus.py            lists programs and settings with pictures
   scripts/test_nodes.py       tests for these

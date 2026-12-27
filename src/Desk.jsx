@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as L from './labs.js';
 import Screen from './Screen.jsx';
+import Sound from './Sound.jsx';
 
 // The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
 // the open screens with their windows.
@@ -54,6 +55,8 @@ export default function Desk({ probe }) {
   const [chosenNode, setChosenNode] = useState(() => saved(NODE, ''));
   const [adding, setAdding] = useState(false);
   const [seen, setSeen] = useState(''); // the node whose desktop is shown
+  const [heard, setHeard] = useState(''); // the node whose sound is played
+  const [soundSaid, setSoundSaid] = useState('');
   const [files, setFiles] = useState(null); // the form that copies
   const [draft, setDraft] = useState({ name: '', address: '' });
   const choose = (change) => setPlace((old) => { const now = { ...old, ...change }; keep(PLACE, now); return now; });
@@ -209,7 +212,8 @@ export default function Desk({ probe }) {
         <span className="tools">
           {['new', 'key'].includes(far.state) && <button type="button" className="primary" onClick={() => act({ do: 'signin', node })}>Set up sign-in</button>}
           {far.state !== 'ok' && far.state !== 'checking' && <button type="button" onClick={() => act({ do: 'retry', node })}>Try again</button>}
-          {far.state === 'ok' && <>{far.desktop && <button type="button" className="small primary" aria-expanded={seen === node} onClick={() => setSeen(seen === node ? '' : node)}>See its desktop</button>}
+          {far.state === 'ok' && <>{far.desktop && <button type="button" className="small primary" aria-expanded={seen === node} onClick={() => { setSeen(seen === node ? '' : node); setHeard(seen === node ? '' : node); }}>See its desktop</button>}
+            <button type="button" className="small" aria-pressed={heard === node} title="What its speakers play, never its microphone" onClick={() => setHeard(heard === node ? '' : node)}>{heard === node ? 'Stop its sound' : 'Hear its sound'}</button>
             <button type="button" className="small" aria-expanded={Boolean(files)} onClick={() => setFiles(files ? null : { from: home, path: '', to: node, folder: '' })}>Copy files</button>
             <button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
             <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={() => { if (window.confirm(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
@@ -219,7 +223,8 @@ export default function Desk({ probe }) {
           <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>
           <label>{title}<input value={files[what]} placeholder={hint} required={what === 'path'} spellCheck="false" onChange={(e) => setFiles({ ...files, [what]: e.target.value })} /></label></React.Fragment>)}
         <button>Copy</button><small>Nothing is replaced: if it is there already, it is not copied.</small></form>}
-      {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} onClose={() => setSeen('')} />}
+      {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} heard={heard === seen} onHear={() => setHeard(heard === seen ? '' : seen)} onClose={() => { setSeen(''); setHeard(''); }} />}
+      {live && heard && <><Sound key={heard} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
 
       <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
         {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>

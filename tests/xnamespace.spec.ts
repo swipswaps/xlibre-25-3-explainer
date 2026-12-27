@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test, expect, Page } from '@playwright/test';
 
 // Ref: https://playwright.dev/docs/test-assertions
@@ -164,6 +166,12 @@ test('local: the control desk asks its helper, and copies commands without one',
 
   const asked: object[] = [];
   let on = true;
+  let picture = Buffer.alloc(0);
+  const endless = http.createServer((q, s) => {
+    s.writeHead(200, { 'access-control-allow-origin': '*' });
+    if (q.url === '/screen') { s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else s.write(Buffer.alloc(3840 * 3)); // cut anywhere
+  });
+  await new Promise<void>((ok) => { endless.listen(0, '127.0.0.1', ok); });
   await page.route('http://127.0.0.1:45678/**', async (r) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type' };
     const url = new URL(r.request().url());
@@ -175,8 +183,10 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true }); return; }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
-      if (!url.searchParams.get('full')) await new Promise((ok) => { setTimeout(ok, 2000); });
-      await r.fulfill({ status: 200, headers: cors, body: Buffer.concat([Buffer.from(`${JSON.stringify({ w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length]] })}\n`), dot]) });
+      picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot]);
+    }
+    if (url.pathname === '/screen' || url.pathname === '/sound') { // answers without an end need a real server
+      await r.continue({ url: `http://127.0.0.1:${(endless.address() as AddressInfo).port}${url.pathname}` });
       return;
     }
     if (url.searchParams.get('node')) { await answer({ programs: [{ name: 'Far program', command: 'farp', icon: '' }], settings: [] }); return; }
@@ -224,7 +234,10 @@ test('local: the control desk asks its helper, and copies commands without one',
   const view = page.getByTestId('desk-screen');
   const canvas = view.locator('canvas');
   await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])).toEqual([1000, 255, 0, 0, 255]);
-  const before = asked.length;
+  await expect(page.getByTestId('desk-sound')).toHaveCount(0); // the sound plays, so nothing is said about it
+  await expect.poll(() => (asked as { seen?: number }[]).filter((a) => a.seen).length).toBe(1); // the brake is told
+  const before = asked.length - 1;
+  asked.splice(before);
   await canvas.click();
   expect(asked.length).toBe(before);
   await view.getByRole('button', { name: 'Use mouse and keyboard' }).click();
@@ -265,6 +278,7 @@ test('local: the control desk asks its helper, and copies commands without one',
     { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' },
     { do: 'run', command: 'kate -b', where: '@attic' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }]);
   on = false;
+  endless.closeAllConnections(); endless.close();
   await expect(page.getByTestId('desk-status')).toHaveText('Buttons copy commands', { timeout: 8000 });
   await expect(page.getByTestId('desk-pins')).toContainText('Calculator'); // pins stay
 });
