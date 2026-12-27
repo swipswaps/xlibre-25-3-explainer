@@ -125,12 +125,13 @@ inside() { # name, command: run an X tool on that window's display
 # One line per open window: id, then title. Password boxes and start-up pictures are marked:
 # neither means that the program is ready.
 LIST_WINDOWS="$(cat <<'SH'
+export LC_ALL=C.UTF-8  # otherwise xprop prints a dash in a title as \342\200\224
 for id in $(xprop -root _NET_CLIENT_LIST | grep -oE '0x[0-9a-f]+'); do
   printf '%s ' "$id"
   xprop -id "$id" WM_CLASS WM_NAME _NET_WM_NAME _NET_WM_WINDOW_TYPE | awk -F'"' '
     /^WM_CLASS/ { class = tolower($2 " " $4) } /^WM_NAME/ { name = $2 } /^_NET_WM_NAME/ { other = $2 }
     /^_NET_WM_WINDOW_TYPE.*SPLASH/ { mark = "Start-up picture: " }
-    END { if (name == "") name = other; if (name == "") name = (class ~ /[a-z]/ ? "no title (" class ")" : "no title")
+    END { if (other != "") name = other; if (name == "") name = (class ~ /[a-z]/ ? "no title (" class ")" : "no title")
           if (class ~ /prompter|pinentry|askpass|polkit|kwallet/) mark = "Password box: "
           print mark name }'
 done
@@ -219,6 +220,43 @@ own_profile() { # name, program
   else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
 
+# Options to try when a program crashes. mpv turns down OpenGL and Vulkan that the processor draws, then
+# tries every other output it knows, down to the card itself. --vo=x11 skips all of them.
+# Ref: https://mpv.io/manual/stable/#video-output-drivers-x11
+others() { case "${1##*/}" in mpv) printf '%s\n' "--vo=x11" "--vo=x11 --no-config --load-scripts=no" ;; esac; }
+# Options that go right after the program's name, because files come last. Sets FIRST.
+# A test sets NEEDS; otherwise it is what an earlier test found out.
+first_options() { # program
+  local need; FIRST=()
+  [ -n "$(others "$1")" ] || return 0
+  if [ -n "${TESTING:-}" ]; then need="$NEEDS"; else need="$(python3 "$HERE/scripts/program_tests.py" needs "${1##*/}")"; fi
+  read -r -a FIRST <<< "$need"
+  if [ -n "$need" ]; then event INFO "${1##*/} gets $need, because it crashed here without it"; fi
+  # Without this, mpv says nothing after its first few lines.
+  case "${TESTING:-}${1##*/}" in 1mpv) FIRST+=(--terminal=yes) ;; esac
+}
+
+# In which function and library a program crashed, newest call first. systemd keeps this for your own
+# programs and needs a moment to write it. Ref: https://www.freedesktop.org/software/systemd/man/latest/coredumpctl.html
+crashed_in() { # process id
+  local i where=""
+  [ -n "$1" ] && command -v coredumpctl >/dev/null || return 0
+  for i in $(seq 1 15); do
+    where="$(coredumpctl info --no-pager "$1" 2>>"$DIR/tools.log" | awk '
+      /Stack trace of thread/ { if (seen++) exit; next }
+      seen && $1 ~ /^#[0-9]+$/ { lib = $4; gsub(/[()]/, "", lib); sub(/^.*\//, "", lib)
+        printf "%s%s", (n++ ? " < " : ""), ($3 == "n/a" ? lib : $3 " (" lib ")"); if (n == 6) exit }')"
+    if [ -n "$where" ]; then printf '%s\n' "$where"; return 0; fi
+    sleep 1
+  done
+}
+# pkexec asks for the administrator password in a box on your desktop.
+# Ref: https://www.freedesktop.org/software/polkit/docs/latest/pkexec.1.html
+wants_admin() { # name
+  local sid; sid="$(cat "$DIR/$1.pid")"
+  [ -n "$sid" ] && command -v pgrep >/dev/null && pgrep -s "$sid" -x pkexec >/dev/null
+}
+
 # Runs for the life of a window and reports what is in it. The X server announces each change, so
 # this waits instead of asking again and again.
 watch() { # name, container id
@@ -277,8 +315,10 @@ open_window() { # name
   free_name "$1" || return 2
   n="$(free_display)" && new_key "$auth" "$n" || return 2
   : > "$DIR/tools.log"; SECONDS=0
+  local docker_took
   id="$(desktop -d --name "xlab-$1" "$IMAGE" \
     Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth")" || { event FAILURE "docker could not start the 25.3.0 window $1; the reason is above"; return 2; }
+  docker_took="$SECONDS"
   echo "$id" > "$DIR/$1.id"; echo "$n" > "$DIR/$1.display"
   for i in $(seq 1 60); do inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break; sleep 0.25; done
   if [ "$i" -eq 60 ]; then event FAILURE "the 25.3.0 window $1 did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
@@ -287,7 +327,7 @@ open_window() { # name
   for i in $(seq 1 40); do inside "$1" xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | grep -q 'window id' && break; sleep 0.1; done
   sleep 1
   attend "$1"
-  event SUCCESS "window $1 is open on display :$n, XLibre 25.3.0, after ${SECONDS} s"
+  event SUCCESS "window $1 is open on display :$n, XLibre 25.3.0, after ${SECONDS} s (${docker_took} s of that was docker)"
 }
 
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
@@ -298,6 +338,7 @@ reason() { # log file: the last line that sounds like an explanation
 ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
   local how="stopped with code $1" why
   if [ "$1" -gt 128 ]; then how="crashed (signal $(kill -l $(($1 - 128))))"; fi
+  case "$1" in 129|130|137|143) how="was stopped (signal $(kill -l $(($1 - 128))))" ;; esac
   why="$(reason "$2")"
   if [ -n "$why" ]; then printf '%s: %s' "$how" "$why"
   elif [ -s "$2" ]; then printf '%s before it showed a window' "$how"
@@ -333,13 +374,13 @@ start_program() { # name, program
   start_window "$name" || return 2
   before="$(own_windows "$name" | wc -l)"; desk="$(windows_on "xlab-$name")"
   rm -f -- "${LOG:?}"; : > "$LOG"; : > "$CODE"; : > "$DIR/$name.pid"; SECONDS=0
-  local limit="${LIMIT:-60}" tell=15 asked=""
+  local limit="${LIMIT:-60}" tell=15 asked="" admin=0; WHY=""; ENDED=0; ADMIN=""
   local label="${1:-xterm}"; label="${label##*/}"
   if [ "$#" -eq 0 ]; then
     event INFO "no graphical programs found in your menus, so $name opens a terminal from the container"
     docker exec -d -e "DISPLAY=:$(cat "$DIR/$name.display")" -e "XAUTHORITY=$DIR/$name.xauth" "xlab-$name" xterm
   else
-    own_profile "$name" "$1"
+    own_profile "$name" "$1"; first_options "$1"; set -- "$1" "${FIRST[@]}" "${@:2}"
     program_env "$name" "$(cat "$DIR/$name.display")" "$DIR/$name.xauth"
     event INFO "starting in $name: $* ${EXTRA[*]}"
     # All output goes to the file, so "xlab.sh ... | tee" ends when this script does, not with the program.
@@ -374,6 +415,14 @@ start_program() { # name, program
       fi
     done < <(windows_on "xlab-$name")
     if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
+    # Twice in a row, because an administrator rule may let it through without a question.
+    if wants_admin "$name"; then admin=$((admin + 1)); else admin=0; fi
+    if [ "$admin" -eq 2 ]; then
+      if [ -n "${TESTING:-}" ]; then
+        ADMIN=1; WHY="asks for the administrator password, so it was not tested. Start it yourself with: xlab.sh run try $label"
+        event INFO "$label $WHY"; pkill -TERM -s "$(cat "$DIR/$name.pid")"; return 1
+      elif [ -z "$asked" ]; then asked=1; limit=300; event INFO "$label asks for the administrator password, in a box on your desktop"; report; fi
+    fi
     if [ -n "$code" ] && [ "$code" != 0 ] && [ "$i" -gt 3 ]; then break; fi
     # Many programs keep one copy: started again, they hand over to it without a new window. Most end
     # then; some, such as "kate -b", stay until you close the file.
@@ -385,10 +434,15 @@ start_program() { # name, program
         fi
       done < <(windows_in "$name")
     fi
-    if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for ${label}: ${SECONDS} s of ${limit}"; tell=$((SECONDS + 15)); fi
+    if [ "$SECONDS" -ge "$tell" ]; then say "still waiting for ${label}: ${SECONDS} s of ${limit}${code:+ (its first process has ended, as launchers do)}"; tell=$((SECONDS + 15)); fi
   done
-  if [ -n "$code" ] && [ "$code" != 0 ]; then sleep 0.5; event FAILURE "${1##*/} $(ending "$code" "$LOG")"
-  else event FAILURE "${label} showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
+  if [ -n "$code" ] && [ "$code" != 0 ]; then
+    sleep 0.5; ENDED="$code"; WHY="$(ending "$code" "$LOG")"
+    case "$code" in 126|127) if [ -n "$asked" ] && [ -z "${TESTING:-}" ]; then WHY="did not start, because no administrator password was given"; fi ;; esac
+    case "$code" in 132|134|135|136|139) t="$(crashed_in "$(cat "$DIR/$name.pid")")"; [ -z "$t" ] || WHY="crashed (signal $(kill -l $((code - 128)))) in: $t" ;; esac
+  elif [ "$code" = 0 ]; then WHY="ended by itself and showed no window in $name. Some programs need a file to open"
+  else WHY="showed no window in $name within ${SECONDS} s. If it appears later, the page will show it"; fi
+  event FAILURE "$label $WHY"
   report
   if [ -s "$LOG" ]; then say "Its last messages, from $LOG:"; tail -n 8 "$LOG" >&2; fi
   say "To try another program: xlab.sh apps"
@@ -396,9 +450,10 @@ start_program() { # name, program
 }
 
 # Wait until the newest window looks the same three times in a row and no start-up picture is left,
-# for at most 45 s. Leaves its picture in FILE and prints how many colors it has.
-settle() { # name, file
-  local id look="" last="" same=0 found=0 until=$((SECONDS + 45))
+# for at most 45 s. Leaves its picture in FILE and prints how many colors it has, and when its title
+# last changed: LibreOffice shows "LibreOffice 25.8" long before there is a document.
+settle() { # name, file, title so far, seconds so far
+  local now title="$3" since="$4" id look="" last="" same=0 found=0 until=$((SECONDS + 45))
   while [ "$SECONDS" -lt "$until" ] && [ "$same" -lt 2 ]; do
     sleep 1.5
     close_boxes "$1"
@@ -407,8 +462,10 @@ settle() { # name, file
     mv "$2.new" "$2"; look="$(python3 "$HERE/scripts/program_tests.py" look "$2")"; found="${look% *}"
     if [ "$look" = "$last" ] && [ "$found" -gt 1 ]; then same=$((same + 1)); else same=0; fi
     last="$look"
+    now="$(own_titles "$1" | tail -n 1)"
+    if [ "$now" != "$title" ]; then title="$now"; since="$SECONDS"; fi
   done
-  echo "$found"
+  echo "$found $since"
 }
 
 # After a test: wait until the program has ended, so that it does not slow down or disturb the next one.
@@ -427,8 +484,14 @@ finish_program() { # name
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 name=test cmd words label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told log why
-  if [ "$#" -eq 0 ]; then mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n 6 | cut -f1); set -- "${words[@]}"; fi
+  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 ids id shot="$DIR/test.xwd" found status text took told log why
+  # "next" stands for the next 6 untested ones, so that one window can do for all.
+  [ "$#" -gt 0 ] || set -- next
+  for cmd in "$@"; do
+    if [ "$cmd" != next ]; then list+=("$cmd"); continue; fi
+    mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n 6 | cut -f1); list+=("${words[@]}")
+  done
+  set -- "${list[@]}"
   [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found; name some: xlab.sh test PROGRAM ..."; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
@@ -437,13 +500,26 @@ try_all() { # programs
     case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac  # libreoffice --draw is not libreoffice
     say ""; say "--- $n of $#: $cmd"
     running "$name" || { event FAILURE "the test window was closed, so $(($# - n + 1)) programs were not tested"; return 1; }
-    : > "$shot"; found=0; took=0; told=""; OPENED_AFTER=0
+    : > "$shot"; status=""; found=0; took=0; told=""; OPENED_AFTER=0
     if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
-    elif ! run "$name" "${words[@]}"; then status=failed; told=1; text="$(tail -n 1 "$DIR/xlab.log" | cut -f3)"
+    else
+      worked=""; NEEDS=""
+      if run "$name" "${words[@]}"; then worked=1
+      elif [ "$ENDED" -gt 128 ]; then
+        mapfile -t again < <(others "${words[0]}")
+        for NEEDS in "${again[@]}"; do
+          finish_program "$name"
+          if run "$name" "${words[@]}"; then worked=1; break; fi
+        done
+      fi
+    fi
+    if [ "${status:-}" = missing ]; then :
+    elif [ -z "$worked" ]; then status=failed; told=1; text="$WHY"; NEEDS=""
+      if [ -n "$ADMIN" ]; then status=admin; admin=$((admin + 1)); fi
     else
       status=opened; text="$(own_titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
-      found="$(settle "$name" "$shot")"; text="$(own_titles "$name" | tail -n 1)"
-      if [ -n "$text" ]; then event INFO "$label settled on: $text"; fi
+      read -r found took < <(settle "$name" "$shot" "$text" "$took"); text="$(own_titles "$name" | tail -n 1)"
+      if [ -n "$text" ]; then event INFO "$label settled on: $text, after $took s"; fi
       if [ -z "$text" ]; then status=failed; text="its window closed again"
       elif [ "$found" -eq 0 ]; then text="$text (no picture could be taken)"
       elif [ "$found" -eq 1 ]; then
@@ -451,7 +527,7 @@ try_all() { # programs
         if [ -s "$log" ]; then say "Its last messages, from $log:"; tail -n 12 "$log" >&2; why="$(reason "$log")"; text="$text${why:+: $why}"; fi
       fi
     fi
-    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" || say "this result was not saved"
+    python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" || say "this result was not saved"
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
     report
     # Close its windows before the next one.
@@ -464,9 +540,10 @@ try_all() { # programs
   done
   rm -f -- "${shot:?}"
   stop "$name"
-  if [ "$ok" -eq "$#" ]; then event SUCCESS "$ok of $# programs opened"; else event FAILURE "$ok of $# programs opened"; fi
+  text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin asked for the administrator password"; fi
+  if [ "$((ok + admin))" -eq "$#" ]; then event SUCCESS "$text"; else event FAILURE "$text"; fi
   report; say "Pictures and details are on the page, in step 1."
-  [ "$ok" -eq "$#" ]
+  [ "$((ok + admin))" -eq "$#" ]
 }
 
 # Like a double click in your file manager, but in a 25.3.0 window.

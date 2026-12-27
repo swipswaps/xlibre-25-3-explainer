@@ -34,6 +34,15 @@ gate() { # name command...
   return "$rc"
 }
 
+# npm ci removes and installs everything again, so skip it while the same packages are in place.
+# Ref: https://docs.npmjs.com/cli/v11/commands/npm-ci
+dependencies() {
+  local want stamp=node_modules/.installed
+  want="$({ cat package-lock.json; node --version; } | sha256sum | cut -c1-64)"
+  if [ -s "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then echo "packages: not changed, so not installed again"; return 0; fi
+  npm ci --no-fund && printf '%s\n' "$want" > "$stamp"
+}
+
 preflight() {
   local t missing=0
   for t in git python3 node npm curl docker gh; do
@@ -265,7 +274,7 @@ PY
 work() {
   gate preflight preflight || return 2
   gate backup backup || return 2
-  if ! gate patch apply_patch || ! gate dependencies npm ci --no-fund \
+  if ! gate patch apply_patch || ! gate dependencies dependencies \
     || ! gate "unit tests" node scripts/test_xnamespace_logic.mjs \
     || ! gate syntax syntax || ! gate build bundle; then restore; return 2; fi
   page_port

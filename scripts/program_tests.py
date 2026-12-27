@@ -2,7 +2,8 @@
 """Results of `scripts/xlab.sh test`, kept in data/program_tests.json (ignored by git).
 
   program_tests.py look FILE                               number of colors, and a short name for the picture
-  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND   keep one result, with a small picture
+  program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS   keep one result, with a small picture
+  program_tests.py needs PROGRAM                           the options without which it crashed, if any
 
 FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
 Ref: https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/include/X11/XWDFile.h
@@ -81,9 +82,9 @@ def load():
         return []
 
 
-def save(program, status, seconds, text, path, command):
+def save(program, status, seconds, text, path, command, needs):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "when": now, "picture": thumbnail(path)}
+    new = {"program": program, "status": status, "seconds": int(seconds), "text": text, "command": command, "needs": needs, "when": now, "picture": thumbnail(path)}
     results = [new] + [r for r in load() if r["program"] != program]
     body = json.dumps(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
     STORE.parent.mkdir(exist_ok=True)
@@ -97,8 +98,10 @@ def save(program, status, seconds, text, path, command):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["look"] and len(sys.argv) == 3:
         print(colors(sys.argv[2]), zlib.crc32(pathlib.Path(sys.argv[2]).read_bytes()))
-    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 8:
+    elif sys.argv[1:2] == ["save"] and len(sys.argv) == 9:
         save(*sys.argv[2:])
+    elif sys.argv[1:2] == ["needs"] and len(sys.argv) == 3:
+        print(next((r["needs"] for r in load() if r["program"].split()[0] == sys.argv[2] and r.get("needs")), ""))
     else:
         raise SystemExit(__doc__)
 # END program_tests.py

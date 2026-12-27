@@ -407,6 +407,7 @@ function Verdict({ name, record, said }) {
 }
 
 function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
+  const top = useRef(null);
   const programs = probe?.programs || [];
   const [use, setUse] = useState('window');
   const [picked, setPicked] = useState(null);
@@ -428,6 +429,11 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
     return () => clearInterval(id);
   }, [online, refresh]);
   useEffect(() => { used.forEach((k) => done(k)); }, [used.join(), done]);
+  // From a test result to using the program: fill in the form and go to its command.
+  const useIt = (command) => {
+    setUse('window'); setTyped(command); setPicked(programs.some((p) => p.command === command) ? command : 'other');
+    top.current?.scrollIntoView({ block: 'center' }); top.current?.focus({ preventScroll: true });
+  };
   const choice = picked ?? programs[0]?.command ?? '';
   const program = choice === 'other' ? typed : choice;
   const [target, setTarget] = useState('');
@@ -461,7 +467,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       </fieldset>}
       <ol className="how">
         <li>{use === 'ssh' ? 'Paste this into a terminal on the other computer:' : `Paste this into a terminal${probe?.repo ? '' : ', in the repository folder'}:`}
-          <pre className="wrap" data-testid="use-command">{ready ? command : use === 'file' ? 'Type the path of a file first.' : 'Choose or type a program first.'}</pre>
+          <pre className="wrap" data-testid="use-command" ref={top} tabIndex={-1}>{ready ? command : use === 'file' ? 'Type the path of a file first.' : 'Choose or type a program first.'}</pre>
           {ready && <Copy text={command} label="Copy command to run" />}</li>
         {!built && <li>The first time, wait while it builds the 25.3.0 servers. That happens once and takes 2 to 20 minutes, depending on your connection.</li>}
         <li>What you should see: {L.USES[use].see}</li>
@@ -477,7 +483,8 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
         <ul className="cards">{shown.map((t) => <li key={t.program}>
           {t.picture ? <img src={t.picture} alt={`${t.program} on XLibre 25.3.0`} /> : <div className="none">No picture</div>}
           <div><strong>{t.program}</strong> <span className={L.TESTED[t.status]?.[0]}>{L.TESTED[t.status]?.[1] || t.status}{t.status === 'opened' ? ` in ${t.seconds} s` : ''}</span></div>
-          <small>{t.text}</small>
+          <small>{t.text}{t.needs && `. It crashed without ${t.needs}, so xlab.sh now adds that by itself.`}</small>
+          {['opened', 'admin'].includes(t.status) && <div><button type="button" className="small" aria-label={`Use ${t.program} on 25.3`} onClick={() => useIt(t.command || t.program)}>Use it</button></div>}
           {t.status === 'opened' && <Verdict name={t.program} record={record} said={verdicts.find((v) => v.name === t.program)} />}
         </li>)}</ul>
         <div className="row">{tests.length > 12 && <button type="button" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${tests.length}`}</button>}<Copy text={L.testReport(failedFirst, verdicts)} label="Copy results as text" /></div>
@@ -491,6 +498,7 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
         <ul>
           <li>Your programs run as you, with your files and settings. Only the X server is different.</li>
           <li>Chrome and others may ask to unlock your login keyring, because each window has its own message bus. Type your login password in that box, or press Cancel to go on without saved passwords.</li>
+          <li>GParted and other system tools ask for the administrator password in a box on your desktop. They then change your real disks and settings, also from a window here.</li>
           <li>Links and sign-in pages open in the browser on your desktop.</li>
           <li>It separates windows, keys and clipboards. It is not a sandbox for malware.</li>
           <li>3D works (OpenGL 4.5) but is drawn by the processor, so Blender, games and video are slow.</li>
