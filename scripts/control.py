@@ -7,6 +7,7 @@
   control.py menu        put an entry for this desk in your desktop's menu
   control.py site        the same as start, but shows your page inside the project's public site
   control.py site speed  the same, after measuring what limits the live picture of each node
+  control.py site tasks  the same, after showing the busiest programs of each node
   control.py url         print an address for the page that works once, within 2 minutes
 
 What it obeys, and what it refuses:
@@ -25,12 +26,14 @@ From the same manual come hotkeys for the items of the tool menu, and icons for 
 Ref: https://github.com/sdomi/amiwm (manual: amiwm.1, license: LICENSE.md)
 """
 import collections
+import contextlib
 import hashlib
 import hmac
 import http.server
 import json
 import os
 import pathlib
+import queue
 import re
 import secrets
 import shlex
@@ -47,6 +50,7 @@ import host_probe
 import menu_entry
 import menus
 import nodes
+import tasks
 import windows
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -124,7 +128,7 @@ class Eyes:
                 if env is None:
                     continue
                 # From this thread, which lives as long as the helper: the watchers end with it.
-                proc = subprocess.Popen([sys.executable, str(HERE / "windows.py"), "watch", *([] if name else [TITLE])], env={**os.environ, **env},
+                proc = subprocess.Popen([sys.executable, str(HERE / "windows.py"), "watch"], env={**os.environ, **env},
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 self.busy.add(name)
                 threading.Thread(target=self.follow, args=(name, proc), daemon=True).start()
@@ -295,6 +299,48 @@ class Look:
             n.clear()
 
 
+class Tasks:
+    """What runs on several nodes, as one answer without an end: a browser opens only a few connections to one address."""
+
+    def __init__(self, names, far):
+        self.lines, self.procs, self.over = queue.Queue(maxsize=200), {}, False
+        DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name in names:
+            node = far.node(name) if name != "here" else None
+            argv, text = nodes.agent(node, far.list, "tasks", "watch") if node else ([sys.executable, str(HERE / "tasks.py"), "watch"], b"")
+            with open(DIR / f"tasks-{name}.err", "wb") as err:
+                proc = self.procs[name] = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env() if node else None)
+            threading.Thread(target=self.follow, args=(name, proc, text), daemon=True).start()
+
+    def follow(self, name, proc, text):
+        with contextlib.suppress(OSError):
+            proc.stdin.write(text)
+            proc.stdin.flush()
+        for line in proc.stdout:
+            if line.startswith(b"{"):  # not a greeting that the shell there prints
+                self.put(json.dumps({"node": name}).encode()[:-1] + b"," + line[1:])
+        proc.wait()
+        said = (DIR / f"tasks-{name}.err").read_text(errors="replace").strip()
+        self.put(json.dumps({"node": name, "end": nodes.why(said)[1] if proc.returncode == 255 else said[-300:] or "the connection to that node ended"}).encode() + b"\n")
+
+    def put(self, line):
+        while not self.over:
+            with contextlib.suppress(queue.Full):
+                return self.lines.put(line, timeout=5)
+
+    def pieces(self):
+        while True:
+            try:
+                yield self.lines.get(timeout=10)
+            except queue.Empty:
+                yield b'{"idle":1}\n'  # so that a page that has gone is noticed
+
+    def end(self):
+        self.over = True
+        for proc in self.procs.values():
+            proc.terminate()
+
+
 class Jobs:
     """What the page started: the last 12, with the last line that each one said."""
 
@@ -387,8 +433,8 @@ class Control:
         return env
 
     def frames(self):
-        """The frames of the screens on your desktop, front first. Other windows of yours are not reported."""
-        return self.eyes.rows.get("", [])
+        """The frames of the screens on your desktop, front first."""
+        return [w for w in self.eyes.rows.get("", []) if w["title"].endswith(TITLE)]
 
     def screens(self):
         order = [f["title"][:-len(TITLE)] for f in self.frames()]
@@ -400,7 +446,7 @@ class Control:
         if since:
             self.news.wait(since, 25)
         now = self.news.now()  # read first: a change during the next line is then sent again, not lost
-        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "jobs": self.jobs.shown(), "nodes": self.far.shown()}
+        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown()}
 
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
@@ -422,6 +468,20 @@ class Control:
         act, size = str(want.get("do", "")), str(want.get("size", ""))
         if size and not SIZE.fullmatch(size):
             raise Refused("a size looks like 1100x700")
+        if act == "task":  # end, pause or slow down processes, on any node
+            items = want.get("items")
+            if not isinstance(items, list) or not 0 < len(items) <= 500 or not all(isinstance(i, str) and re.fullmatch(r"\d{1,9}:\d{1,20}", i) for i in items):
+                raise Refused("no process was chosen")
+            words, name = [str(want.get("action", "")), *items], str(want.get("node", ""))
+            if words[0] not in tasks.DONE:
+                raise Refused("unknown action")
+            print(f"task manager: {words[0]} on {name}: {' '.join(items)[:300]}", flush=True)
+            if name != "here":
+                return nodes.ask(self.far.node(name), self.far.list, "tasks", "act", *words, seconds=20).strip()
+            try:
+                return tasks.act(words[0], words[1:])
+            except SystemExit as exc:
+                raise Refused(str(exc)) from None
         if act == "addnode":
             return nodes.add([str(want.get("spec", ""))])
         if act == "input":  # mouse and keyboard for a desktop that this page shows
@@ -437,6 +497,8 @@ class Control:
             if not look.control:
                 raise Refused("mouse and keyboard need the library libXtst there: sudo dnf install libXtst")
             return look.write(json.dumps({"input": events}).encode() + b"\n")
+        if act == "window" and want.get("own") and want.get("action") in windows.ACTIONS:  # on your own desktop
+            return self.arrange({}, want["action"], str(want.get("id", "")))
         if act == "copy":
             ends = [str(want.get(k, "")) for k in ("from", "to")]
             return self.jobs.start(f"copy {ends[0]} → {ends[1]}", [XLAB, "node", "copy", *ends], stoppable=True)
@@ -606,6 +668,12 @@ def handler(control, key, port, origins):
             path, _, query = self.path.partition("?")
             if path == "/state":
                 self.reply(200, control.state(urllib.parse.parse_qs(query).get("since", [""])[0]))
+            elif path == "/tasks":
+                names = urllib.parse.parse_qs(query).get("nodes", [""])[0].split(",")[:20]
+                try:
+                    self.stream(Tasks([n for n in dict.fromkeys(names) if n], control.far))
+                except (Refused, nodes.Problem, OSError) as exc:
+                    self.reply(400, {"error": str(exc)})
             elif path in ("/menus", "/screen", "/sound"):
                 node, by = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by"))
                 try:
@@ -643,11 +711,11 @@ def handler(control, key, port, origins):
                         raise Refused("This address was used before, or is older than 2 minutes")
                     self.reply(200, {"key": key})
                     return
-                control.do(want)
+                said = control.do(want)
             except (Refused, nodes.Problem, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.reply(400, {"error": str(exc)})
                 return
-            self.reply(200, {"ok": True})
+            self.reply(200, {"ok": True, **({"said": said} if want.get("do") == "task" else {})})
 
         def log_message(self, *args):  # the page asks every few seconds; what it starts is logged in Jobs
             pass
@@ -793,9 +861,9 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] == ["site", "speed"]:
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"]):
         if todo != "site":
-            nodes.main(["speed"])
+            nodes.main([sys.argv[2]])
         start(site())
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")

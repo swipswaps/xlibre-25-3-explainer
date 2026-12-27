@@ -82,6 +82,16 @@ def check(me, card, work):
     same("but only once", call("/key", {"code": code}, Authorization="")[0], 400)
     same("and not to another site", call("/key", {"code": call("/code", {})[1]["code"]}, Authorization="", Origin="https://evil.example")[0], 403)
 
+    ask = urllib.request.Request(f"http://127.0.0.1:{me['port']}/tasks?nodes=here", headers={"Origin": me["page"], "Authorization": "Bearer " + me["key"]})
+    with subprocess.Popen(["sleep", "60"]) as child, urllib.request.urlopen(ask, timeout=20) as res:
+        rows = {r["pid"]: r for r in json.loads(res.readline())["new"]}
+        same("the task manager sees it", rows[child.pid]["name"], "sleep")
+        item = f"{child.pid}:{rows[child.pid]['start']}"
+        same("the public page cannot end it", call("/do", {"do": "task", "node": "here", "action": "end", "items": [item]}, Origin="https://swipswaps.github.io")[0], 403)
+        same("no words where numbers belong", do(do="task", node="here", action="end", items=["1;x"])[0], 400)
+        same("it ends", (do(do="task", node="here", action="end", items=[item])[1].get("said"), child.wait(5)), ("sleep: ended", -15))
+    same("the list of processes needs the key", call("/tasks?nodes=here", Authorization="")[0], 403)
+
     same("your settings are listed", [s["name"] for s in call("/menus")[1]["settings"]], ["My setting"])
     same("the lists need the key", call("/menus", Authorization="")[0], 403)
     before = call("/state")[1]["now"]

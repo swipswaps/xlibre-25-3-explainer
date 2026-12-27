@@ -29,6 +29,7 @@ Then run `scripts/xlab.sh control`. It opens the page with a control desk that w
   `/` goes to the box, the arrow keys choose.
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
+- **Task manager.** What runs on any node or on all of them, with buttons to end, pause or slow it.
 - **Nodes.** Your other computers, behind the same buttons, with their desktops and sound. See [below](#your-other-computers).
 
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
@@ -94,6 +95,13 @@ pictures; the node chooses. `scripts/xlab.sh node speed` measures what limits ea
 between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
 there** comes back to the same session after a dropped connection, if `tmux` is installed on that node.
 
+**Task manager** shows what runs on this computer, on the chosen node, or on all nodes in one table: processor, memory and graphics card,
+each program as one row or every process. Choose a row to see its command and to end it, end it by force, pause it, let it go on, or make it
+let others go first. Tick several, on any nodes, to do it with all of them at once. If the program has windows, bring them to the front or close them,
+which is the gentle way, because the program can ask you to save; and open the same program on another node. "Compare from now" shows which programs start,
+end, or take more memory from that moment. **grows** marks a program that takes more memory all the time for at least a minute, not in one jump. A click on a column sorts; the box finds a name, user, number or part of a command. In a terminal: `scripts/xlab.sh node tasks attic`,
+and `scripts/xlab.sh node task attic end 1234`, with `here` for this computer. `scripts/xlab.sh node tasks` without a name shows the six busiest programs of every node.
+
 "Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
@@ -108,11 +116,16 @@ there** comes back to the same session after a dropped connection, if `tmux` is 
 - Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them.
 - A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
 - In a window that opens on another node, pictures are drawn without a graphics card, so video is slow. "See its desktop" is better for video.
+- The task manager has the rights of your login there. Processes of others are shown, but only their owner or an administrator can end them.
+- It works only while you look at it. A number that another process has got meanwhile is never hit, because each one is held by its handle ([pidfd][s-pidfd]).
+- A `?` for the graphics card means unknown, not 0. Intel cards before generation 8 (Ivy Bridge, Haswell) do not say it for each process; for those only the whole card is shown.
 - Whoever controls the desk can start programs on every node that you have signed in to.
 
 The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything;
 and from [Haven][haven], an Android app: a node's desktop and files inside the app that lists the nodes, and terminals that
 survive a dropped connection. No code was taken from either, because their license, the AGPL, would then apply to this whole project.
+The task manager follows [gputaskman][gputaskman] by Scott Hanselman. Its license, MIT, allows using its code, so how `scripts/gpu_use.py` reads the
+graphics card for each process, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
 
 ### Who may press the buttons
 
@@ -139,6 +152,8 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control`, or `scripts/xlab.sh control site` |
 | the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
 | "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
+| the task manager shows `?` for the graphics card | the driver does not say it for each process, or the process is not yours | nothing is wrong; the line of the node shows the whole card where the driver tells it |
+| "may only get out of the way" | Linux lets everybody lower a priority, but not raise it again | start the program again, or as administrator: `sudo renice 0 PID` |
 | "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
 | "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
 | "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
@@ -189,7 +204,8 @@ As of 2026-12-27.
   | ws24, load 6.8 on 4 cores, 1600x900 | 3.3 Mbit/s | 98 ms | 19 ms | 72 ms |
 
   So reading was slowest on both, and at ws24 the connection is slow as well. Since then the X server writes the picture into shared memory ([MIT-SHM][s-shm]) instead of
-  sending it through a socket. Here, with three more programs that kept a node's two processors busy: 10 to 22 pictures/s before, 26 to 35 now. The real nodes were not measured again yet.
+  sending it through a socket. Here, with three more programs that kept a node's two processors busy: 10 to 22 pictures/s before, 26 to 35 now.
+  Measured again at 23:10 (UTC): Darkhouse reads its desktop in 6 ms instead of 24, ws24 in 12 ms instead of 60, both measured one after the other. For ws24, at 4.7 Mbit/s and load 7.8, the connection and packing are now the limit.
 
   The effect of a slow connection alone, before shared memory.
   Measured one after the other on the same crowded computer, which also played and showed the video:
@@ -242,6 +258,8 @@ As of 2026-12-27.
 | 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
 | 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gave the same numbers here, so it looked like the cause. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
 | 28 Dec, 00:00 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
+| 27 Dec, 23:39 (UTC) | A test that failed on one computer only | It read files in the order in which the disk names them, and that order differs. The check stopped the update before anything was published. Now the test tries both orders |
+| 28 Dec, 01:00 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
 
 Five rules came out of the mistakes on the way:
 
@@ -350,6 +368,8 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt
+[gputaskman]: https://github.com/shanselman/gputaskman
+[s-pidfd]: https://man7.org/linux/man-pages/man2/pidfd_open.2.html
 [s-shm]: https://www.x.org/releases/current/doc/xextproto/shm.html
 [s-vp8]: https://www.rfc-editor.org/rfc/rfc6386
 [s-jpeg]: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.1.3/README.md

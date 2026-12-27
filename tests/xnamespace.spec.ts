@@ -172,7 +172,12 @@ test('local: the control desk asks its helper, and copies commands without one',
   let picture = Buffer.alloc(0);
   const endless = http.createServer((q, s) => {
     s.writeHead(200, { 'access-control-allow-origin': '*' });
-    if (q.url === '/screen') { s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else s.write(Buffer.alloc(3840 * 3)); // cut anywhere
+    if (q.url === '/screen') { s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else if (q.url!.startsWith('/tasks')) {
+      const row = { pid: 7, start: 70, parent: 1, group: 7, comm: 'kate', name: 'kate', program: 'kate', grew: 0, command: 'kate -b', user: 'me', mine: true, needed: false, state: 'S', nice: 0, threads: 3, cpu: 12, mem: 90, gpu: -1, gmem: -1, engines: {}, exact: true };
+      const all = { cpu: 30, cores: 4, load: 1, used: 2000, total: 8000, swap: 0, gpu: { driver: 'i915', busy: null, awake: 40, mhz: 650 } };
+      for (const node of ['here', 'attic']) s.write(`${JSON.stringify({ node, all, new: [row, { ...row, pid: 8, group: 7, cpu: 3 }, { ...row, pid: 9, start: 90, group: 9, name: 'gone soon' }], set: [], gone: [] })}\n`);
+      s.write(`${JSON.stringify({ node: 'attic', all, new: [], set: [{ pid: 7, cpu: 50 }], gone: [9] })}\n`);
+    } else s.write(Buffer.alloc(3840 * 3)); // cut anywhere
   });
   await new Promise<void>((ok) => { endless.listen(0, '127.0.0.1', ok); });
   await page.route('http://127.0.0.1:45678/**', async (r) => {
@@ -183,14 +188,14 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/key') { await answer({ key: 'k' }); return; }
     if (url.searchParams.get('since')) await new Promise((ok) => { setTimeout(ok, 500); }); // nothing new for a while
     if (!on || r.request().headers().authorization !== 'Bearer k') { await answer({ error: 'wrong key' }, 403); return; }
-    if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true }); return; }
+    if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true, said: 'done' }); return; }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
       picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot,
         // Then a piece of film (VP8), all blue, of which two parts are new.
         Buffer.from(`${JSON.stringify({ n: 2, w: 1000, h: 500, ms: 9, rects: [[64, 64, 64, 64, FILM.length, 'vp8'], [512, 256, 64, 64, 0, 'vp8']] })}\n`), FILM]);
     }
-    if (url.pathname === '/screen' || url.pathname === '/sound') { // answers without an end need a real server
+    if (['/screen', '/sound', '/tasks'].includes(url.pathname)) { // answers without an end need a real server
       await r.continue({ url: `http://127.0.0.1:${(endless.address() as AddressInfo).port}${url.pathname}` });
       return;
     }
@@ -198,7 +203,7 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '' }, { name: 'Calculator', command: 'xcalc', icon: '' }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
     await answer({ now: 'a.1', menus: 'm', screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', active: true, hidden: false, zoomed: false }, { id: '0x2', title: 'later', active: false, hidden: true, zoomed: false }] }],
       jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }],
-      nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', title: 'far notes', active: true, hidden: false, zoomed: false }] },
+      nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }] },
         { name: 'shed', address: '192.0.2.3', state: 'key', why: 'it does not know a key of yours yet. Set up sign-in' }] });
   });
   await page.goto('about:blank');
@@ -284,6 +289,32 @@ test('local: the control desk asks its helper, and copies commands without one',
     { do: 'run', node: 'attic', command: 'farp', where: 'desktop' }, { do: 'run', node: 'attic', command: 'farp', where: 'theirs' },
     { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' },
     { do: 'run', command: 'kate -b', where: '@attic' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }]);
+  // The task manager: programs of all nodes, what changed, and ending one after a question.
+  await page.getByRole('button', { name: 'Task manager' }).click();
+  const manager = page.getByTestId('desk-tasks');
+  await manager.getByRole('button', { name: 'All nodes' }).click();
+  await expect(manager.locator('tbody tr')).toHaveCount(3); // the third one on attic has ended
+  await expect(manager.locator('tbody tr').first()).toContainText(/kate × 2\s*attic\s*53 %\s*180 MB\s*\?\s*\?\s*me/); // the most work first; unknown is not 0
+  await manager.locator('tbody .title').first().click();
+  await page.keyboard.press('Delete');
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(page.getByTestId('task-said')).toHaveText('attic: done');
+  expect(asked.at(-1)).toEqual({ do: 'task', node: 'attic', action: 'end', items: ['7:70'] });
+  // Its window, another node for it, several at once, and a comparison.
+  await manager.getByRole('button', { name: 'Close window' }).click();
+  await expect(page.getByTestId('task-said')).toContainText('Asked “far notes” to close');
+  expect(asked.at(-1)).toEqual({ do: 'window', node: 'attic', action: 'close', id: '0x9' });
+  await manager.getByLabel('Open kate on').selectOption('home');
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'run', command: 'kate', where: 'desktop' });
+  await manager.getByLabel('Choose kate on attic').check();
+  await manager.getByLabel('Choose gone soon on home').check();
+  await expect(page.getByTestId('task-picks')).toContainText('2 chosen on 2 nodes');
+  await page.getByTestId('task-picks').getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByTestId('task-said')).toContainText('attic: done');
+  expect(asked.slice(-2)).toEqual(expect.arrayContaining([{ do: 'task', node: 'attic', action: 'pause', items: ['7:70', '8:70'] }, { do: 'task', node: 'here', action: 'pause', items: ['9:90'] }]));
+  await manager.getByRole('button', { name: 'Compare from now' }).click();
+  await expect(page.getByTestId('task-compared')).toContainText('0 new programs, 0 ended, 0 changed');
+  await manager.getByRole('button', { name: 'Close it' }).click();
   // Another tab gets a newer key, as after an update: this one takes it over, and goes on when the old one is refused.
   const second = await page.context().newPage();
   await second.goto(LOCAL_URL);

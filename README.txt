@@ -55,6 +55,9 @@ YOUR OTHER COMPUTERS
                                                    screen here
   scripts/xlab.sh node text NAME COMMAND           prints what it says
   scripts/xlab.sh node copy FROM:PATH TO:FOLDER    copies a file or folder
+  scripts/xlab.sh node tasks [NAME]                its busiest programs
+  scripts/xlab.sh node task NAME end PID           or force, pause, continue,
+                                                   slower, normal
   scripts/xlab.sh node speed [NAME]                what limits the live picture
   scripts/xlab.sh node terminal NAME               a shell there; with tmux it
                                                    survives a dropped connection
@@ -258,6 +261,9 @@ OTHER SCRIPTS
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/control.py          the helper behind the page's buttons
   scripts/nodes.py            your other computers, through ssh
+  scripts/tasks.py            what runs on a computer, and ending or pausing it
+  scripts/gpu_use.py          the graphics card for each process; from
+                              gputaskman by Scott Hanselman, MIT license
   scripts/screen.py           shows a node's desktop to the page, with its sound
   scripts/node_agent.py       what it runs there; nothing is installed
   scripts/menus.py            lists programs and settings with pictures

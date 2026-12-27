@@ -26,6 +26,95 @@ def same(name, got, want):
         BAD.append(f"{name}: got {got!r}, want {want!r}")
 
 
+def gpu_tests(work):
+    """The graphics card from a made-up /proc: two moments, one second apart."""
+    import gpu_use
+    now = [0]
+
+    def client(pid, name, number, engines, driver="i915", more=""):
+        for folder in ("fd", "fdinfo"):
+            (work / f"proc/{pid}/{folder}").mkdir(parents=True, exist_ok=True)
+        if not (work / f"proc/{pid}/fd/{name}").is_symlink():
+            (work / f"proc/{pid}/fd/{name}").symlink_to("/dev/dri/renderD128")
+        lines = "".join(f"drm-engine-{k}:\t{v} ns\n" for k, v in engines.items())
+        (work / f"proc/{pid}/fdinfo/{name}").write_text(f"pos:\t0\ndrm-driver:\t{driver}\ndrm-client-id:\t{number}\ndrm-pdev:\t0000:00:02.0\n{lines}{more}")
+
+    def moment(render, video):
+        client(10, 5, 1, {"render": render, "video": 0, "video-enhance": 0}, more="drm-resident-system0:\t2048 KiB\ndrm-resident-stolen-system0:\t0\ndrm-shared-system0:\t0\ndrm-shared-stolen-system0:\t0\n")
+        client(10, 6, 1, {"render": render, "video": 0, "video-enhance": 0})  # the same client again, but the text was cut short
+        client(11, 5, 2, {"render": 0, "video": video}, more="drm-resident-system0:\t1 MiB\ndrm-shared-system0:\t1 MiB\n")
+        client(12, 5, 3, {})  # generation 7 names no engines
+        client(13, 5, 4, {"gfx": render}, "amdgpu", "drm-memory-vram:\t512 KiB\ndrm-memory-gtt:\t512 KiB\n")
+        client(14, 5, 5, {}, "xe", f"drm-cycles-rcs:\t{render // 1000000}\ndrm-total-cycles-rcs:\t{now[0] // 500000}\n")
+        for pid in (20, 21, 22):
+            client(pid, 5, 6 if pid < 22 else 7, {"render": render})
+        client(23, 5, 7, {"render": render})
+    use, starts = gpu_use.Use(str(work / "proc"), clock=lambda: now[0]), {p: 1 for p in (10, 11, 12, 13, 14, 20, 21, 22, 23, 99)}
+    group = {**{p: p for p in starts}, 21: 20}
+    moment(1000, 0)
+    first = use.sample(starts, group)
+    now[0] = 1000000000
+    moment(250001000, 500000000)
+    rows = use.sample(starts, group)
+    # The order in which a file system names files differs from computer to computer, and must not matter.
+    turned = gpu_use.Use(str(work / "proc"), clock=lambda: now[0])
+    listed = os.listdir
+    os.listdir = lambda path: sorted(listed(path), reverse=True)
+    try:
+        same("whatever the order of the files", {p: r["bytes"] for p, r in turned.sample(starts, group).items()}, {p: r["bytes"] for p, r in rows.items()})
+    finally:
+        os.listdir = listed
+    load = {p: r["load"] and {k: round(v) for k, v in r["load"].items() if v} for p, r in rows.items()}
+    same("load needs two moments", {r["load"] and 1 for r in first.values()}, {None})
+    same("load of each engine", (load[10], load[11], load[13], load[14]), ({"3d": 25}, {"video": 50}, {"3d": 25}, {"3d": 12}))
+    same("no count is unknown, not 0", load[12], None)
+    same("one client, one program, counted once", (load[20], 21 in rows), ({"3d": 25}, False))
+    same("one client, two programs: nobody knows whose", (load[22], load[23]), (None, None))
+    same("bytes, and whether they are its own", [(rows[p]["bytes"], rows[p]["exact"]) for p in (10, 11, 13)], [(2 << 20, True), (1 << 20, False), (1 << 20, False)])
+    same("not yours to see", use.hidden(), {99})
+    now[0] += 1000000000
+    same("a number that is used again starts anew", use.sample({**starts, 10: 2}, group)[10]["load"] is not None, True)
+
+
+    steady = [(s, 100 + s) for s in range(0, 121, 2)]
+    same("growing all the time", gpu_use.growth(steady), (82, 82))
+    same("not one jump, not too soon, not shrinking", [gpu_use.growth(r) for r in ([(s, 100 if s < 50 else 300) for s in range(0, 121, 2)], steady[:20], [(s, 300 - s) for s, _ in steady])], [None] * 3)
+
+
+def task_tests(nodes, far, every):
+    import tasks
+    same("odd names in stat", tasks.title("python3", ["python3", "/x/a b.py", "-v"]), "a b.py (python3)")
+    old = {1: {"start": 1, "comm": "a", "pid": 1, "cpu": 0}, 2: {"start": 1, "comm": "b", "pid": 2, "cpu": 0}, 3: {"start": 1, "comm": "c", "pid": 3, "cpu": 0}}
+    new = {1: {**old[1], "cpu": 5}, 2: old[2], 4: {**old[1], "pid": 4}}
+    same("only what changed is sent", tasks.news(old, new), {"new": [new[4]], "set": [{"pid": 1, "cpu": 5}], "gone": [3]})
+    with subprocess.Popen(["sleep", "50"]) as child, subprocess.Popen(["sleep", "50"]) as other:
+        table = tasks.Table()
+        row = table.read()[child.pid]
+        same("a process", (row["name"], row["mine"], row["needed"], row["state"]), ("sleep", True, False, "S"))
+        for moment in range(0, 200, 2):  # a program of two processes; one takes more and more
+            rows = {5: {"group": 5, "start": 1, "mem": 50, "grew": 0}, 6: {"group": 5, "start": 2, "mem": moment, "grew": 0}}
+            table.grown(rows, moment)
+        same("a program that grows", (rows[5]["grew"][0] > 100, rows[6]["grew"]), (True, 0))
+        me = table.read()[os.getpid()]
+        same("this program itself is needed", me["needed"], True)
+
+        def try_act(*words):
+            try:
+                return nodes.ask(far, every, "tasks", "act", *words).strip()
+            except nodes.Problem as exc:
+                return "no: " + str(exc)
+        same("another process with that number is left alone", ("has ended already" in try_act("force", f"{child.pid}:1"), child.poll()), (True, None))
+        same("process 1 is left alone", "no: " in try_act("end", "1"), True)
+        same("an unknown action", "no: " in try_act("stop", str(child.pid)), True)
+        start = str(tasks.begun_at(child.pid))
+        try_act("pause", f"{child.pid}:{start}")
+        same("paused", tasks.stat_of(child.pid)[0][0], "T")
+        try_act("slower", f"{child.pid}:{start}")
+        same("slower", os.getpriority(os.PRIO_PROCESS, child.pid), 10)
+        same("a paused one can be ended", (try_act("end", f"{child.pid}:{start}"), child.wait(5)), ("sleep: ended", -15))
+        same("by force", (try_act("force", f"{other.pid}:{tasks.begun_at(other.pid)}"), other.wait(5)), ("sleep: ended by force", -9))
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
     (work / "bin").mkdir()
@@ -151,6 +240,8 @@ def main(folder):
         same("a long way alone is no brake", (stream.late() < 0.06, stream.room()), (True, True))
     except OSError:
         pass  # this computer has no libvpx, so there are single pictures only
+    gpu_tests(work)
+    task_tests(nodes, far, every)
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)

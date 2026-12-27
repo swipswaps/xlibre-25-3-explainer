@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""What runs on a computer, and what you can do with it. node_agent.py runs this on another node through ssh; nothing is
+installed there and nothing listens. It has exactly the rights of your login: processes of others can be seen, not touched.
+
+  watch                       one JSON line every 2 s: the first with everything, then only what changed
+  show [COUNT]                the busiest programs as a table, once
+  act ACTION PID[:START] ...  end, force, pause, continue, slower or normal
+
+START is the moment when the process began. A number is given to a new process after the old one has ended; with START,
+and with a handle of the process instead of its number, never the wrong one is hit.
+A table of processes with the graphics card in it, that can be sorted, paused and looked into, is gputaskman's idea.
+Ref: https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html and https://man7.org/linux/man-pages/man2/pidfd_open.2.html
+"""
+import json
+import os
+import pwd
+import select
+import signal
+import sys
+import threading
+import time
+
+import gpu_use
+
+EVERY = 2
+NOISE, PAST = 16, 150  # MB that come and go in every program; how many moments are remembered to see it grow
+PAGE, HERTZ = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_CLK_TCK")
+# A program ends below these: what they start is a program of its own.
+STARTERS = {"systemd", "init", "xfce4-session", "xfce4-panel", "xfdesktop", "xfwm4", "gnome-shell", "gnome-session-b", "plasmashell", "kwin_x11", "mate-session", "mate-panel",
+            "cinnamon-sessio", "lxqt-session", "lxqt-panel", "openbox", "i3", "lightdm", "gdm-session-wor", "sddm-helper", "sshd", "sshd-session", "login", "dbus-daemon", "dbus-broker-lau",
+            "bash", "zsh", "fish", "sh", "tmux: server", "screen", "xfce4-terminal", "gnome-terminal-", "konsole", "xterm", "kitty", "alacritty", "wezterm-gui", "containerd-shim", "docker-init", "tini", "catatonit"}
+# Without these your session, the picture or the connection is gone.
+NEEDED = {"systemd", "init", "Xorg", "X", "Xwayland", "xfce4-session", "xfwm4", "gnome-shell", "gnome-session-b", "plasmashell", "kwin_x11", "kwin_wayland", "mate-session", "cinnamon", "cinnamon-sessio",
+          "lxqt-session", "openbox", "i3", "lightdm", "gdm", "sddm", "sshd", "sshd-session", "dbus-daemon", "dbus-broker", "dbus-broker-lau", "NetworkManager", "wpa_supplicant"}
+RUNNERS = ("python", "perl", "ruby", "node", "bash", "sh", "gjs", "java")
+SIGNALS = {"end": signal.SIGTERM, "force": signal.SIGKILL, "pause": signal.SIGSTOP, "continue": signal.SIGCONT}
+DONE = {"end": "ended", "force": "ended by force", "pause": "paused", "continue": "running again", "slower": "gives way to others now", "normal": "has normal priority again"}
+
+
+def stat_of(pid, proc="/proc"):
+    """The fields of stat after the name, which may hold spaces and brackets itself; and the name."""
+    with open(f"{proc}/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    end = text.rindex(")")
+    return text[end + 2:].split(), text[text.index("(") + 1:end]
+
+
+def title(comm, words):
+    """A name that says more than the 15 letters that the kernel keeps: the whole one, or the script that a language runs."""
+    first = os.path.basename(words[0].split(" ")[0]) if words else ""
+    name = first if first.startswith(comm) and len(comm) >= 15 else comm
+    if comm.startswith(RUNNERS) and len(words) > 1 and not words[1].startswith("-"):
+        name = f"{os.path.basename(words[1])} ({comm})"
+    return name
+
+
+class Table:
+    def __init__(self, proc="/proc"):
+        self.proc, self.fixed, self.ticks, self.when, self.whole = proc, {}, {}, None, None
+        self.gpu, self.card, self.names = gpu_use.Use(proc), gpu_use.Card(), {}
+        self.past = {}
+        self.above = set()  # this program and what started it
+        pid = os.getpid()
+        while pid > 1:
+            self.above.add(pid)
+            try:
+                pid = int(stat_of(pid)[0][1])
+            except (OSError, ValueError):
+                break
+
+    def user(self, uid):
+        if uid not in self.names:
+            try:
+                self.names[uid] = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                self.names[uid] = str(uid)
+        return self.names[uid]
+
+    def about(self, pid, start, comm):
+        """What does not change while a process lives. A program that replaces itself with another has a new name."""
+        old = self.fixed.get(pid)
+        if old and old["start"] == start and old["comm"] == comm:
+            return old
+        try:
+            with open(f"{self.proc}/{pid}/cmdline", encoding="utf-8", errors="replace") as f:
+                words = f.read().rstrip("\0").split("\0")
+            uid = os.stat(f"{self.proc}/{pid}").st_uid
+        except OSError:
+            return None
+        self.fixed[pid] = {"pid": pid, "start": start, "comm": comm, "name": title(comm, words if words[0] else []), "command": " ".join(words)[:400],
+                           "program": "" if comm.startswith(RUNNERS) else os.path.basename(words[0].split(" ")[0]), "user": self.user(uid),
+                           "mine": uid == os.getuid() or os.getuid() == 0, "needed": comm in NEEDED or pid in self.above}
+        return self.fixed[pid]
+
+    def read(self):
+        rows, now, spent = {}, time.monotonic(), {}
+        for pid in map(int, filter(str.isdigit, os.listdir(self.proc))):
+            try:
+                f, comm = stat_of(pid, self.proc)
+                with open(f"{self.proc}/{pid}/statm") as m:
+                    _, held, shared, *_ = map(int, m.read().split())
+            except (OSError, ValueError):
+                continue  # it has just ended
+            parent, start = int(f[1]), int(f[19])
+            if pid == 2 or parent == 2:  # parts of the kernel
+                continue
+            about = self.about(pid, start, comm)
+            if not about:
+                continue
+            spent[pid] = start, int(f[11]) + int(f[12])
+            old = self.ticks.get(pid)
+            cpu = (spent[pid][1] - old[1]) * 100 / HERTZ / (now - self.when) if old and old[0] == start else 0.0 if not self.when else spent[pid][1] * 100 / HERTZ / max(now - self.when, 0.1)
+            # Memory of its own: pages that are also in files or in other processes would count many times.
+            rows[pid] = {**about, "parent": parent, "state": f[0], "nice": int(f[16]), "threads": int(f[17]), "cpu": round(max(0.0, cpu), 1), "mem": max(0, held - shared) * PAGE >> 20}
+        self.fixed = {p: v for p, v in self.fixed.items() if p in rows}
+        self.ticks, self.when = spent, now
+        for pid, row in rows.items():
+            top = pid
+            while rows[top]["parent"] > 1 and rows.get(rows[top]["parent"]) and rows[rows[top]["parent"]]["comm"] not in STARTERS:
+                top = rows[top]["parent"]
+            row["group"] = top
+        use, unknown = self.gpu.sample({p: r["start"] for p, r in rows.items()}, {p: r["group"] for p, r in rows.items()}), self.gpu.hidden()
+        for pid, row in rows.items():
+            mine = use.get(pid)
+            load = mine and mine["load"]
+            # -1: not known. That is not the same as 0.
+            row["gpu"] = -1 if pid in unknown or mine and load is None else round(max(load.values(), default=0.0), 1) if mine else 0
+            row["engines"] = {k: round(v, 1) for k, v in load.items() if v >= 0.1} if load else {}
+            row["gmem"] = -1 if pid in unknown or mine and mine["bytes"] is None else mine["bytes"] >> 20 if mine else 0
+            row["exact"] = not mine or mine["exact"]
+            row["grew"] = 0
+        self.grown(rows, now)
+        return rows
+
+    def grown(self, rows, now):
+        """Which programs take more and more memory, all their processes together: MB, and in how many seconds."""
+        sums, past = {}, {}
+        for row in rows.values():
+            sums[row["group"]] = sums.get(row["group"], 0) + row["mem"]
+        for top, held in sums.items():
+            key = top, rows[top]["start"]
+            line = past[key] = [*self.past.get(key, [])[1 - PAST:], (now, held)]
+            if held - line[0][1] >= NOISE:
+                found = gpu_use.growth(line)
+                if found and found[0] >= NOISE:
+                    rows[top]["grew"] = [found[0], round(found[1])]
+        self.past = past
+
+    def all(self):
+        """The computer as a whole."""
+        with open(self.proc + "/stat") as f:
+            ticks = list(map(int, f.readline().split()[1:9]))
+        old, self.whole = self.whole, ticks
+        passed = sum(ticks) - sum(old) if old else 0
+        cpu = 100 * (1 - (ticks[3] + ticks[4] - old[3] - old[4]) / passed) if passed > 0 else 0
+        memory = {}
+        with open(self.proc + "/meminfo") as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                memory[key] = int(value.split()[0]) >> 10
+        return {"cpu": round(max(0, cpu)), "cores": os.cpu_count(), "load": round(os.getloadavg()[0], 1), "used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"],
+                "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": self.card.now()}
+
+
+def news(old, rows):
+    """What the page does not have yet: whole rows of new ones, changed fields of the others, and who is gone."""
+    fresh = [r for p, r in rows.items() if p not in old or old[p]["start"] != r["start"] or old[p]["comm"] != r["comm"]]
+    known = {r["pid"] for r in fresh}
+    changed = [{"pid": p, **{k: v for k, v in r.items() if old[p][k] != v}} for p, r in rows.items() if p not in known and old[p] != r]
+    return {"new": fresh, "set": changed, "gone": [p for p in old if p not in rows]}
+
+
+def watch():
+    def ended():
+        while sys.stdin.buffer.read(4096):  # the connection is gone when this ends
+            pass
+        os._exit(0)
+    threading.Thread(target=ended, daemon=True).start()
+    table, old = Table(), {}
+    table.all()
+    table.read()  # load is a difference between two moments
+    time.sleep(0.5)
+    while True:
+        begun = time.monotonic()
+        rows = table.read()
+        print(json.dumps({"all": table.all(), **news(old, rows)}, separators=(",", ":")), flush=True)
+        old = rows
+        took = time.monotonic() - begun
+        time.sleep(max(EVERY - took, took * 9))  # at most a tenth of one processor
+
+
+def begun_at(pid):
+    try:
+        return int(stat_of(pid)[0][19])
+    except (OSError, ValueError):
+        return None
+
+
+def act(action, targets):
+    """Do it with each of them, and say what came of it. Raises SystemExit when nothing was done."""
+    if action not in DONE or not targets:
+        raise SystemExit("unknown action")
+    pairs = [(int(p), int(s) if s else None) for p, _, s in (t.partition(":") for t in targets)]
+    held, bad = [], []
+    for pid, start in pairs:
+        if pid < 2:
+            raise SystemExit("process 1 runs the whole computer")
+        try:
+            handle = os.pidfd_open(pid)  # from here on the number cannot come to mean another process
+        except OSError:
+            bad.append(f"{pid} has ended already")
+            continue
+        if start is not None and begun_at(pid) != start:
+            os.close(handle)
+            bad.append(f"{pid} has ended already")
+            continue
+        try:
+            name = stat_of(pid)[1]
+            if action in SIGNALS:
+                signal.pidfd_send_signal(handle, SIGNALS[action])
+                if action == "end":
+                    signal.pidfd_send_signal(handle, signal.SIGCONT)  # a paused one would never hear it
+            else:
+                for thread in os.listdir(f"/proc/{pid}/task"):
+                    os.setpriority(os.PRIO_PROCESS, int(thread), 10 if action == "slower" else 0)
+            held.append((pid, name, handle))
+        except PermissionError:
+            os.close(handle)
+            bad.append(f"{pid} may only get out of the way: going back to normal needs an administrator" if action == "normal" else
+                       f"{pid} belongs to {pwd.getpwuid(os.stat(f'/proc/{pid}').st_uid).pw_name}, not to you. An administrator can, in a terminal: sudo kill {pid}")
+        except OSError:
+            os.close(handle)
+            bad.append(f"{pid} has ended already")
+    if not held:
+        raise SystemExit("; ".join(dict.fromkeys(bad))[:400])
+    names = ", ".join(dict.fromkeys(n for _, n, _ in held))[:80]
+    if action not in ("end", "force"):
+        return f"{names}: {DONE[action]}"
+    until, left = time.monotonic() + 4, {h: (p, n) for p, n, h in held}
+    while left and time.monotonic() < until:
+        for handle in select.select(list(left), [], [], max(0, until - time.monotonic()))[0]:  # readable: it has ended
+            del left[handle]
+            os.close(handle)
+    if left:
+        return f"{', '.join(dict.fromkeys(n for _, n in left.values()))[:80]}: still there. It may ask you to save something, or needs more time. If not: Force"
+    return f"{names}: {DONE[action]}"
+
+
+def show(count=25):
+    """The busiest programs as text, for a terminal."""
+    table = Table()
+    table.all()
+    table.read()
+    time.sleep(1)
+    rows, whole, groups = table.read(), table.all(), {}
+    for r in rows.values():
+        g = groups.setdefault(r["group"], {"cpu": 0, "mem": 0, "gpu": 0, "n": 0})
+        g["cpu"], g["mem"], g["n"] = g["cpu"] + r["cpu"], g["mem"] + r["mem"], g["n"] + 1
+        g["gpu"] = -1 if -1 in (g["gpu"], r["gpu"]) else g["gpu"] + r["gpu"]
+    card = whole["gpu"] or {"driver": "none that can be read"}
+    print(f"processors {whole['cpu']} % of {whole['cores']}, load {whole['load']}, memory {whole['used']} of {whole['total']} MB, graphics card "
+          + ", ".join([card["driver"], *(f"{word} {card[k]} {unit}" for k, word, unit in (("busy", "busy", "%"), ("awake", "awake", "%"), ("mhz", "at", "MHz")) if card.get(k) is not None)]))
+    print(f"{'PID':>8} {'CPU %':>7} {'MB':>7} {'GPU %':>6} {'parts':>5}  {'user':<10} program")
+    for pid, g in sorted(groups.items(), key=lambda i: (-i[1]["cpu"], -i[1]["mem"]))[:count]:
+        print(f"{pid:>8} {g['cpu']:>7.1f} {g['mem']:>7} {'?' if g['gpu'] < 0 else round(g['gpu']):>6} {g['n']:>5}  {rows[pid]['user']:<10} {rows[pid]['name']}")
+
+
+def main(words):
+    if words == ["watch"]:
+        watch()
+    elif words[:1] == ["show"] and all(w.isdigit() for w in words[1:]):
+        show(*map(int, words[1:2]))
+    elif words[:1] == ["act"] and len(words) > 2:
+        print(act(words[1], words[2:]))
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
+# END tasks.py

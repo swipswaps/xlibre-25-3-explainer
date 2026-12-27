@@ -14,6 +14,7 @@ Ref: https://www.x.org/releases/current/doc/libX11/libX11/libX11.html
 import ctypes
 import json
 import signal
+import socket
 import sys
 import time
 
@@ -67,7 +68,9 @@ class Desk:
         for w in reversed(self.prop(self.root, "_NET_CLIENT_LIST_STACKING")):
             state = self.prop(w, "_NET_WM_STATE")
             title = self.prop(w, "_NET_WM_NAME") or self.prop(w, "WM_NAME") or b""
-            rows.append({"id": hex(w), "title": title.decode(errors="replace")[:200] or "no title", "active": w == active,
+            # Its process, unless it runs on another computer: there the number would mean something else.
+            near = (self.prop(w, "WM_CLIENT_MACHINE") or b"").decode(errors="replace") in ("", "localhost", socket.gethostname())
+            rows.append({"id": hex(w), "pid": (self.prop(w, "_NET_WM_PID") or [0])[0] if near else 0, "title": title.decode(errors="replace")[:200] or "no title", "active": w == active,
                          "hidden": hidden in state, "zoomed": tall in state and wide in state})
         return rows
 

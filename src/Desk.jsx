@@ -3,6 +3,7 @@ import * as L from './labs.js';
 import { sure } from './sure.js';
 import Screen from './Screen.jsx';
 import Sound from './Sound.jsx';
+import Tasks from './Tasks.jsx';
 
 // The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
 // the open screens with their windows.
@@ -59,6 +60,7 @@ export default function Desk({ probe }) {
   const [adding, setAdding] = useState(false);
   const [seen, setSeen] = useState(''); // the node whose desktop is shown
   const [heard, setHeard] = useState(''); // the node whose sound is played
+  const [tasks, setTasks] = useState(false); // the task manager is open
   const [soundSaid, setSoundSaid] = useState('');
   const [files, setFiles] = useState(null); // the form that copies
   const [draft, setDraft] = useState({ name: '', address: '' });
@@ -215,7 +217,8 @@ export default function Desk({ probe }) {
       {live && <div className="row nodes" role="group" aria-label="Runs on" data-testid="desk-nodes"><strong>Runs on</strong>
         {(nodes.length ? nodes : [{ name: 'This computer', state: 'here' }]).map((n) => <button key={n.name} type="button" aria-pressed={n.state === 'here' ? !node : n.name === node} title={n.why || n.address} onClick={() => pickNode(n)}>
           <span className={`dot ${L.NODE[n.state]?.[0] || 'bad'}`} aria-hidden="true" />{n.name}<small>{n.state === 'ok' ? `load ${n.health?.load ?? '…'}` : L.NODE[n.state]?.[1] || n.state}</small></button>)}
-        <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button></div>}
+        <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button>
+        <button type="button" className={tasks ? 'small' : 'small primary'} aria-expanded={tasks} title="See and control the processes of any node" onClick={() => setTasks(!tasks)}>Task manager</button></div>}
       {live && adding && <form onSubmit={(e) => { e.preventDefault(); act({ do: 'addnode', spec: `${draft.name.trim()}=${draft.address.trim()}` }).then((ok) => { if (ok) { setAdding(false); setDraft({ name: '', address: '' }); } }); }}>
         <input aria-label="Name of the node" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} spellCheck="false" />
         <input aria-label="Address of the node" placeholder="Address, or me@address:22,via=gateway" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} spellCheck="false" /><button>Add</button></form>}
@@ -239,6 +242,8 @@ export default function Desk({ probe }) {
         <button>Copy</button><small>Nothing is replaced: if it is there already, it is not copied.</small></form>}
       {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} heard={heard === seen} onHear={() => setHeard(heard === seen ? '' : seen)} onClose={() => { setSeen(''); setHeard(''); }} />}
       {live && heard && <><Sound key={heard} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
+
+      {live && tasks && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} onClose={() => setTasks(false)} />}
 
       <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
         {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>

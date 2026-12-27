@@ -10,6 +10,7 @@ Operations, chosen by nodes.py:
   view                   show that desktop to the page, and pass its mouse and keyboard on: screen.py
   speed                  how quickly that desktop can be read, packed and sent: screen.py
   listen                 send what its speakers play: screen.py
+  tasks WORDS            what runs there, and ending, pausing or slowing it: tasks.py
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
@@ -28,6 +29,7 @@ import time
 
 import menus
 import screen as screens
+import tasks
 import windows
 
 # The programs that make up a desktop. Their environment says which display it has.
@@ -263,6 +265,8 @@ def main(op, rest):
             raise SystemExit("that desktop uses Wayland, which does not let other programs see the screen. Log in there with an X11 session")
         os.environ.update(env)
         screens.serve() if op == "view" else screens.speed()
+    elif op == "tasks" and rest:
+        tasks.main(rest)
     elif op == "listen" and not rest:
         env = desktop() or {}
         os.environ["XDG_RUNTIME_DIR"] = env.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
