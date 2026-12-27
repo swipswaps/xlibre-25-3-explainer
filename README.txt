@@ -25,6 +25,7 @@ THE CONTROL DESK
   scripts/xlab.sh control stop    end the helper; your programs stay open
   scripts/xlab.sh control menu    put it in your desktop's menu. To take it out:
                                   scripts/xlab.sh menu --remove control desk
+  scripts/xlab.sh control site    show your own page inside the public site
   scripts/xlab.sh control url     an address that works once, if no page opened
 
 At the top of the page:

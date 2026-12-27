@@ -86,8 +86,8 @@ test('generated ns.conf and Xmodesetting command', () => {
     'XLibre 25.3.0: 1 of 2 programs opened\nmpv: opened, but stayed empty, why\nkate: opened in 2 s; I say: works');
   assert.equal(L.useCommands('many', '', {}, ['kate -b', 'xterm']), "scripts/xlab.sh test 'kate -b' xterm");
   assert.deepEqual([{ do: 'run', where: 'try', command: 'kate -b' }, { do: 'run', where: 'big', size: '1600x900', command: 'kate' }, { do: 'run', where: 'desktop', command: 'kate' },
-    { do: 'run', where: 'terminal', command: 'kate' }, { do: 'setting', command: 'xfce4-mouse-settings' }, { do: 'tool', tool: 'test' }, { do: 'tool', tool: 'compare', command: 'kate -b' }, { do: 'control' }].map((w) => L.deskCommand(w, 'x')),
-  ['x run try kate -b', 'XLAB_SIZE=1600x900 x run big kate', 'kate', 'x sixel kate', 'xfce4-mouse-settings', 'x test next', "x compare 'kate -b'", 'x control']);
+    { do: 'run', where: 'terminal', command: 'kate' }, { do: 'setting', command: 'xfce4-mouse-settings' }, { do: 'tool', tool: 'test' }, { do: 'tool', tool: 'compare', command: 'kate -b' }, { do: 'control' }, { do: 'control', site: true }].map((w) => L.deskCommand(w, 'x')),
+  ['x run try kate -b', 'XLAB_SIZE=1600x900 x run big kate', 'kate', 'x sixel kate', 'xfce4-mouse-settings', 'x test next', "x compare 'kate -b'", 'x control', 'x control site']);
   const things = [['Text Editor', 'kate'], ['Kalk', 'kalk'], ['Task Manager', 'taskmgr']].map(([label, more]) => ({ label, more }));
   const names = (text) => L.deskFind(text, things).map((f) => f.label);
   assert.deepEqual(names('ka'), ['Kalk', 'Text Editor', 'ka']);

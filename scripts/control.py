@@ -5,6 +5,7 @@
   control.py stop        end it. Your programs stay open
   control.py nodes NAME=ADDRESS ...    add your other computers, then the same as start
   control.py menu        put an entry for this desk in your desktop's menu
+  control.py site        the same as start, but shows your page inside the project's public site
   control.py url         print an address for the page that works once, within 2 minutes
 
 What it obeys, and what it refuses:
@@ -693,7 +694,16 @@ def menu():
     print("added to your menu: XLibre control desk")
 
 
-def start():
+def site():
+    """The public site of this project, from the address of its repository."""
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=HERE, stdout=subprocess.PIPE, text=True, check=False).stdout.strip()
+    found = re.search(r"github\.com[:/]([\w-]+)/([\w.-]+?)(\.git)?/?$", url)
+    if not found:
+        fail(f"this copy does not come from GitHub, so it has no public site: {url or 'no origin'}")
+    return f"https://{found[1].lower()}.github.io/{found[2]}/"
+
+
+def start(public=""):
     try:
         with urllib.request.urlopen(page(), timeout=5) as res:
             res.read(1)
@@ -716,17 +726,19 @@ def start():
             fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
-        subprocess.Popen([opener, address(info)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print(f"opened {info['page']}/ in your browser. Its buttons work now. If no page opened: scripts/xlab.sh control url")
+        subprocess.Popen([opener, address(info, public)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print(f"opened {public or info['page'] + '/'} in your browser. Its buttons work now. " + ("If the browser asks, choose Allow. " if public else "") + "If no page opened: scripts/xlab.sh control url")
     else:
         print("no desktop here. The page's address: scripts/xlab.sh control url")
 
 
-def address(info):
-    """The page's address with a new one-time code."""
+def address(info, public=""):
+    """The page's address with a new one-time code. What follows # is never sent to a server. The public site passes the
+    code on to your page; it cannot use it itself, because the helper refuses every request from its address."""
     ask = urllib.request.Request(f"http://127.0.0.1:{info['port']}/code", data=b"{}", headers={"Origin": info["page"], "Authorization": "Bearer " + info["key"]})
     with urllib.request.urlopen(ask, timeout=10) as res:
-        return f"{info['page']}/#control={info['port']}.{json.loads(res.read())['code']}"
+        code = f"control={info['port']}.{json.loads(res.read())['code']}"
+    return f"{public}?now={int(time.time())}#own={info['page'].rsplit(':', 1)[1]}&{code}" if public else f"{info['page']}/#{code}"
 
 
 if __name__ == "__main__":
@@ -741,6 +753,8 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
+    elif todo == "site":
+        start(site())
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")
     elif todo == "menu":

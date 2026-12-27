@@ -32,7 +32,13 @@ Then run `scripts/xlab.sh control`. It opens the page with a control desk that w
 - **Nodes.** Your other computers, behind the same buttons, with their desktops and sound. See [below](#your-other-computers).
 
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
-command instead.
+command instead, because a website may not start programs on your computer.
+
+**Your own copy inside the public site.** `scripts/xlab.sh control site` opens the [live site][live] and shows your copy, from
+`http://127.0.0.1`, inside it with working buttons. "Show my own copy here" on the site shows it too, but its buttons work
+only after the command. The browser
+asks once whether the site may reach this device: choose Allow. Only a browser on your computer can show it; for everybody else
+the site stays the public one.
 
 Or open a program from a terminal. The first time builds the servers, which takes 2 to 20 minutes.
 
@@ -112,7 +118,8 @@ survive a dropped connection. No code was taken from either, because their licen
 A page cannot start programs, so `scripts/control.py` does it, and only while you want it: `scripts/xlab.sh control stop`
 ends it. It listens on 127.0.0.1 only. Every request needs a random key and must come from your local page; the page
 trades a code that works once for that key. Commands never pass through a shell. Other sites are refused, this
-project's public site too. `scripts/test_control.py` checks each of these. What was started is in `xlab/control.log`, in
+project's public site too: when it shows your own copy inside itself, the browser keeps the two apart, and only your copy talks to
+the helper. No other site can show it inside itself (`frame-ancestors` in `nginx.conf`; a fork names its own site there). `scripts/test_control.py` checks each of these. What was started is in `xlab/control.log`, in
 the folder that `$XDG_RUNTIME_DIR` names.
 
 The desk follows ideas from the manual of [amiwm][amiwm], a window manager after the Amiga's: a stack of screens, windows
@@ -128,7 +135,9 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 
 | What you see | Why | What to do |
 | --- | --- | --- |
-| Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control` |
+| Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control`, or `scripts/xlab.sh control site` |
+| the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
+| "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
 | "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
 | **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
 | **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
@@ -206,7 +215,8 @@ As of 2026-12-27.
 | 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
 | 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
 | 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
-| 27 Dec, 22:00 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
+| 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
+| 27 Dec, night (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
 
 Five rules came out of the mistakes on the way:
 
@@ -309,6 +319,8 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [xpra]: https://github.com/Xpra-org/xpra
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
+[live]: https://swipswaps.github.io/xlibre-25-3-explainer/
+[s-lna]: https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Local_network_access
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt

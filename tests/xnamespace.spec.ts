@@ -69,8 +69,8 @@ test('local: full tour, notes and self-check against the backend', async ({ page
   await page.getByRole('button', { name: 'Run self-check' }).click();
   await expect(page.getByText('OK', { exact: true })).toHaveCount(5);
   await step(page, 'Record and search');
-  page.on('dialog', (d) => d.accept());
   await page.getByLabel(`Delete note: ${note}`).click();
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(page.getByLabel(`Delete note: ${note}`)).toHaveCount(0);
   const left = await (await page.request.get(`http://127.0.0.1:8000/api/search?q=${encodeURIComponent(note)}`)).json();
   expect(left.items).toEqual([]);
@@ -342,6 +342,32 @@ test('GitHub Pages: connects to the real backend once allowed', async ({ page, c
   await context.grantPermissions(['local-network-access'], { origin: new URL(PAGES_URL).origin });
   await open(page, PAGES_URL);
   await expect(page.getByTestId('status')).toContainText('Backend: connected');
+});
+
+test('GitHub Pages: shows your own copy inside itself, with working buttons', async ({ page, context }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await context.grantPermissions(['local-network-access'], { origin: new URL(PAGES_URL).origin });
+  const from: string[] = [];
+  await page.route('http://127.0.0.1:45678/**', async (r) => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type' };
+    const { pathname } = new URL(r.request().url());
+    from.push((await r.request().allHeaders()).origin);
+    if (r.request().method() === 'OPTIONS') { await r.fulfill({ status: 204, headers }); return; }
+    await r.fulfill({ headers, json: pathname === '/key' ? { key: 'k' } : pathname === '/menus' ? { programs: [], settings: [] } : { now: 'a', menus: 'm', screens: [], jobs: [], nodes: [{ name: 'attic', address: '192.0.2.2', state: 'off', why: 'no answer' }] } });
+  });
+  await open(page, PAGES_URL);
+  await page.getByRole('button', { name: 'Show my own copy here' }).waitFor();
+  await page.goto('about:blank');
+  await page.goto(`${PAGES_URL}#own=${new URL(LOCAL_URL).port}&control=45678.once`);
+  const own = page.frameLocator('iframe[title="Your own copy"]');
+  await expect(own.getByTestId('desk-status')).toHaveText('Buttons work directly');
+  expect(page.url()).not.toContain('once');
+  expect([...new Set(from)]).toEqual([new URL(LOCAL_URL).origin]); // the helper hears your own copy, never the public site
+  await own.getByTestId('desk-nodes').getByRole('button', { name: /^attic/ }).click();
+  await own.getByRole('button', { name: 'Remove' }).click();
+  await own.getByRole('button', { name: 'No', exact: true }).click(); // a question can be asked there too
+  await page.getByRole('button', { name: 'Back to the public copy' }).click();
+  await expect(page.getByTestId('own-offer')).toBeVisible();
 });
 
 test('GitHub Pages: tour works without a backend', async ({ page }) => {

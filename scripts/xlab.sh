@@ -25,7 +25,7 @@
 #   xlab.sh stop [NAME]                close one window, or all of them. Programs may ask to save first;
 #                                      stop --now does not wait for that
 #   xlab.sh control                    open the page with working buttons: run, arrange and close programs, tools and
-#                                      settings. "control menu" adds it to your menu, "control stop" ends the helper
+#                                      settings. "control site" shows it inside the public site, "control menu" adds it to your menu, "control stop" ends the helper
 #   xlab.sh node ...                   run and manage programs on your other computers, through ssh: see "xlab.sh node help"
 #   xlab.sh leftovers                  check that gparted has undone its temporary changes to your system
 #   xlab.sh build                      build the servers (the other commands do it when needed)

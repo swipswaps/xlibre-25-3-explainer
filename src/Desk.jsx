@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as L from './labs.js';
+import { sure } from './sure.js';
 import Screen from './Screen.jsx';
 import Sound from './Sound.jsx';
 
@@ -16,6 +17,8 @@ const PINS = 'xlibre_25_3_pins';
 const PLACE = 'xlibre_25_3_place';
 const NODE = 'xlibre_25_3_node';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
+// On the public site, or shown inside it by Own.jsx.
+const SITE = !LOCAL || window.top !== window.self;
 const SIZES = ['800x600', '1100x700', '1280x720', '1600x900'];
 const TABS = { programs: 'Programs', tools: 'Tools', settings: 'Settings' };
 const KIND = { program: 'program', tool: 'tool', setting: 'setting', window: 'go to window', command: 'run', file: 'open' };
@@ -195,8 +198,8 @@ export default function Desk({ probe }) {
     <section className="desk" aria-label="Control desk" data-testid="desk">
       <div className="row bar"><h2>Run and manage your programs</h2>
         <span className={live ? 'ok' : 'warn'} data-testid="desk-status">{live ? 'Buttons work directly' : 'Buttons copy commands'}</span></div>
-      {!live && <p data-testid="desk-start">{LOCAL ? 'To make the buttons work directly, run this in a terminal:' : 'A public website may not start programs on your computer. This command opens your own copy of the page, where the buttons work directly:'}
-        {' '}<code>{tool} control</code> <button type="button" className="small" onClick={() => act({ do: 'control' })}>Copy it</button></p>}
+      {!live && <p data-testid="desk-start">{LOCAL ? 'To make the buttons work directly, run this in a terminal:' : 'A public website may not start programs on your computer. This command shows your own copy inside this site, where the buttons work directly:'}
+        {' '}<code>{tool} control{SITE && ' site'}</code> <button type="button" className="small" onClick={() => act({ do: 'control', site: SITE })}>Copy it</button></p>}
 
       {live && <div className="row nodes" role="group" aria-label="Runs on" data-testid="desk-nodes"><strong>Runs on</strong>
         {(nodes.length ? nodes : [{ name: 'This computer', state: 'here' }]).map((n) => <button key={n.name} type="button" aria-pressed={n.state === 'here' ? !node : n.name === node} title={n.why || n.address} onClick={() => pickNode(n)}>
@@ -216,8 +219,8 @@ export default function Desk({ probe }) {
             <button type="button" className="small" aria-pressed={heard === node} title="What its speakers play, never its microphone" onClick={() => setHeard(heard === node ? '' : node)}>{heard === node ? 'Stop its sound' : 'Hear its sound'}</button>
             <button type="button" className="small" aria-expanded={Boolean(files)} onClick={() => setFiles(files ? null : { from: home, path: '', to: node, folder: '' })}>Copy files</button>
             <button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
-            <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={() => { if (window.confirm(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
-          <button type="button" className="small" onClick={() => { if (window.confirm(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
+            <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={async () => { if (await sure(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
+          <button type="button" className="small" onClick={async () => { if (await sure(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
       {far && files && <form className="copy" data-testid="desk-copy" onSubmit={(e) => { e.preventDefault(); const end = (n) => (n === home ? 'here' : n); act({ do: 'copy', from: `${end(files.from)}:${files.path.trim()}`, to: `${end(files.to)}:${files.folder.trim()}` }); }}>
         {[['from', 'path', 'Copy from', 'File or folder', 'Documents/notes.txt'], ['to', 'folder', 'to', 'Into this folder', 'empty: the home folder']].map(([end, what, label, title, hint]) => <React.Fragment key={end}>
           <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>
@@ -272,7 +275,7 @@ export default function Desk({ probe }) {
               {!far.windows?.length && <li className="dim">{far.desktop ? 'No window is open there.' : 'Nobody is logged in at its screen. You can still open its programs here.'}</li>}</ul></article></>}
           <div className="row"><h3>Open screens{node && ' here'}</h3>
             {screens.length > 1 && <button type="button" className="small" onClick={() => act({ do: 'screen', action: 'next' })}>Next screen</button>}
-            {screens.length > 0 && <button type="button" className="small" onClick={() => { if (window.confirm('Close all 25.3.0 screens? Programs with unsaved work ask you first.')) act({ do: 'tool', tool: 'stopall' }); }}>Close all</button>}</div>
+            {screens.length > 0 && <button type="button" className="small" onClick={async () => { if (await sure('Close all 25.3.0 screens? Programs with unsaved work ask you first.')) act({ do: 'tool', tool: 'stopall' }); }}>Close all</button>}</div>
           {!screens.length && <p className="dim">{live ? 'None yet. Start a program, and its screen appears here.' : 'Shown when the buttons work directly.'}</p>}
           {screens.map((s) => <article key={s.name} aria-label={`Screen ${s.name}`}>
             <div className="row bar"><strong>{s.name}</strong>
