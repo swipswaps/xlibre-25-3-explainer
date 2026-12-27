@@ -662,9 +662,10 @@ try_all() { # programs
 }
 
 # Does a program show a window on your own desktop? "same" keeps every setting of the 25.3.0 windows, so only
-# the X server differs. "normal" starts it as your menu does. Returns 0 yes, 1 no, 2 no password given.
+# the X server differs. "normal" starts it as your menu does.
+# Returns 0 yes, 1 no or only an empty window, 2 no password given, 3 cannot tell: it is open there already.
 on_desktop() { # container with your desktop's key, same|normal, program
-  local box="$1" mode="$2" key="${XAUTHORITY:-$HOME/.Xauthority}" mark before i id title new="" code="" gone=0 limit=60 rc=1 asked=""; shift 2
+  local box="$1" mode="$2" key="${XAUTHORITY:-$HOME/.Xauthority}" mark before i id title new="" code="" gone=0 limit=120 rc=1 asked="" open=""; shift 2
   local CODE="$DIR/compare.$$.exit" LOG="$DIR/compare-${1##*/}.log"
   mark="compare.$$.$mode.$SECONDS.$RANDOM"
   set -- "$(command -v "$1")" "${@:2}"
@@ -675,6 +676,7 @@ on_desktop() { # container with your desktop's key, same|normal, program
     bus_start compare "${DISPLAY#:}" "$key"; program_env compare "${DISPLAY#:}" "$key"
   fi
   before=" $(windows_on "$box" | cut -d' ' -f1 | paste -sd' ') "
+  for id in $before; do if belongs "$1" docker exec "$box" xprop -id "$id" WM_CLASS; then open=1; fi; done
   : > "$CODE"; : > "$DIR/compare.pid"; SECONDS=0
   ( "${ENV[@]}" "XLAB_RUN=$mark" setsid bash -c 'echo $$ > "$1"; shift; exec "$@"' xlab "$DIR/compare.pid" "$@" "${EXTRA[@]}"
     rc=$?; if [ -e "$CODE" ]; then echo "$rc" > "$CODE"; fi ) >"$LOG" 2>&1 </dev/null &
@@ -688,7 +690,10 @@ on_desktop() { # container with your desktop's key, same|normal, program
     # A crash may follow the first window, so look again.
     if [ -n "$new" ]; then
       sleep 2; id="${new##* }"
-      if windows_on "$box" | grep -q "^$id "; then rc=0; break; fi
+      if windows_on "$box" | grep -q "^$id "; then
+        if has_picture "$box" "$id"; then rc=0; fi
+        break
+      fi
       new=""
     fi
     if [ -s "$CODE" ]; then code="$(cat "$CODE")"; fi
@@ -703,9 +708,31 @@ on_desktop() { # container with your desktop's key, same|normal, program
   # shellcheck disable=SC2086
   if [ -n "$new" ]; then XAUTHORITY="$key" python3 "$HERE/scripts/close_windows.py" $new >>"$DIR/tools.log" 2>&1; fi
   AS_ROOT="$asked" ADMIN="" finish_program compare "${1##*/}"
+  # A program that is open already gets the request and shows no new window. That is not a failure.
+  if [ "$rc" -eq 1 ] && [ -z "$new" ] && [ -n "$open" ]; then rc=3; fi
   if [ "$mode" = same ]; then bus_stop compare; fi
   rm -f -- "${CODE:?}" "${DIR:?}/compare.pid" "${DIR:?}/compare.bus"
   return "$rc"
+}
+has_picture() { # container, window: more than one color within 10 s? The picture is not kept.
+  local i colors shot="$DIR/compare.xwd"
+  for i in 1 2 3 4 5; do
+    if docker exec "$1" xwd -silent -id "$2" > "$shot" 2>>"$DIR/tools.log"; then
+      colors="$(python3 "$HERE/scripts/program_tests.py" look "$shot" | cut -d' ' -f1)"; : > "$shot"
+      if [ "${colors:-0}" -gt 1 ]; then return 0; fi
+    fi
+    sleep 2
+  done
+  return 1
+}
+has_failed() { python3 "$HERE/scripts/program_tests.py" failed | grep -qxF -- "$1"; } # command: on 25.3.0, last time
+# The cause, from what on_desktop returned with the same and with normal settings, and from a second try of
+# what failed. One failure can be chance, so nothing is blamed for a failure that does not repeat.
+verdict() { # same, normal, again (0 worked, 1 failed)
+  case "$1$2" in *3*) echo open; return ;; *2*) echo password; return ;; esac
+  if [ "$3" = 0 ]; then echo varies
+  elif [ "$1" = 0 ]; then echo server
+  elif [ "$2" = 0 ]; then echo setup; else echo program; fi
 }
 started_by() { # mark, container, window: was the window made by a process with this mark?
   local pid; pid="$(docker exec "$2" xprop -id "$3" _NET_WM_PID 2>>"$DIR/tools.log" | awk '{ print $3 }')"
@@ -715,7 +742,7 @@ started_by() { # mark, container, window: was the window made by a process with 
 }
 # Two controls, one change at a time. Ref: https://en.wikipedia.org/wiki/Differential_testing
 compare() { # programs
-  local TESTING=1 list=() cmd words label n=0 cause text box="xprobe-$$" rc
+  local TESTING=1 list=() cmd words label n=0 cause text box="xprobe-$$" same normal again
   if [ "$#" -gt 0 ]; then list=("$@"); else mapfile -t list < <(python3 "$HERE/scripts/program_tests.py" failed); fi
   [ "${#list[@]}" -gt 0 ] || { say "no tested program has failed, so there is nothing to compare"; return 0; }
   need docker docker-cli
@@ -723,22 +750,35 @@ compare() { # programs
   build || return 2
   desktop -d --name "$box" "$IMAGE" sleep 3600 >/dev/null || return 2
   # shellcheck disable=SC2064
-  trap "docker rm -f $box >/dev/null; exit 130" INT
+  trap "docker rm -f $box >/dev/null; if [ -s '$DIR/compare.pid' ]; then pkill -TERM -s \$(cat '$DIR/compare.pid'); fi; exit 130" INT
   event INFO "comparing $(printf '%s; ' "${list[@]}" | cut -c1-200)each opens on your desktop for a moment and closes again; please leave it alone"
   for cmd in "${list[@]}"; do
     n=$((n + 1)); read -r -a words <<< "$cmd"; label="${words[0]##*/}"
     case "${words[1]:-}" in --*) label="$label ${words[1]}" ;; esac
     say ""; say "--- $n of ${#list[@]}: $cmd"
     command -v "${words[0]}" >/dev/null || { event FAILURE "$label: not installed"; continue; }
-    on_desktop "$box" same "${words[@]}"; rc=$?
-    cause=server; text="works on your own X server with the same settings. So 25.3.0, or running in a window, is the cause"
-    if [ "$rc" -eq 1 ]; then
-      say "it does not open on your desktop with these settings; now with its normal ones"
-      on_desktop "$box" normal "${words[@]}"; rc=$?
-      if [ "$rc" -eq 0 ]; then cause=setup; text="works on your desktop only with its normal settings. So the settings of xlab.sh are the cause, not 25.3.0"
-      else cause=program; text="does not open on your own desktop either. So 25.3.0 is not the cause"; fi
+    normal=""; again=""
+    on_desktop "$box" same "${words[@]}"; same=$?
+    if [ "$same" -eq 1 ]; then
+      say "it does not work on your desktop with these settings; now with its normal ones"
+      on_desktop "$box" normal "${words[@]}"; normal=$?
+      if [ "$normal" -eq 0 ]; then say "it does; now once more with these settings, in case the failure was chance"; on_desktop "$box" same "${words[@]}"; again=$?; fi
+    elif [ "$same" -eq 0 ] && ! has_failed "$cmd"; then
+      event INFO "$label works on your own X server and on 25.3.0, so there is nothing to explain"; continue
+    elif [ "$same" -eq 0 ]; then
+      say "it works on your desktop; now once more on 25.3.0, in case the failure was chance"
+      try_all "$cmd"
+      again=0; if has_failed "$cmd"; then again=1; fi
     fi
-    if [ "$rc" -eq 2 ]; then event INFO "$label: not compared, because the password was not given"; continue; fi
+    cause="$(verdict "$same" "$normal" "$again")"
+    case "$cause" in
+      open) event INFO "$label: cannot tell, because it is open on your desktop. Close it there, then compare again"; continue ;;
+      password) event INFO "$label: not compared, because the password was not given"; continue ;;
+      server) text="works on your own X server and failed twice here. So 25.3.0, or running in a window, is the cause" ;;
+      varies) text="failed once and worked the second time. So the failure comes and goes; test it a few more times" ;;
+      setup) text="works on your desktop only with its normal settings. So the settings of xlab.sh are the cause, not 25.3.0" ;;
+      program) text="does not work on your own desktop either. So 25.3.0 is not the cause" ;;
+    esac
     event INFO "$label $text"
     python3 "$HERE/scripts/program_tests.py" cause "$label" "$cause" || say "this result was not saved"
     report

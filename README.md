@@ -100,8 +100,10 @@ automatically (window, pixels, exit code, crash trace) and then by the person wh
   | On your own X server, | and with its normal settings | then the cause is |
   | --- | --- | --- |
   | works with the settings of these windows | not needed | 25.3.0, or running in a window |
-  | does not open | opens | the settings of these windows, for example no graphics card |
-  | does not open | does not open | the program, or something else on the computer |
+  | does not work | works | the settings of these windows, for example no graphics card |
+  | does not work | does not work | the program, or something else on the computer |
+
+  What failed is tried twice. If it works the second time, the failure comes and goes and nothing is blamed.
 
 *Related work.* [x11docker][x11docker] also uses extra X servers to keep programs apart, and warns that programs on one
 shared server can read each other's keys. It puts the *program* in a container; here the *server* is in the container and

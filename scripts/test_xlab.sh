@@ -49,6 +49,14 @@ no "and is gone when it has ended" alive "test.$$"
 DIR="$work"; : > "$work/xlab.log"
 opened "https://login.example.com/oauth?code=secret#token" 2>"$work/said"
 no "a sign-in link is logged without its secret" grep -q secret "$work/xlab.log"
+
+is "compare: works there, failed twice here" "$(verdict 0 "" 1)" server
+is "compare: one failure can be chance" "$(verdict 0 "" 0)" varies
+is "compare: works only with normal settings" "$(verdict 1 0 1)" setup
+is "compare: chance with normal settings" "$(verdict 1 0 0)" varies
+is "compare: works nowhere" "$(verdict 1 1 "")" program
+is "compare: open on the desktop already" "$(verdict 1 3 "")" open
+is "compare: no password" "$(verdict 2 "" "")" password
 echo "1..$n"
 [ "$bad" -eq 0 ]
 # END test_xlab.sh

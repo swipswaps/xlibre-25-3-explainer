@@ -4,7 +4,7 @@
   program_tests.py look FILE                               number of colors, and a short name for the picture
   program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS   keep one result, with a small picture
   program_tests.py failed                                  commands that failed, or that work only with an extra option
-  program_tests.py cause PROGRAM server|setup|program      what xlab.sh compare found out
+  program_tests.py cause PROGRAM server|setup|program|varies   what xlab.sh compare found out
   program_tests.py needs PROGRAM                           the options without which it crashed, if any
 
 FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
@@ -110,7 +110,7 @@ if __name__ == "__main__":
         for r in load():
             if r["status"] in ("failed", "empty") or r.get("needs"):
                 print(r.get("command") or r["program"])
-    elif sys.argv[1:2] == ["cause"] and len(sys.argv) == 4 and sys.argv[3] in ("server", "setup", "program"):
+    elif sys.argv[1:2] == ["cause"] and len(sys.argv) == 4 and sys.argv[3] in ("server", "setup", "program", "varies"):
         if not any(r["program"] == sys.argv[2] for r in load()):
             raise SystemExit(f"{sys.argv[2]} has not been tested on 25.3.0 yet: xlab.sh test {sys.argv[2]}")
         write([{**r, "cause": sys.argv[3]} if r["program"] == sys.argv[2] else r for r in load()])

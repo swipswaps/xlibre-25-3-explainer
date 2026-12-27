@@ -317,7 +317,8 @@ export const testLabel = (command) => {
 export const CAUSES = {
   server: ['bad', 'Works on your own X server: 25.3.0, or running in a window, is the cause'],
   setup: ['warn', 'Works on your desktop with its normal settings: the settings of these windows are the cause, not 25.3.0'],
-  program: ['warn', 'Does not open on your own desktop either: 25.3.0 is not the cause']
+  program: ['warn', 'Does not work on your own desktop either: 25.3.0 is not the cause'],
+  varies: ['warn', 'Failed once and worked the second time: the failure comes and goes']
 };
 // Text to paste elsewhere, for example when you report a problem.
 export const testReport = (tests, verdictsList) => [
