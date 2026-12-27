@@ -113,6 +113,9 @@ test('local: the page leads you through every task', async ({ page, context }) =
   await page.getByLabel('What do you want to do?').selectOption('menu');
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh menu kate -b');
   await expect(page.getByTestId('use-menu')).toContainText('Kate (XLibre 25.3.0)');
+  await page.getByLabel('What do you want to do?').selectOption('file');
+  await page.getByLabel('File', { exact: true }).fill('/tmp/my photo.jpg');
+  await expect(page.getByTestId('use-command')).toHaveText("/r/scripts/xlab.sh open '/tmp/my photo.jpg'");
   await page.getByLabel('What do you want to do?').selectOption('copyin');
   await expect(page.getByTestId('use-command')).toHaveText('/r/scripts/xlab.sh copy-in try');
   await page.getByLabel('What do you want to do?').selectOption('many');

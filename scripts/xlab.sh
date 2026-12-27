@@ -4,6 +4,7 @@
 #   xlab.sh run NAME [PROGRAM ARGS]    run a program from this computer in a separate 25.3.0 window.
 #                                      Each NAME you choose is its own X server and clipboard.
 #                                      Without PROGRAM it picks one that you have
+#   xlab.sh open FILE                  open a file in a window, with the program that your desktop uses for it
 #   xlab.sh test [PROGRAM ...]         open programs one after another, note which ones show a picture,
 #                                      close them. Quote a program that has arguments: "kate a.txt".
 #                                      Without PROGRAM it takes the next 6 that were not tested yet
@@ -121,21 +122,25 @@ inside() { # name, command: run an X tool on that window's display
   local n="$1"; shift
   docker exec -e "DISPLAY=:$(cat "$DIR/$n.display")" -e "XAUTHORITY=$DIR/$n.xauth" "xlab-$n" "$@"
 }
-# One line per open window: id, then title. Password boxes are marked, because they are not the program.
+# One line per open window: id, then title. Password boxes and start-up pictures are marked:
+# neither means that the program is ready.
 LIST_WINDOWS="$(cat <<'SH'
 for id in $(xprop -root _NET_CLIENT_LIST | grep -oE '0x[0-9a-f]+'); do
   printf '%s ' "$id"
-  xprop -id "$id" WM_CLASS WM_NAME _NET_WM_NAME | awk -F'"' '
+  xprop -id "$id" WM_CLASS WM_NAME _NET_WM_NAME _NET_WM_WINDOW_TYPE | awk -F'"' '
     /^WM_CLASS/ { class = tolower($2 " " $4) } /^WM_NAME/ { name = $2 } /^_NET_WM_NAME/ { other = $2 }
+    /^_NET_WM_WINDOW_TYPE.*SPLASH/ { mark = "Start-up picture: " }
     END { if (name == "") name = other; if (name == "") name = (class ~ /[a-z]/ ? "no title (" class ")" : "no title")
-          print (class ~ /prompter|pinentry|askpass|polkit|kwallet/ ? "Password box: " : "") name }'
+          if (class ~ /prompter|pinentry|askpass|polkit|kwallet/) mark = "Password box: "
+          print mark name }'
 done
 SH
 )"
 windows_on() { docker exec "$@" bash -c "$LIST_WINDOWS" 2>>"$DIR/tools.log"; } # docker exec options..., container
 windows_in() { windows_on -e "DISPLAY=:$(cat "$DIR/$1.display")" -e "XAUTHORITY=$DIR/$1.xauth" "xlab-$1"; }
 titles() { windows_in "$1" | cut -d' ' -f2-; }
-own_windows() { windows_in "$1" | grep -v '^0x[0-9a-f]* Password box: '; }
+own_windows() { windows_in "$1" | grep -vE '^0x[0-9a-f]* (Password box|Start-up picture): '; }
+own_titles() { own_windows "$1" | cut -d' ' -f2-; }
 # A test has nobody to type a password. Closing the box is the same as pressing Cancel.
 close_boxes() { # name
   local id title
@@ -167,6 +172,10 @@ program_env() { # name, display, key file; sets ENV
   # These windows have no direct path to the graphics card (DRI3), so go straight to the processor
   # instead of trying the card first. Ref: https://docs.mesa3d.org/envvars.html
   ENV+=("LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}")
+  # The same for Vulkan: some card drivers crash here (Ivy Bridge did, in mpv), so use only Mesa's
+  # processor driver. Without it a program finds no Vulkan and falls back to OpenGL.
+  # Ref: https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md
+  ENV+=("VK_LOADER_DRIVERS_SELECT=${VK_LOADER_DRIVERS_SELECT:-*lvp*}")
   if [ -n "${TESTING:-}" ]; then ENV+=(MPV_VERBOSE=1); fi
   if [ -s "$DIR/$1.bus" ]; then ENV+=("DBUS_SESSION_BUS_ADDRESS=$(head -n 1 "$DIR/$1.bus")"); fi
   # Links open in the browser on your desktop, if there is one (not over ssh): scripts/desktop-bin/xdg-open
@@ -174,7 +183,7 @@ program_env() { # name, display, key file; sets ENV
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     ENV+=("PATH=$HERE/scripts/desktop-bin:$PATH")
     for v in DISPLAY XAUTHORITY WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE \
-      GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE GTK_A11Y; do
+      GDK_BACKEND QT_QPA_PLATFORM ELECTRON_OZONE_PLATFORM_HINT NO_AT_BRIDGE GTK_A11Y LIBGL_ALWAYS_SOFTWARE VK_LOADER_DRIVERS_SELECT; do
       [ -z "${!v:-}" ] || ENV+=("XLAB_DESKTOP_$v=${!v}")
     done
   fi
@@ -205,7 +214,7 @@ own_profile() { # name, program
   if [ "$base" = firefox ]; then EXTRA=(--profile "$dir"); else EXTRA=("--user-data-dir=$dir"); fi
   # Chromium can stop without a word. In a test, have it say why.
   # Ref: https://www.chromium.org/for-testers/enable-logging/
-  case "${TESTING:-}$base" in 1chromium*|1google-chrome*|1brave*|1vivaldi*|1microsoft-edge*) EXTRA+=(--enable-logging=stderr --no-first-run --password-store=basic) ;; esac
+  case "${TESTING:-}$base" in 1chromium*|1google-chrome*|1brave*|1vivaldi*|1microsoft-edge*) EXTRA+=(--enable-logging=stderr --no-first-run --password-store=basic) ;; 1code*|1codium) EXTRA+=(--password-store=basic) ;; esac
   if [ -n "${TESTING:-}" ]; then event INFO "$base is tested with an empty profile, so yours is not touched: $dir"
   else event INFO "$base is already open, so this one gets its own profile, without your settings: $dir"; fi
 }
@@ -228,10 +237,11 @@ watch() { # name, container id
 }
 window_id() { if [ -s "$DIR/$1.id" ]; then cat "$DIR/$1.id"; fi; }
 
-# "docker stop" returns before the name is free. Give it 20 s, then remove what is left.
+# A name is not free while docker still removes the old container, which can take a while on a slow disk.
+# Normally "stop" has renamed it already; this is for a window that you closed by hand. After 60 s, remove it.
 free_name() { # name
   local i
-  for i in $(seq 1 80); do
+  for i in $(seq 1 240); do
     [ -n "$(docker ps -aq --filter "name=^xlab-$1\$")" ] || return 0
     sleep 0.25
   done
@@ -283,7 +293,7 @@ open_window() { # name
 first_program() { python3 "$HERE/scripts/host_probe.py" --programs | head -n 1 | cut -f1; }
 
 reason() { # log file: the last line that sounds like an explanation
-  grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$1" | grep -avE 'DRI3|libEGL warning|VDPAU' | tail -n 1 | cut -c1-200
+  grep -aiE 'error|unsupported|require|cannot|could not|failed|no such|unable|missing' "$1" | grep -avE 'libEGL warning|VDPAU|Configuration:|List of enabled|Setting option|^scripts/|/xlab.sh: line' | tail -n 1 | cut -c1-200
 }
 ending() { # exit code, log file: how a program ended, in words, with its own explanation if it gave one
   local how="stopped with code $1" why
@@ -348,7 +358,7 @@ start_program() { # name, program
       elif [ -z "$asked" ]; then asked=1; event INFO "a password box is open in $name. Type the password there, or press Cancel in it"; report; fi
       if [ "$limit" -lt 300 ]; then limit=$((SECONDS + 60)); fi ;;
     esac
-    t="$(printf '%s\n' "$t" | grep -v '^Password box: ')"
+    t="$(printf '%s\n' "$t" | grep -vE '^(Password box|Start-up picture): ')"
     if [ -n "$t" ] && [ "$(printf '%s\n' "$t" | wc -l)" -gt "$before" ]; then
       set -- "${@:-xterm}"; echo "${1##*/}" > "$DIR/$name.program"
       OPENED_AFTER="$SECONDS"
@@ -395,7 +405,7 @@ settle() { # name, file
     id="$(own_windows "$1" | tail -n 1 | cut -d' ' -f1)"
     [ -n "$id" ] && inside "$1" xwd -silent -id "$id" > "$2.new" 2>>"$DIR/tools.log" || continue
     mv "$2.new" "$2"; look="$(python3 "$HERE/scripts/program_tests.py" look "$2")"; found="${look% *}"
-    if [ "$look" = "$last" ] && [ "$found" -gt 1 ] && ! inside "$1" xprop -id "$id" _NET_WM_WINDOW_TYPE 2>>"$DIR/tools.log" | grep -q SPLASH; then same=$((same + 1)); else same=0; fi
+    if [ "$look" = "$last" ] && [ "$found" -gt 1 ]; then same=$((same + 1)); else same=0; fi
     last="$look"
   done
   echo "$found"
@@ -431,8 +441,9 @@ try_all() { # programs
     if ! command -v "${words[0]}" >/dev/null; then status=missing; text="not installed"
     elif ! run "$name" "${words[@]}"; then status=failed; told=1; text="$(tail -n 1 "$DIR/xlab.log" | cut -f3)"
     else
-      status=opened; text="$(titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
-      found="$(settle "$name" "$shot")"; text="$(titles "$name" | tail -n 1)"
+      status=opened; text="$(own_titles "$name" | tail -n 1)"; took="$OPENED_AFTER"
+      found="$(settle "$name" "$shot")"; text="$(own_titles "$name" | tail -n 1)"
+      if [ -n "$text" ]; then event INFO "$label settled on: $text"; fi
       if [ -z "$text" ]; then status=failed; text="its window closed again"
       elif [ "$found" -eq 0 ]; then text="$text (no picture could be taken)"
       elif [ "$found" -eq 1 ]; then
@@ -458,18 +469,30 @@ try_all() { # programs
   [ "$ok" -eq "$#" ]
 }
 
+# Like a double click in your file manager, but in a 25.3.0 window.
+open_file() { # file
+  local file cmd words
+  file="${1:-}"; case "$file" in "~/"*) file="$HOME/${file:2}" ;; esac
+  file="$(realpath -e -- "$file")" || { event FAILURE "no such file: ${1:-}"; return 2; }
+  cmd="$(python3 "$HERE/scripts/host_probe.py" --for "$file")" || { event FAILURE "$cmd"; return 2; }
+  mapfile -t words <<< "$cmd"
+  run open "${words[@]}" "$file"
+}
+
 names() { docker ps --filter "name=^xlab-" --format '{{.Names}}' | cut -c6-; }
 
 list() { local n; for n in $(names); do printf '%s\t:%s\t%s\n' "$n" "$(cat "$DIR/$n.display")" "$(titles "$n" | tr '\n' ' ')"; done; }
 
 stop() { # name, or everything
-  local n p
+  local n p old
   for n in ${1:-$(names)}; do
     p=""; if [ -s "$DIR/$n.program" ]; then p="$(cut -c1-15 "$DIR/$n.program")"; fi
-    docker stop -t 3 "xlab-$n" >/dev/null || continue
+    # A new name first, so that the old one is free at once.
+    old="closing-$n-$$-$EPOCHSECONDS"
+    docker rename "xlab-$n" "$old" || old="xlab-$n"
+    docker stop -t 3 "$old" >/dev/null || continue
     for _ in $(seq 1 30); do [ -e "$DIR/$n.display" ] || break; sleep 0.1; done  # the watcher tidies up
     if [ -e "$DIR/$n.display" ]; then bus_stop "$n"; forget "$n"; event INFO "window $n closed"; report; else say "closed $n"; fi
-    free_name "$n"
     # Let its program end as well, for at most 5 s. Otherwise the next run finds "code" still there and
     # gives it a second profile. A copy on your desktop has the same name, hence the limit.
     if [ -n "$p" ] && command -v pgrep >/dev/null; then
@@ -592,6 +615,7 @@ case "$cmd" in
   sixel) sixel "$@" ;;
   check) check "$@" ;;
   list) list ;;
+  open) open_file "${1:-}" ;;
   test) try_all "$@" ;;
   menu) case "${1:-}" in
       '') python3 "$HERE/scripts/menu_entry.py" list ;;

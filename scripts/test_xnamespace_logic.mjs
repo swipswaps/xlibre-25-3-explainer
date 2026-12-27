@@ -78,6 +78,7 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.equal(L.useCommands('terminal', 'kate -b', { repo: '/home/me/my repo' }), "'/home/me/my repo/scripts/xlab.sh' sixel kate -b");
   assert.equal(L.useCommands('ssh', 'kate', { repo: '/r', login: 'me@10.0.0.2' }), "ssh -t me@10.0.0.2 '/r/scripts/xlab.sh sixel kate'");
   assert.equal(L.useCommands('menu', 'kate -b'), 'scripts/xlab.sh menu kate -b');
+  assert.equal(L.useCommands('file', "/a b/it's.txt"), "scripts/xlab.sh open '/a b/it'\\''s.txt'");
   assert.equal(L.useCommands('copyin', ''), 'scripts/xlab.sh copy-in');
   assert.equal(L.useCommands('copyout', '', { xlab: { windows: [{ name: 'try' }] } }), 'scripts/xlab.sh copy-out try');
   assert.deepEqual(['/usr/bin/kate -b', 'libreoffice --draw', 'mpv'].map(L.testLabel), ['kate', 'libreoffice --draw', 'mpv']);

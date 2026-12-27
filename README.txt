@@ -55,6 +55,7 @@ servers in a container, once. That takes 2 to 20 minutes.
   scripts/xlab.sh apps                  programs you have
   scripts/xlab.sh run work PROGRAM      a separate window named work
   scripts/xlab.sh run work              the same; it picks a program
+  scripts/xlab.sh open FILE             a file, in the program you use for it
   scripts/xlab.sh test                  try the next 6 programs not yet tested
   scripts/xlab.sh test firefox "kate a.txt"     or the ones you name
   scripts/xlab.sh sixel PROGRAM         inside a terminal
@@ -159,7 +160,7 @@ xlab.sh sixel opens another terminal
   use a terminal that can, such as Konsole, foot or WezTerm.
 
 3D is slow in these windows
-  OpenGL 4.5 works, but the processor draws it, not your graphics card. A
+  OpenGL 4.5 and Vulkan work, but the processor draws them, not your graphics card. A
   window that was open before this was added needs a restart.
 
 "port is already allocated"

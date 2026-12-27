@@ -197,6 +197,22 @@ def label(command):
     return " ".join([os.path.basename(words[0])] + [w for w in words[1:2] if w.startswith("--")])
 
 
+def program_for(file):
+    """The command that your desktop uses for this file. Ref: https://linux.die.net/man/1/xdg-mime"""
+    def ask(*words):
+        if not shutil.which(words[0]):
+            return ""
+        return subprocess.run(words, stdout=subprocess.PIPE, text=True).stdout.strip()
+    kind = ask("gio", "info", "-a", "standard::content-type", file).partition("standard::content-type:")[2].strip()
+    kind = kind or ask("xdg-mime", "query", "filetype", file)
+    entry = ask("xdg-mime", "query", "default", kind) if kind else ""
+    for p in programs(files=True):
+        if pathlib.Path(p["file"]).name == entry:
+            return p["command"]
+    print(f"no program in your menus opens this kind of file ({kind or 'unknown'}). Name one: xlab.sh run open PROGRAM FILE")
+    raise SystemExit(1)
+
+
 def in_use(number):
     with socket.socket(socket.AF_UNIX) as s:
         try:
@@ -244,6 +260,9 @@ def save(target, result):
 
 
 def main():
+    if sys.argv[1:2] == ["--for"]:
+        print("\n".join(shlex.split(program_for(sys.argv[2]))))  # one word per line
+        return
     if sys.argv[1:] in (["--programs"], ["--untested"]):
         tested = {t["program"] for t in probe_xlab()["tests"]} if sys.argv[1] == "--untested" else ()
         for p in programs():

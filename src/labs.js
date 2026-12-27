@@ -274,6 +274,8 @@ const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\
 export const USES = {
   window: { label: 'Try a program on 25.3', why: 'Find out whether a program you rely on works before you upgrade your desktop.',
     see: 'A new window titled “try (XLibre 25.3.0)” with your program inside. Resize it like any window.' },
+  file: { label: 'Open a file', why: 'Opens a document, picture or video in a 25.3 window, with the program that your desktop uses for it.',
+    see: 'A window titled “open (XLibre 25.3.0)” with your file in it. Changes that you save go to the real file.' },
   menu: { label: 'Start it from my menu', why: 'Adds an entry to your desktop’s menu, so that you can use the program on 25.3 every day without a terminal. Your normal entry stays.',
     see: '“added to your menu”. Then open your menu and look for the program’s name followed by “(XLibre 25.3.0)”. If it cannot start, a notification says why.' },
   copyin: { label: 'Copy text into a window', why: 'Every window has its own clipboard, so Ctrl+V does not reach it from your desktop. This command carries the text across once.',
@@ -294,6 +296,7 @@ export function useCommands(use, program, { repo = '', login = 'you@this-compute
   const tool = repo ? quote(`${repo}/scripts/xlab.sh`) : 'scripts/xlab.sh';
   return {
     window: `${tool} run try ${run}`,
+    file: `${tool} open ${quote(run)}`,
     menu: `${tool} menu ${run}`,
     copyin: `${tool} copy-in ${window}`,
     copyout: `${tool} copy-out ${window}`,

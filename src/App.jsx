@@ -432,15 +432,18 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
   const program = choice === 'other' ? typed : choice;
   const [target, setTarget] = useState('');
   const copies = use === 'copyin' || use === 'copyout';
-  const picks = use !== 'many' && !copies;
-  const command = L.useCommands(use, program, probe || {}, several, windows.some((w) => w.name === target) ? target : undefined);
+  const picks = use !== 'many' && use !== 'file' && !copies;
+  const [file, setFile] = useState('');
+  const command = L.useCommands(use, use === 'file' ? file : program, probe || {}, several, windows.some((w) => w.name === target) ? target : undefined);
   const stop = L.useCommands('window', '', probe || {}).replace(/ run try$/, ' stop');
   const needs = use === 'terminal' || use === 'ssh' || use === 'menu';
+  const ready = use === 'file' ? Boolean(file.trim()) : !needs || Boolean(program.trim());
   return (
     <>
       <div className="row">
         <Choice label="What do you want to do?" value={use} onChange={setUse} options={Object.fromEntries(Object.entries(L.USES).map(([k, v]) => [k, v.label]))} />
         {copies && windows.length > 1 && <Choice label="Window" value={windows.some((w) => w.name === target) ? target : windows[0].name} onChange={setTarget} options={Object.fromEntries(windows.map((w) => [w.name, w.name]))} />}
+        {use === 'file' && <label>File<input aria-label="File" value={file} onChange={(e) => setFile(e.target.value)} placeholder="for example /home/you/photo.jpg" spellCheck="false" /></label>}
         {picks && (programs.length > 0
           ? <Choice label="Your program" value={choice} onChange={setPicked} options={{ ...Object.fromEntries(programs.map((p) => [p.command, p.name])), other: 'Another command' }} />
           : <label>Your program<input aria-label="Command" value={typed} onChange={(e) => { setPicked('other'); setTyped(e.target.value); }} placeholder={needs ? 'for example kate' : 'empty: picks one you have'} spellCheck="false" /></label>)}
@@ -458,8 +461,8 @@ function UseLab({ done, probe, online, refresh, goTo, notes, record }) {
       </fieldset>}
       <ol className="how">
         <li>{use === 'ssh' ? 'Paste this into a terminal on the other computer:' : `Paste this into a terminal${probe?.repo ? '' : ', in the repository folder'}:`}
-          <pre className="wrap" data-testid="use-command">{needs && !program.trim() ? 'Choose or type a program first.' : command}</pre>
-          <Copy text={command} label="Copy command to run" /></li>
+          <pre className="wrap" data-testid="use-command">{ready ? command : use === 'file' ? 'Type the path of a file first.' : 'Choose or type a program first.'}</pre>
+          {ready && <Copy text={command} label="Copy command to run" />}</li>
         {!built && <li>The first time, wait while it builds the 25.3.0 servers. That happens once and takes 2 to 20 minutes, depending on your connection.</li>}
         <li>What you should see: {L.USES[use].see}</li>
       </ol>
