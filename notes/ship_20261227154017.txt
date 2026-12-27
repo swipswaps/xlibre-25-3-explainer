@@ -1,0 +1,203 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md README.txt scripts/program_tests.py scripts/ship.sh scripts/test_xlab.sh scripts/xlab.sh src/App.jsx src/labs.js tests/xnamespace.spec.ts
+before
+[PASS] 2026-12-27T15:40:18Z preflight: exit 0, 0 s
+
+--- backup
+[PASS] 2026-12-27T15:40:18Z backup: exit 0, 0 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-27T15:40:19Z patch: exit 0, 1 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-27T15:40:19Z dependencies: exit 0, 0 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 7.481762
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.614222
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 126.404926
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 22.840687
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 2.792671
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 4.970815
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 198.173078
+[PASS] 2026-12-27T15:40:19Z unit tests: exit 0, 0 s
+
+--- syntax
+[PASS] 2026-12-27T15:40:20Z syntax: exit 0, 1 s
+
+--- build
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> xlibre-25-3-explainer@1.0.0 build
+> vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 61 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                      1.01 kB │ gzip:   0.64 kB
+dist/assets/index-Bsxq0LD3.js      259.39 kB │ gzip:  87.78 kB
+dist/assets/Buffers3D-DAnm45GH.js  466.25 kB │ gzip: 117.73 kB
+✓ built in 4.84s
+[PASS] 2026-12-27T15:40:26Z build: exit 0, 6 s
+
+--- host probe
+[PASS] 2026-12-27T15:40:27Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+frontend image: not changed, so not built
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-frontend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+local page: assets/index-Bsxq0LD3.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[PASS] 2026-12-27T15:40:29Z docker stack: exit 0, 2 s
+
+--- notes API
+save 374 ms, search 8 ms, mode fts5, found 1, after delete 0
+[PASS] 2026-12-27T15:40:29Z notes API: exit 0, 0 s
+
+--- test browser
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+[PASS] 2026-12-27T15:40:32Z test browser: exit 0, 3 s
+
+--- e2e local
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 5 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:55:1 › local: full tour, notes and self-check against the backend (3.1s)
+  ✓  2 tests/xnamespace.spec.ts:78:1 › local: the page leads you through every task (6.9s)
+  ✓  3 tests/xnamespace.spec.ts:152:1 › local: an outdated copy of the page fetches the new one (281ms)
+  ✓  4 tests/xnamespace.spec.ts:161:1 › local: notes written offline reach the backend later (1.8s)
+  ✓  5 tests/xnamespace.spec.ts:177:1 › local: one failed request does not leave the page offline (2.6s)
+
+  5 passed (17.0s)
+[PASS] 2026-12-27T15:40:51Z e2e local: exit 0, 19 s
+
+--- commit
+staged files: 9 (at most 9 expected)
+ README.md                | 29 ++++++++++-----
+ README.txt               |  8 +++--
+ scripts/program_tests.py | 24 ++++++++++---
+ scripts/ship.sh          | 30 +++++++++++++---
+ scripts/test_xlab.sh     | 54 ++++++++++++++++++++++++++++
+ scripts/xlab.sh          | 94 +++++++++++++++++++++++++++++++++++++++++++++++-
+ src/App.jsx              |  5 ++-
+ src/labs.js              |  8 ++++-
+ tests/xnamespace.spec.ts |  4 ++-
+ 9 files changed, 232 insertions(+), 24 deletions(-)
+[main 90aca03] feat: compare a failed program with your own X server; test: regression tests for xlab.sh; docs: update README
+ 9 files changed, 232 insertions(+), 24 deletions(-)
+ create mode 100644 scripts/test_xlab.sh
+[PASS] 2026-12-27T15:40:52Z commit: exit 0, 1 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   c7d8b28..90aca03  main -> main
+[PASS] 2026-12-27T15:40:53Z push: exit 0, 1 s
+
+--- deploy
+run 52131810992: queued -
+run 52131810992: in_progress -
+run 52131810992: in_progress -
+run 52131810992: queued -
+run 52131810992: queued -
+run 52131810992: in_progress -
+run 52131810992: in_progress -
+run 52131810992: completed success
+[PASS] 2026-12-27T15:41:40Z deploy: exit 0, 47 s
+
+--- live site
+live: https://swipswaps.github.io/xlibre-25-3-explainer/assets/index-Bsxq0LD3.js
+[PASS] 2026-12-27T15:41:41Z live site: exit 0, 1 s
+
+Local copy, never needs permission: http://127.0.0.1:8081/
+
+--- e2e live
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 4 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:186:1 › GitHub Pages: a slow answer to the permission prompt still connects (11.4s)
+  ✓  2 tests/xnamespace.spec.ts:197:1 › GitHub Pages: when blocked, says why and offers the other address (441ms)
+  ✓  3 tests/xnamespace.spec.ts:206:1 › GitHub Pages: connects to the real backend once allowed (683ms)
+  ✓  4 tests/xnamespace.spec.ts:213:1 › GitHub Pages: tour works without a backend (1.2s)
+
+  4 passed (15.5s)
+[PASS] 2026-12-27T15:41:59Z e2e live: exit 0, 18 s
+
+Total time: 102 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 0 s
+  rule 21  backup: PASS exit 0, 0 s
+  rule 9   patch: PASS exit 0, 1 s
+  rule 28  dependencies: PASS exit 0, 0 s
+  rule 3   unit tests: PASS exit 0, 0 s
+  rule 20  syntax: PASS exit 0, 1 s
+  rule 4   build: PASS exit 0, 6 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 2 s
+  rule 29  notes API: PASS exit 0, 0 s
+  rule 48  test browser: PASS exit 0, 3 s
+  rule 29  e2e local: PASS exit 0, 19 s
+  rule 43  commit: PASS exit 0, 1 s
+  rule 47  push: PASS exit 0, 1 s
+  rule 33  deploy: PASS exit 0, 47 s
+  rule 55  live site: PASS exit 0, 1 s
+  rule 29  e2e live: PASS exit 0, 18 s
+DONE. Every required gate passed.
