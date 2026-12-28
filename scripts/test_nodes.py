@@ -3,7 +3,9 @@
 
   python3 scripts/test_nodes.py FOLDER      FOLDER must be empty; everything is written there
 """
+import ast
 import contextlib
+import ctypes
 import io
 import json
 import os
@@ -298,7 +300,7 @@ def way_tests(nodes, work):
     same("another address, the same key", [w for w in line if w.startswith("Host")], ["HostName=fe80::7%%wlan9", "HostKeyAlias=[192.0.2.7]:2222"])
     same("strict there too", ("StrictHostKeyChecking=yes" in line, line[-1]), (True, "me@192.0.2.7"))
     line = next(w for w in nodes.ssh(far, every, way="198.51.100.7 via gate") if w.startswith("ProxyCommand="))
-    same("through another node", (line.endswith("-W '[%h]:%p' 192.0.2.1"), "StrictHostKeyChecking=yes" in line), (True, True))
+    same("through another node", (line[-6:-1], "StrictHostKeyChecking=yes" in line, "-W" in line, line.replace("%%", "").count("%")), ("%h %p", True, False, 2))
 
     sockets = {way: next(w for w in nodes.ssh(far, every, way=way) if w.startswith("ControlPath=")) for way in ("192.0.2.7 via gate", "")}
     same("a way through a node has a connection of its own", (len(set(sockets.values())), sockets[""].endswith("%C")), (2, True))
@@ -573,7 +575,13 @@ def main(folder):
     same("this computer is noticed", [nodes.is_here(n) for n in every], [False, True, False])
     far = nodes.find("ws24", every)
     line = nodes.ssh(far, every)
-    same("jumps, never asks, never accepts a key", (line[-3:], "BatchMode=yes" in line, "StrictHostKeyChecking=yes" in line), (["-J", "192.0.2.1", "me@192.0.2.24"], True, True))
+    same("jumps, never asks, never accepts a key", (line[-1], line[-2][:17], "BatchMode=yes" in line, "StrictHostKeyChecking=yes" in line, "-J" in line), ("me@192.0.2.24", "ProxyCommand=ssh ", True, True, False))
+    chain = nodes.add(["third=192.0.2.30,via=ws24"])
+    line = nodes.ssh(nodes.find("third", chain), chain)
+    same("a chain of two: only the last address belongs to the outer ssh", (line[-2].replace("%%", "").count("%"), "192.0.2.24" in line[-2], "192.0.2.1" in line[-2]), (2, True, True))
+    same("no circle", "through itself" in refused(nodes.add, [f"{nodes.find('ws24', chain)['via']}=192.0.2.1,via=third"]), True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        nodes.main(["remove", "third"])
 
     lists = json.loads(nodes.ask(far, every, "menus"))
     same("its programs", [p["command"] for p in lists["programs"]], ["true --x"])
@@ -620,6 +628,56 @@ def main(folder):
     raw = zlib.decompress(screen.png(screen.cut(bytes(new), 200, parts[0]), 64, 36)[41:-16])
     same("its colours", (len(raw), raw[6 * 193 + 1 + 2 * 3:][:3]), (36 * 193, b"\0\0\xff"))
     same("only the rows asked for", screen.changed(old, bytes(new), 200, 100, 0, 60), [])
+
+    # A second function of the same name silently replaces the first: that broke `node list` on 28 Dec 2026.
+    for path in sorted(pathlib.Path(screen.__file__).parent.glob("*.py")):
+        for part in [n for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, (ast.Module, ast.ClassDef))]:
+            names = [n.name for n in part.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.decorator_list]
+            same(f"{path.name}: no name twice", sorted({n for n in names if names.count(n) > 1}), [])
+
+    # Keys and the clipboard, with a stand-in for the X server.
+    pressed = []
+    desk = object.__new__(screen.Screen)
+    desk.d, desk.spare, desk.held = None, 0, {}
+    desk.t = type("Keys", (), {"XTestFakeKeyEvent": lambda s, d, code, down, w: pressed.append((code, down))})()
+    desk.named, desk.code = (lambda name: 0xFFE1), (lambda sym, group=0: (50, 0) if sym == 0xFFE1 else (sym | 0x20, int(sym < 0x60)))
+    for held, sym, mods, want in (([], 0x43, 0, [(50, 1), (99, 1), (99, 0), (50, 0)]), (["Control"], 0x43, 0, [(99, 1), (99, 0)]), (["Control", "Shift"], 0x63, 1, [(99, 1), (99, 0)]), (["Shift"], 0x43, 1, [(99, 1), (99, 0)])):
+        desk.held, desk.state = dict.fromkeys(held, 1), lambda mods=mods: (0, mods)
+        pressed.clear()
+        desk.tap(sym)
+        same(f"{'+'.join(held)} {chr(sym)}: the Shift that is held decides in a shortcut", pressed, want)
+    heard, pieces = [], []
+    clip = object.__new__(screen.Clip)
+    clip.d, clip.window, clip.here, clip.board, clip.utf8, clip.latin, clip.incr, clip.parts, clip.on, clip.notice, clip.tell = None, 7, 8, 9, 10, 11, 12, None, False, 87, heard.append
+
+    class Board:
+        def XConvertSelection(self, d, board, kind, *_):
+            pieces.append(kind)
+
+        def XGetSelectionOwner(self, d, board):
+            return 5
+
+        def XGetWindowProperty(self, d, w, name, start, most, delete, any_kind, kind, form, count, rest, data):
+            what, text = said_there.pop(0)
+            kind._obj.value, form._obj.value, count._obj.value, rest._obj.value = what, 8, len(text), 0
+            self.keep = ctypes.create_string_buffer(text)
+            data._obj.value = ctypes.addressof(self.keep)
+
+        def XFree(self, data):
+            pass
+    clip.x = Board()
+    copied = [87, 0, 0, 0, 7, 0, 5, 9, 1]
+    same("nobody asked, so what is copied is not read", (clip.take(copied), pieces), (True, []))
+    clip.on = True
+    said_there = [(10, "ä b".encode())]
+    same("what is copied there arrives", (clip.take(copied), pieces, clip.take([31, 0, 0, 0, 7, 9, 10, 8, 1]), heard), (True, [10], True, [{"clip": "ä b"}]))
+    said_there, more = [(12, b"xxxx"), (10, b"long "), (10, b"text"), (10, b"")], [28, 0, 0, 0, 7, 8, 1, 0]
+    clip.take([31, 0, 0, 0, 7, 9, 10, 8, 1])
+    same("a long text comes in pieces", ([clip.take(more) for _ in range(3)], heard[-1]), ([True] * 3, {"clip": "long text"}))
+    clip.asked = clip.latin
+    clip.take([31, 0, 0, 0, 7, 9, 11, 0, 1])
+    same("a picture is no text", heard[-1], {"clip": "", "why": "what was copied there is no text"})
+    same("other events are not its own", clip.take([22, 0, 0, 0, 0, 0, 0, 0, 0]), False)
 
     same("changes become rows of squares", screen.bands([(10, 10, 5, 5), (130, 20, 20, 60), (0, 300, 9, 9), (-5, 90, 3, 3)], (200, 270)), [[0, 0, 192, 64], [128, 64, 64, 64]])
 

@@ -419,6 +419,9 @@ class Look:
                 yield piece
             while True:
                 head, line = self.head()
+                if "clip" in head:  # what was copied there. It goes to the page that shows the desktop, and nowhere else
+                    yield line
+                    continue
                 self.count["pictures"] += bool(head["rects"])
                 for r in head["rects"]:
                     self.count[r[5]] += 1
@@ -846,6 +849,8 @@ class Control:
                 raise Refused("that desktop is not shown any more")
             if "film" in want:  # the page can play one, or could not
                 look.write(json.dumps({"film": bool(want["film"])}).encode() + b"\n")
+            if "clip" in want:  # may the page know what is copied there?
+                look.write(json.dumps({"clip": bool(want["clip"])}).encode() + b"\n")
             if want.get("seen"):
                 look.write(json.dumps({"seen": int(want["seen"])}).encode() + b"\n")
             if not events:
@@ -1075,7 +1080,7 @@ def handler(control, key, port, origins):
             if not self.allowed(need_key=self.path != "/key"):
                 return
             size = self.headers.get("Content-Length", "")
-            if self.path not in ("/do", "/key", "/code") or not size.isdigit() or int(size) > 10000:
+            if self.path not in ("/do", "/key", "/code") or not size.isdigit() or int(size) > (5000000 if self.path == "/do" else 10000):  # copied text can be long
                 self.close_connection = True
                 self.reply(400, {"error": "not a request that I know"})
                 return

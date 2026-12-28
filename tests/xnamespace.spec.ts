@@ -171,9 +171,10 @@ test('local: the control desk asks its helper, and copies commands without one',
   const asks: Record<string, string>[] = []; // what the page wanted from the history
   let on = true;
   let picture = Buffer.alloc(0);
+  let far: http.ServerResponse | undefined; // what the shown desktop sends
   const endless = http.createServer((q, s) => {
     s.writeHead(200, { 'access-control-allow-origin': '*' });
-    if (q.url === '/screen') { s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else if (q.url!.startsWith('/tasks')) {
+    if (q.url === '/screen') { far = s; s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else if (q.url!.startsWith('/tasks')) {
       const row = { pid: 7, start: 70, parent: 1, group: 7, comm: 'kate', name: 'kate', program: 'kate', grew: 0, command: 'kate -b', user: 'me', mine: true, needed: false, state: 'S', nice: 0, threads: 3, cpu: 12, mem: 90, gpu: -1, gmem: -1, engines: {}, exact: true };
       const all = { cpu: 30, cores: 4, load: 1, used: 2000, total: 8000, swap: 0, gpu: { driver: 'i915', busy: null, awake: 40, mhz: 650 } };
       for (const node of ['here', 'attic']) s.write(`${JSON.stringify({ node, all, new: [row, { ...row, pid: 8, group: 7, cpu: 3 }, { ...row, pid: 9, start: 90, group: 9, name: 'gone soon' }], set: [], gone: [] })}\n`);
@@ -344,6 +345,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await canvas.click();
   expect(asked.length).toBe(before);
   await view.getByRole('button', { name: 'Use mouse and keyboard' }).click();
+  await expect.poll(() => asked).toContainEqual(expect.objectContaining({ clip: true })); // from now on it may tell what is copied there
   await canvas.click();
   await page.keyboard.press('Shift+KeyA');
   await page.keyboard.press('ArrowUp');
@@ -351,6 +353,14 @@ test('local: the control desk asks its helper, and copies commands without one',
   const all: (string | number)[][] = [];
   await expect.poll(() => { all.push(...sent()); return all.filter(([kind]) => kind !== 'move'); }).toEqual([['button', 1, 1], ['button', 1, 0], ['hold', 'Shift', 1], ['key', 'A'], ['hold', 'Shift', 0], ['key', 'ArrowUp']]);
   expect(all.find(([kind]) => kind === 'move')).toEqual(['move', 500, 250]);
+  // Copied there, pasted there again: the text goes ahead of the key, and Ctrl stays down until the key has gone.
+  far!.write(`${JSON.stringify({ clip: 'över there' })}\n`);
+  await expect(view.getByTestId('desk-copied')).toContainText('Copied from attic: 10 characters');
+  all.length = 0;
+  await page.keyboard.press('Control+v');
+  await expect.poll(() => { all.push(...sent()); return all; }).toEqual([['hold', 'Control', 1], ['clip', 'över there'], ['key', 'v'], ['hold', 'Control', 0]]);
+  far!.write(`${JSON.stringify({ clip: '', why: 'nothing was copied there' })}\n`);
+  await expect(view.getByTestId('desk-copied')).toContainText('attic: nothing was copied there.');
   await view.getByRole('button', { name: 'Stop using it' }).click();
   await view.getByRole('button', { name: 'Close the view' }).click();
   // Again and again, while the state changes each half second: never two of the same. Until 28 Dec 2026 copies were left over.

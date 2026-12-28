@@ -163,7 +163,9 @@ on its screen, its load, memory and disk. The second row says where the window o
 | another node | nowhere: what it prints is shown here | `scripts/xlab.sh node text attic df -h` |
 
 **Desktop of …**, a view of the page once a node is chosen, shows its whole desktop, live, with its sound. "Use mouse and keyboard" lets you work there, also
-in windows that are open already. "Type what I copied" types your clipboard there. **Hear its sound** plays only the sound,
+in windows that are open already. **Copy and paste** then work between both: Ctrl+C there and Ctrl+V here, or the other way round; in a terminal
+Ctrl+Shift+C and Ctrl+Shift+V. Text only, up to 1,000,000 bytes. "Get what was copied there" fetches it without mouse and keyboard.
+"Type what I copied" types it instead, for programs that do not paste. **Hear its sound** plays only the sound,
 for example for a window from that node that is open here. On a slow connection, video comes as a film (VP8) instead of single
 pictures; the node chooses. `scripts/xlab.sh node speed` measures what limits each node. **Copy files** copies a file or folder
 between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
@@ -219,11 +221,27 @@ In a terminal: `scripts/xlab.sh node messages` for the newest errors and warning
 - A `?` for the graphics card means unknown, not 0. Intel cards before generation 8 (Ivy Bridge, Haswell) do not say it for each process; for those only the whole card is shown.
 - Whoever controls the desk can start programs on every node that you have signed in to.
 
-The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hosts, and a changed key that stops everything;
+The ideas come from [Detour][detour], an ssh client: one list of nodes, chains of jump hosts, a changed key that stops everything, and a
+stopped copy that leaves nothing half behind ([tested against it](#do-detours-ideas-work-here-a-test));
 and from [Haven][haven], an Android app: a node's desktop and files inside the app that lists the nodes, and terminals that
 survive a dropped connection. No code was taken from either, because their license, the AGPL, would then apply to this whole project.
 The task manager follows [gputaskman][gputaskman] by Scott Hanselman. Its license, MIT, allows using its code, so how `scripts/gpu_use.py` reads the
 graphics card for each process and finds its name, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`, and the history the rules of its `record`: one whole record in each interval, a late one is not made up for, unknown is not 0. "Go to the most" follows the peak of its `replay`. It reads no messages, sees one computer and draws no 3D; those parts are of this project. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
+
+#### Do Detour's ideas work here? A test
+
+Tested on 28 December 2026 between three containers whose ssh servers forbid all forwarding. On the real nodes, both ssh servers did not pass windows on by themselves either.
+
+| Idea | Before | Now |
+| --- | --- | --- |
+| Reach a node through another one | 2 of 4 ways worked: `ssh -W` needs the forwarding of the ssh server in between | 4 of 4, about 0.5 s each. An ordinary command on that node makes the connection |
+| Chains of them | the second one was ignored | two and three in a row work, 0.6 s and 0.9 s |
+| Two nodes, each reached through the other | accepted, and it never ended | refused when you add it |
+| A copy that is stopped | 224 of 400 MB stayed there under the real name, and looked complete | nothing stays. It gets its name when all of it has arrived |
+| A changed key stops everything | worked | works, for each node of a chain |
+| One list of nodes | worked | works |
+
+Not taken over: Detour's proxies (SOCKS5, WireGuard, VLESS), its import from other programs, and its access for AI agents.
 
 #### Several ways to each node
 
@@ -430,7 +448,19 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
 | "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
 | "opened no window" with a node | a copy that is open there already took over | close that copy, or use it in the view "Desktop of …" |
+| "no connection to the next node: …" | the node in between was reached, but the last one does not answer it | look at that one; the end of the message says why |
+| "would be reached through itself" | the nodes in between form a circle | leave out "through" for one of them |
 | "it is there already, so nothing was copied" | copying never replaces anything | choose another folder, or move the old one away |
+
+**Copy and paste with a node's desktop**
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| copied there, but nothing arrives here | the page passes it on only while "Use mouse and keyboard" is on | turn it on, or press "Get what was copied there" |
+| "Your browser did not let the page copy … by itself" | browsers allow it only for some seconds after a key or a click ([Clipboard API][s-clip]) | press "Copy them here" |
+| pasting there gives an old text | your browser gave the page nothing: the clipboard holds a picture or a file | copy it as text; files go through "Copy files" |
+| "is longer than 1,000,000 bytes" | more would hold up the picture | save it as a file and use "Copy files" |
+| after "Close the view", pasting there gives nothing | on X, a copied text stays with the program that owns it ([ICCCM][s-icccm]), here with the view | paste before you close the view |
 
 **A node's desktop and sound**
 
@@ -503,6 +533,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 17:00 (UTC) | The network in one picture | The first real test said "6 of 10 ways work" for ws24 and "6 of 11" for Darkhouse. Most of the others were no fault of the nodes: lighthouse was not in those networks. A count that mixes the two misleads, so they are apart now. And knowing that a way fails is not knowing why; the cards, step by step, say it |
 | 28 Dec, after 18:00 (UTC) | One view at a time; cards that keep dropping out | The log of the real nodes said that the USB card of ws24 "works". Below it stood that its router had given it no address 203 times in the last hour. Looking only at this moment is not enough, so the last hour counts now. A picture from the real page showed the block about ways three times, and a page so long that nothing stood out |
 | 28 Dec, after 19:00 (UTC) | Windows between nodes again | The first pictures of the new page showed "cannot open this display" four times in a row: no window could open on another node any more. It had worked the day before, and nothing here had changed it. The way through the ssh server's own forwarding depends on settings and SELinux rules of each node, and the message did not say so. Now the windows travel inside an ordinary command, and `node check` tries every direction |
+| 28 Dec, after 20:00 (UTC) | Copy and paste with a node's desktop; Detour's ideas tested | Copying from the shown desktop did not fail, it had never been built: only typing your own text there was. The test in a terminal then showed two more faults: Shift was let go too early, so Ctrl+Shift+C interrupted the program there; and Ctrl went up before a slow paste, which left a plain "v". The way through another node had the same cause as the windows: it needed the forwarding of the ssh server. And the version before this one broke `node list` and the last step of "Set up sign-in": a new function had the name of an old one. A test looks for that in every script now |
 
 Five rules came out of the mistakes on the way:
 
@@ -526,7 +557,9 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Several ways to each node | new on 28 December | between containers with two networks: address cut off, another computer at the address, only another node left, and back. On the real nodes, 28 December 16:46 (UTC): both have 6 ways that work, see below. Link-local IPv6 found no network there |
 | The network in one picture, and connecting a card again | new on 28 December | the picture between containers; what `nmcli` 1.54 prints and how it refuses, with the real NetworkManager; connecting a card again only with a stand-in, because containers have no Wi-Fi. On the real nodes, 28 December 17:43 (UTC): both cards of each node were seen, and 7 of 9 ways to ws24 worked |
 | One view at a time, and cards that keep dropping out | new on 28 December | the page in a browser at three window heights; the count with made-up times and a made-up journal between containers. Not yet on the real nodes |
-| Windows between nodes without the forwarding of ssh | new on 28 December | between three containers in all six directions, with forwarding allowed and with all of it forbidden; about 300 starts of a program. Two of them ended with an error of the X server that did not come again and is not explained; the message names it now. The fault on the real nodes gave the same message as forbidden forwarding here; that this is its cause there is likely, not proven |
+| Windows between nodes without the forwarding of ssh | new on 28 December | between three containers in all six directions, with forwarding allowed and with all of it forbidden; about 300 starts of a program. Two of them ended with an error of the X server that did not come again and is not explained; the message names it now. On the real nodes, 28 December 19:48 (UTC): all six directions work, and both ssh servers did not pass windows on by themselves, which confirms the cause |
+| Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Not yet on the real nodes |
+| Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). Not yet on the real nodes |
 | Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
@@ -682,6 +715,8 @@ What this project relies on, in the words of those who made it. Each quote was c
 | a node is not its address | [Reticulum manual][rnsmanual] | "destinations are allowed to move around the network at will" |
 | the same key at another address | [ssh_config manual][s-ssh], OpenSSH | "Specifies an alias that should be used instead of the real host name" |
 | attempts one after another | [RFC 8305][s-eyeballs], Happy Eyeballs, section 5 | "One recommended value for a default delay is 250 milliseconds." |
+| what is copied stays with its program | [ICCCM][s-icccm], X.Org, section 2 | "Each selection is owned by a client and is attached to a window." |
+| when a page may copy | [Clipboard API][s-clip], MDN | "Writing requires either the `clipboard-write` permission or transient activation." |
 | windows do not need the forwarding of ssh | [sshd_config manual][s-penalty], X11Forwarding | "disabling X11 forwarding does not prevent users from forwarding X11 traffic" |
 | a dead path is noticed by missed packets | [RFC 5880][s-bfd], Bidirectional Forwarding Detection, section 6.8.4 | "the number of packets that have to be missed in a row" |
 | a way that comes and goes | [RFC 2439][s-flap], BGP Route Flap Damping, section 4.2 | "the value below which a suppressed route will now be used again" |
@@ -772,6 +807,8 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
 [s-penalty]: https://man.openbsd.org/sshd_config#PerSourcePenalties
 [s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
+[s-icccm]: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html#Peer_to_Peer_Communication_by_Means_of_Selections
+[s-clip]: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API#security_considerations
 [detour]: https://github.com/INotSleep/Detour
 [haven]: https://github.com/GlassHaven/Haven
 [amiwm]: https://github.com/sdomi/amiwm

@@ -116,10 +116,8 @@ def route(node, nodes):
     if node.get("via"):
         import paths
         jump = find(node["via"], nodes)
-        if not is_here(jump) and paths.now(jump):
+        if not is_here(jump):
             out += paths.through(jump, nodes)
-        elif not is_here(jump):
-            out += ["-J", target(jump) + (":" + jump["port"] if jump.get("port") else "")]
     return out
 
 
@@ -168,6 +166,8 @@ def why(text):
         return "new", "its server key is not known here yet. Set up sign-in, and compare the key that ssh shows you"
     if "Permission denied" in text or "Too many authentication failures" in text:
         return "key", "it does not know a key of yours yet. Set up sign-in"
+    if at := re.search(r"no connection to the next node: (.+)", text):  # paths.PIPE
+        return "off", f"no answer: the node in between did not reach it ({at[1].strip()})"
     if "python3" in text and "not found" in text:
         return "python", "it has no python3"
     if any(s in text for s in ("timed out", "No route", "refused", "unreachable", "Could not resolve", "closed by", "reset by", "not responding")):
@@ -230,8 +230,12 @@ def add(specs):
             raise Problem("a node cannot be reached through itself")
         nodes = [n for n in nodes if n["name"].lower() != node["name"].lower()] + [node]
     for n in nodes:
-        if n.get("via"):
-            find(n["via"], nodes)
+        chain, at = [n["name"].lower()], n
+        while at.get("via"):
+            at = find(at["via"], nodes)
+            if at["name"].lower() in chain:
+                raise Problem(f"{n['name']} would be reached through itself: " + " via ".join([*chain, at["name"]]))
+            chain.append(at["name"].lower())
     save(nodes)
     return nodes
 
@@ -249,9 +253,6 @@ def signin(node, nodes):
         print("\nssh will show the fingerprint of that computer's key. To be sure that it is yours, compare it with what this prints there:\n"
               "  ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n")
     way = route(node, nodes)
-    if "-J" in way:
-        at = way.index("-J")
-        way[at:at + 2] = ["-o", "ProxyJump=" + way[at + 1]]
     if subprocess.call(["ssh-copy-id", *way, target(node)]):
         raise Problem("sign-in was not set up; the reason is above")
     state, text = check(node, nodes)
@@ -377,7 +378,7 @@ def desktop_of(name, nodes):
             yield env
 
 
-def check(nodes):
+def directions(nodes):
     """Can a window go from each node to each other one? It greets each desktop from each node and opens nothing there."""
     import relay
     names, bad = ["here", *(n["name"] for n in nodes if not is_here(n))], 0
@@ -509,10 +510,14 @@ def copy(source, to):
     def run(name, line, **pipes):
         argv = ["sh", "-c", line] if is_local(name, nodes) else ssh(find(name, nodes), nodes, "-T", patience=6) + [there(["sh", "-c", line])]
         return subprocess.Popen(argv, cwd=pathlib.Path.home(), env=quiet_env(), **pipes)
-    thing = shlex.quote(item)
+    # First into a folder of its own, and to its place only when all has arrived. So a copy that is stopped, or a connection
+    # that breaks, never leaves half a file under the real name. One that is left over goes away with the next copy.
+    thing, part = shlex.quote(item), f".xlab-copy-{os.urandom(6).hex()}"
+    enter = f"cd -- {shlex.quote(into)} || exit 16; "
+    taken = f"if [ -e ./{thing} ] || [ -L ./{thing} ]; then echo it is there already, so nothing was copied >&2; exit 17; fi; "
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=RUN) as sent, tempfile.TemporaryFile(dir=RUN) as got:
-        taker = run(to, f"cd -- {shlex.quote(into)} || exit 16; if [ -e ./{thing} ] || [ -L ./{thing} ]; then echo it is there already, so nothing was copied >&2; exit 17; fi; tar -xkf - && du -sh -- {thing}",
+        taker = run(to, enter + taken + "find . -maxdepth 1 -name '.xlab-copy-*' -mmin +1440 -exec rm -rf -- {} +; " + f"mkdir {part} && tar -xkf - -C {part} && du -sh -- {part}/{thing} || {{ code=$?; rm -rf {part}; exit $code; }}",
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=got)
         giver = run(source, f"cd -- {shlex.quote(folder or '.')} && tar -cf - -- {thing}", stdin=subprocess.DEVNULL, stdout=taker.stdin, stderr=sent)
         taker.stdin.close()
@@ -521,6 +526,12 @@ def copy(source, to):
         for f in (sent, got):
             f.seek(0)
         said = [f.read().decode(errors="replace").strip() for f in (sent, got)]
+    if not any(codes):
+        last = run(to, enter + taken + f"mv -nT -- {part}/{thing} ./{thing} && rmdir {part}", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        said[1] = last.communicate()[1].decode(errors="replace").strip()
+        codes = 0, last.returncode
+    if any(codes) and codes[1] not in (16, 17):
+        run(to, enter + f"rm -rf {part}", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).wait()
     for name, code, text in sorted(zip((source, to), codes, said), key=lambda r: (not r[2], r[1] not in (16, 17, 255))):  # the side that says why comes first
         if code:
             raise Problem(f"{name}: {why(text)[1] if code == 255 else ' '.join(text.split())[-250:]}")
@@ -618,7 +629,7 @@ def main(args):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the key and the connections are tidied up
         return open_window(rest[0], rest[1], nodes, rest[2:])
     elif op == "check" and not rest:
-        return 1 if check(load()) else 0
+        return 1 if directions(load()) else 0
     elif op == "lend" and len(rest) > 1:  # started by "show" inside a 25.3.0 screen, whose display is in the environment
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         with lending(rest[0], load(), with_window(rest[1:]), dict(os.environ)) as proc:

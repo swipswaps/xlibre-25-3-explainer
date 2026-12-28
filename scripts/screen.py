@@ -13,8 +13,11 @@ connection gets fewer and rougher pictures, not older ones. VNC does the same wi
 Input, one JSON line each:
   {"seen": N}                            the page has drawn picture N
   {"film": true}                         the page can play VP8. Ref: https://www.w3.org/TR/webcodecs/
-  {"input": [["move", X, Y], ["button", N, DOWN], ["hold", MODIFIER, DOWN], ["key", NAME], ["text", WORDS], ["up"]]}
+  {"clip": true}                         from now on, say what is copied on this desktop; false: no more
+  {"input": [["move", X, Y], ["button", N, DOWN], ["hold", MODIFIER, DOWN], ["key", NAME], ["text", WORDS], ["up"],
+             ["clip", TEXT] (to be pasted here), ["fetch"] (say what was copied last)]}
 Output: one JSON line {"n", "w", "h", "rects": [[x, y, w, h, bytes, "png", "jpeg" or "vp8"], ...]}, then these pictures.
+Or {"clip": TEXT}: this was copied on the desktop; with "why" and no text if it cannot be passed on.
 A piece of VP8 is always as large as the desktop, and only the named part of it is new. Parts with 0 bytes are in the piece before.
 The idea of a desktop inside the app that also shows the nodes is Haven's, an Android app. No code was taken from it.
 Ref: https://github.com/GlassHaven/Haven/blob/main/docs/features/desktops.md (license: AGPL-3.0)
@@ -301,6 +304,7 @@ class Screen:
         except OSError:
             self.t = None  # looking still works
         self.held, self.pressed, self.tables, self.spare, self.size = {}, set(), {}, 0, (0, 0)
+        self.x.XPending.argtypes, self.x.XNextEvent.argtypes, self.clip = [ptr], [ptr, ptr], None
 
     def watch(self):
         """Ask the X server to say when something changes, if it can."""
@@ -317,8 +321,7 @@ class Screen:
         self.dm.XDamageSubtract.argtypes = [ptr, num, num, num]
         self.fx.XFixesCreateRegion.argtypes, self.fx.XFixesCreateRegion.restype = [ptr, ptr, ctypes.c_int], num
         self.fx.XFixesFetchRegionAndBounds.argtypes, self.fx.XFixesFetchRegionAndBounds.restype = [ptr, num, ptr, ptr], ptr
-        self.x.XFree.argtypes = self.x.XPending.argtypes = [ptr]
-        self.x.XNextEvent.argtypes = [ptr, ptr]
+        self.x.XFree.argtypes = [ptr]
         self.region = self.fx.XFixesCreateRegion(self.d, None, 0)
         self.damage = self.dm.XDamageCreate(self.d, self.root, 3)  # one message when something changed, until it is fetched
         self.x.XSync(self.d, 0)
@@ -329,7 +332,7 @@ class Screen:
         event, some = (ctypes.c_long * 24)(), False
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, event)
-            some = True
+            some = some or not (self.clip and self.clip.take(event))
         return some
 
     def where(self):
@@ -443,13 +446,15 @@ class Screen:
 
     def tap(self, sym):
         group, mods = self.state()
-        code, level = self.code(sym, group)
+        letter = 0x41 <= sym <= 0x5A or 0x61 <= sym <= 0x7A or 0xC0 <= sym <= 0xFE
+        # Ctrl+C or Ctrl+Shift+C: the Shift that you hold decides, and not the C or c that the browser names (Caps Lock changes that).
+        order = letter and sym < 0x80 and {"Control", "Alt", "Meta"} & set(self.held)
+        code, level = self.code(sym | 0x20 if order else sym, group)
         if not code:
             return
-        letter = 0x41 <= sym <= 0x5A or 0x61 <= sym <= 0x7A or 0xC0 <= sym <= 0xFE
         shift = bool(level & 1) != bool(letter and mods & LOCK)
         around = []
-        if code != self.spare and sym < 0xFE00 and shift != bool(mods & SHIFT):  # Shift+Home and the like keep Shift
+        if code != self.spare and sym < 0xFE00 and not order and shift != bool(mods & SHIFT):  # Shift+Home and the like keep Shift
             around += [(self.code(self.named("Shift_L"), group)[0], int(shift))]
         if level > 1 and not mods & LEVEL3:
             around += [(self.code(self.named("ISO_Level3_Shift"), group)[0], 1)]
@@ -482,6 +487,10 @@ class Screen:
                 if kind == "text":
                     self.x.XSync(self.d, 0)
                     time.sleep(0.008)
+        elif kind == "clip" and self.clip:
+            self.clip.own(str(rest[0]))
+        elif kind == "fetch" and self.clip:
+            self.clip.fetch()
         elif kind == "up":
             self.release()
 
@@ -498,6 +507,112 @@ class Screen:
             self.release()
         if self.spare:
             self.lend(0)
+
+
+class Clip:
+    """The clipboard of this desktop. Programs ask each other for what was copied, so this takes part as a window that nobody
+    sees: it asks whoever copied something, and answers whoever pastes what the page gave it. Text only, and nothing is kept
+    or written down. Ref: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html (section 2)
+    and https://www.x.org/releases/current/doc/fixesproto/fixesproto.txt (who copied something)"""
+    MOST = 1000000  # bytes
+    CLEAR, REQUEST, NOTIFY, PROPERTY = 29, 30, 31, 28  # events. Ref: https://www.x.org/releases/current/doc/xproto/x11protocol.html
+
+    def __init__(self, x, d, root, tell):
+        self.x, self.d, self.tell, self.on, self.text, self.parts, self.asked = x, d, tell, False, b"", None, 0
+        ptr, num, long = ctypes.c_void_p, ctypes.c_int, ctypes.c_ulong
+        x.XInternAtom.argtypes, x.XInternAtom.restype = [ptr, ctypes.c_char_p, num], long
+        x.XCreateSimpleWindow.argtypes, x.XCreateSimpleWindow.restype = [ptr, long, num, num] + [ctypes.c_uint] * 3 + [long] * 2, long
+        x.XSelectInput.argtypes, x.XSetSelectionOwner.argtypes = [ptr, long, ctypes.c_long], [ptr, long, long, long]
+        x.XConvertSelection.argtypes, x.XSendEvent.argtypes = [ptr] + [long] * 5, [ptr, long, num, ctypes.c_long, ptr]
+        x.XChangeProperty.argtypes = [ptr, long, long, long, num, num, ptr, num]
+        x.XGetWindowProperty.argtypes = [ptr, long, long, ctypes.c_long, ctypes.c_long, num, long] + [ptr] * 5
+        x.XGetSelectionOwner.argtypes, x.XGetSelectionOwner.restype, x.XFree.argtypes = [ptr, long], long, [ptr]
+        names = ("CLIPBOARD", "UTF8_STRING", "STRING", "TARGETS", "INCR", "TEXT", "ATOM", "text/plain;charset=utf-8", "text/plain", "XLAB_CLIP")
+        self.board, self.utf8, self.latin, self.targets, self.incr, self.any, self.atom, self.mime, self.plain, self.here = (x.XInternAtom(d, n.encode(), 0) for n in names)
+        self.window, self.notice = x.XCreateSimpleWindow(d, root, 0, 0, 1, 1, 0, 0, 0), 0
+        x.XSelectInput(d, self.window, 1 << 22)  # changes of its properties: a long text comes in pieces
+        try:
+            f, first, spare = ctypes.CDLL(ctypes.util.find_library("Xfixes") or "libXfixes.so.3"), num(), num()
+            f.XFixesQueryExtension.argtypes, f.XFixesSelectSelectionInput.argtypes = [ptr] * 3, [ptr, long, long, long]
+            f.XFixesQueryVersion.argtypes = [ptr, ptr, ptr]
+            if f.XFixesQueryExtension(d, ctypes.byref(first), ctypes.byref(spare)):
+                f.XFixesQueryVersion(d, ctypes.byref(num(3)), ctypes.byref(num(0)))
+                f.XFixesSelectSelectionInput(d, self.window, self.board, 1)
+                self.notice = first.value  # XFixesSelectionNotify, the first of its events
+        except OSError:
+            pass  # then only when the page asks
+
+    def own(self, text):
+        """What the page gave is what gets pasted here from now on."""
+        self.text, self.parts = text.encode(errors="replace")[:self.MOST], None
+        self.x.XSetSelectionOwner(self.d, self.board, self.window, 0)
+
+    def fetch(self, when=0):
+        owner = self.x.XGetSelectionOwner(self.d, self.board)
+        if not owner:
+            self.tell({"clip": "", "why": "nothing was copied there"})
+        elif owner == self.window:
+            self.tell({"clip": self.text.decode(errors="replace")})
+        else:
+            self.parts, self.asked = None, self.utf8
+            self.x.XConvertSelection(self.d, self.board, self.utf8, self.here, self.window, when)
+
+    def take(self, event):
+        """Was this event about the clipboard? EVENT is an XEvent as long numbers."""
+        kind = event[0] & 0xFFFFFFFF
+        if kind == self.notice and self.notice:
+            if self.on and event[6] not in (0, self.window) and event[7] == self.board:
+                self.fetch(event[8] & 0xFFFFFFFF)
+        elif kind == self.REQUEST:
+            self.answer(event)
+        elif kind == self.NOTIFY:
+            if event[7]:
+                self.read()
+            elif self.asked == self.utf8:  # an old program knows only the other kind of text
+                self.asked = self.latin
+                self.x.XConvertSelection(self.d, self.board, self.latin, self.here, self.window, event[8] & 0xFFFFFFFF)
+            else:
+                self.tell({"clip": "", "why": "what was copied there is no text"})
+        elif kind == self.PROPERTY:
+            if self.parts is not None and event[5] == self.here and event[7] & 0xFFFFFFFF == 0:
+                self.read()
+        elif kind != self.CLEAR:
+            return False
+        return True
+
+    def read(self):
+        kind, form, count, rest, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        self.x.XGetWindowProperty(self.d, self.window, self.here, 0, self.MOST, 1, 0, *(ctypes.byref(v) for v in (kind, form, count, rest, data)))
+        piece = ctypes.string_at(data, count.value) if data.value and form.value == 8 else b""
+        if data.value:
+            self.x.XFree(data)
+        if kind.value == self.incr:
+            self.parts = []
+            return
+        if self.parts is not None and piece:  # one more; an empty one is the last
+            self.parts.append(piece)
+            if sum(map(len, self.parts)) <= self.MOST:
+                return
+            self.parts, piece, rest.value = None, b"", 1
+        whole, self.parts = b"".join(self.parts or []) or piece, None
+        if rest.value or len(whole) > self.MOST:
+            self.tell({"clip": "", "why": f"what was copied there is longer than {self.MOST:,} bytes"})
+        else:
+            self.tell({"clip": whole.decode("latin-1" if self.asked == self.latin else "utf-8", "replace").rstrip("\0")})
+
+    def answer(self, event):
+        """A program pastes: put the text where it wants it, and tell it."""
+        _, serial, sent, shown, _, asker, board, target, place, when = event[:10]
+        place, long = place or target, ctypes.c_long
+        if target == self.targets:
+            all_kinds = (long * 6)(self.targets, self.utf8, self.mime, self.plain, self.any, self.latin)
+            self.x.XChangeProperty(self.d, asker, place, self.atom, 32, 0, all_kinds, 6)
+        elif target in (self.utf8, self.mime, self.plain, self.any, self.latin):
+            text = self.text.decode(errors="replace").encode("latin-1", "replace") if target == self.latin else self.text
+            self.x.XChangeProperty(self.d, asker, place, self.utf8 if target == self.any else target, 8, 0, text, len(text))
+        else:
+            place = 0
+        self.x.XSendEvent(self.d, asker, 0, 0, (long * 24)(self.NOTIFY, 0, 1, self.d, asker, board, target, place, when))
 
 
 class Stream:
@@ -647,13 +762,15 @@ class Stream:
 def serve():
     screen, out = Screen(), sys.stdout.buffer
     stream, rest = Stream(screen), b""
-    ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))] if stream.damage else [0]
+    ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))]
     used = time.process_time()
     dirty, due, full, pause, spoke = True, 0.0, 0.0, 0.05, time.monotonic()
 
     def send(head, parts=()):
         out.write(json.dumps(head).encode() + b"\n" + b"".join(parts))
         out.flush()
+    screen.clip = Clip(screen.x, screen.d, screen.root, send)
+    screen.x.XSync(screen.d, 0)
     send({"ready": 1, "control": bool(screen.t)})
     try:
         while True:
@@ -663,7 +780,7 @@ def serve():
             if stream.room():
                 plan += [due if dirty or not stream.damage else max(due, full)]
                 plan += [max(due, min(stream.rough.values()) + 0.41)] if stream.rough else []
-            ready = select.select(ears if not dirty else ears[:1], [], [], max(0, min(plan) - now) if not screen.x.XPending(ctypes.c_void_p(screen.d)) or dirty else 0)[0]
+            ready = select.select(ears, [], [], max(0, min(plan) - now) if not screen.x.XPending(ctypes.c_void_p(screen.d)) else 0)[0]
             if 0 in ready:
                 data = os.read(0, 65536)
                 if not data:
@@ -672,13 +789,15 @@ def serve():
                 for want in map(json.loads, filter(None, lines)):
                     if want.get("seen"):
                         stream.drawn(int(want["seen"]))
+                    if "clip" in want:
+                        screen.clip.on = bool(want["clip"])
                     if "film" in want:
                         stream.play(bool(want["film"]))
                     for event in want.get("input", []) if screen.t else []:
                         screen.do(event)
                         screen.x.XSync(screen.d, 0)
                         due, pause = min(due, time.monotonic() + 0.015), 0.03  # what you did shows quickly
-            if stream.damage and screen.told():
+            if screen.told() and stream.damage:
                 dirty = True
             now = time.monotonic()
             if now - spoke > 10 and stream.size:
@@ -695,7 +814,7 @@ def serve():
                     if quiet and parts and not screen.told():
                         stream.missed += 1
                         if stream.missed > 2:  # it cannot be relied on here
-                            stream.damage, ears = False, [0]
+                            stream.damage = False
                 rows = stream.pack(parts)
             if not rows and stream.rough:
                 rows = stream.pack(stream.still(), exact=True)

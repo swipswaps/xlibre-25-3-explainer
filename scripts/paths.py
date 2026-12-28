@@ -166,12 +166,39 @@ def options(node, every, way):
     return out + through(nodes.find(relay, every), every)
 
 
+# A connection to ARGV[1], port ARGV[2], in the input and output of a command: what "ssh -W" does, without the ssh server's consent.
+PIPE = '''import os,socket,sys,threading
+try: s=socket.create_connection((sys.argv[1],int(sys.argv[2])),8)
+except OSError as e: sys.exit("no connection to the next node: %s"%(e.strerror or e))
+s.settimeout(None)
+s.setsockopt(6,1,1)
+def f():
+    try:
+        while 1:
+            d=os.read(0,65536)
+            if not d: break
+            s.sendall(d)
+        s.shutdown(1)
+    except OSError: pass
+threading.Thread(target=f,daemon=True).start()
+try:
+    while 1:
+        d=s.recv(65536)
+        if not d: break
+        while d: d=d[os.write(1,d):]
+except OSError: pass
+os._exit(0)'''
+
+
 def through(jump, every):
-    """Like -J, but the first part may itself take another way. Ref: https://man.openbsd.org/ssh#W"""
-    first = nodes.ssh(jump, every, "-W", "[%h]:%p", share=False)
-    # Both ssh and the shell read this line; %h and %p are for the outer ssh, any other % is not.
-    line = nodes.shlex.join(first).replace("%", "%%").replace("[%%h]:%%p", "[%h]:%p")
-    return ["-o", "ProxyCommand=" + line]
+    """Like -J: the connection goes through another node, which may itself be reached another way or through a third one.
+    "ssh -J" and "ssh -W" need the forwarding of the ssh server on that node. Its settings may forbid it, and so do some
+    SELinux rules of Fedora 44 and later. A command that runs there as you may connect.
+    Ref: https://man.openbsd.org/ssh_config#ProxyCommand and https://bugzilla.redhat.com/show_bug.cgi?id=2523732"""
+    host, port = "XLAB-HOST", "XLAB-PORT"
+    first = [*nodes.ssh(jump, every, "-T", share=False), nodes.shlex.join(["python3", "-c", PIPE]) + f" {host} {port}"]
+    # Both ssh and the shell read this line. A % is doubled for ssh; only the place of the address and port are its own.
+    return ["-o", "ProxyCommand=" + nodes.shlex.join(first).replace("%", "%%").replace(host, "%h").replace(port, "%p")]
 
 
 def away(address):

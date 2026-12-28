@@ -25,6 +25,19 @@ function player() {
   };
 }
 
+// The older way to copy, for a browser that refuses the newer one in this frame. It works right after a key or a click.
+function copyOld(text) {
+  const mark = document.createElement('span');
+  mark.textContent = '.';
+  mark.style.cssText = 'position:fixed;opacity:0;user-select:text';
+  const give = (e) => { e.preventDefault(); e.stopPropagation(); e.clipboardData.setData('text/plain', text); };
+  document.body.append(mark);
+  document.addEventListener('copy', give, true);
+  const chosen = document.getSelection();
+  chosen.selectAllChildren(mark);
+  try { return document.execCommand('copy'); } catch { return false; } finally { chosen.removeAllRanges(); document.removeEventListener('copy', give, true); mark.remove(); }
+}
+
 export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   const [state, setState] = useState('');
   const [using, setUsing] = useState(false);
@@ -38,6 +51,10 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   const queue = useRef([]);
   const sending = useRef(false);
   const noFilm = useRef(false); // it said that it can, and then could not
+  const [copied, setCopied] = useState(null); // what was copied there last: its text, and whether it is here already
+  const mine = useRef(null); // the text from here that was pasted there last
+  const theirs = useRef(''); // copied there, but this browser did not let the page pass it on
+  const waiting = useRef(0); // a paste key was pressed, and the browser has not said yet what is to be pasted
 
   useEffect(() => {
     const stop = new AbortController();
@@ -57,8 +74,9 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
       // A helper from before this version does not know this; it sends single pictures.
       if (film) ask(link, '/do', { do: 'input', by: by.current, film: true, events: [] }).catch(() => {});
       for (;;) {
-        const { n, w, h, rects, end, ms } = await stream.line();
+        const { n, w, h, rects, end, ms, clip, why } = await stream.line();
         if (end) throw new Error(end);
+        if (clip !== undefined) { arrived(clip, why); continue; }
         const pictures = [];
         let since;
         for (const [, , , , length, kind] of rects) {
@@ -102,6 +120,18 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
     return () => { stop.abort(); clearInterval(clock); };
   }, [link, node, round]);
 
+  // Text that was copied there goes into the clipboard here. The browser allows that for some seconds after a key or a click,
+  // and only while this page is in front; if not, a button does it. Ref: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API
+  const bring = async (text) => {
+    let here = true;
+    try { await navigator.clipboard.writeText(text); } catch { here = copyOld(text); }
+    theirs.current = here ? '' : text;
+    if (here) mine.current = text;
+    setCopied({ text, here });
+  };
+  const arrived = (text, why) => { if (why) setCopied({ why }); else bring(text); };
+  const use = (on) => { if (!on) send('up'); setUsing(on); ask(link, '/do', { do: 'input', by: by.current, clip: on, events: [] }).catch(() => {}); };
+
   const flush = async () => {
     if (sending.current) return;
     sending.current = true;
@@ -139,9 +169,39 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
   }, []);
+  // Ctrl+V: the browser tells the page what you copied only in its own paste event, right after the key. So that key is left to
+  // the browser. Then the text goes there first and the key after it. Ref: https://www.w3.org/TR/clipboard-apis/#clipboard-event-paste
+  const pasted = (name, text) => {
+    clearTimeout(waiting.current); waiting.current = 0;
+    // Copied there later, but not passed on to here: then that is the newest text, and it is there already.
+    if (text && !(theirs.current && text === mine.current)) { mine.current = text; theirs.current = ''; send('clip', text); }
+    send('key', name);
+    later.current.splice(0).forEach((up) => send('hold', up, 0));
+  };
+  const settle = useRef(null);
+  const later = useRef([]); // Ctrl or Shift went up while waiting: it goes up there after the paste key, or that would be a plain v
+  useEffect(() => {
+    if (!using) return undefined;
+    const paste = (e) => { if (waiting.current) { e.preventDefault(); settle.current(e.clipboardData.getData('text/plain')); } };
+    // In Firefox, signs that no single key makes (an input method, or an emoji window) come as text instead.
+    const el = canvas.current;
+    const words = (e) => { if (e.type === 'beforeinput' && !e.isComposing) { e.preventDefault(); if (e.inputType === 'insertText' && e.data) send('text', e.data); } if (e.type === 'compositionend') { if (e.data) send('text', e.data); el.textContent = ''; } };
+    el.addEventListener('beforeinput', words); el.addEventListener('compositionend', words);
+    document.addEventListener('paste', paste);
+    return () => { el.removeEventListener('beforeinput', words); el.removeEventListener('compositionend', words); document.removeEventListener('paste', paste); clearTimeout(waiting.current); waiting.current = 0; later.current = []; };
+  }, [using]);
   const key = (e, down) => {
     if (!using) return;
-    e.preventDefault(); e.stopPropagation();
+    e.stopPropagation();
+    if (waiting.current && e.key.toLowerCase() !== 'v' && e.key !== 'Insert' && down) settle.current(''); // another key: do not wait any longer
+    if (down && !e.altKey && !e.metaKey && ((e.ctrlKey && e.key.toLowerCase() === 'v') || (e.shiftKey && !e.ctrlKey && e.key === 'Insert'))) {
+      if (waiting.current) return;
+      settle.current = (text) => pasted(e.key, text);
+      waiting.current = setTimeout(() => settle.current(''), 500); // nothing here to paste, or no text
+      return;
+    }
+    e.preventDefault();
+    if (waiting.current && !down) { if (MODIFIERS.includes(e.key)) later.current.push(e.key); return; }
     if (MODIFIERS.includes(e.key)) { if (!e.repeat) send('hold', e.key, down ? 1 : 0); } else if (down) send('key', e.key);
   };
   const paste = async () => {
@@ -151,12 +211,17 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
   return <div className="screen" ref={frame} data-testid="desk-screen">
     <div className="row bar"><strong>The desktop of {node} <small className="dim" data-testid="desk-rate">{rate}</small></strong><span className="tools">
       <button type="button" className="small" aria-pressed={heard} onClick={onHear}>{heard ? 'Sound off' : 'Sound on'}</button>
-      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (using) send('up'); else canvas.current.focus(); setUsing(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
+      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (!using) canvas.current.focus(); use(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
       {using && <button type="button" className="small" title="Types it there, up to 2000 characters" onClick={paste}>Type what I copied</button>}
+      <button type="button" className="small" disabled={!ready} title="What was copied last on that desktop, as text" onClick={() => send('fetch')}>Get what was copied there</button>
       <button type="button" className="small" onClick={() => { if (document.fullscreenElement) document.exitFullscreen(); else frame.current.requestFullscreen().then(() => navigator.keyboard?.lock?.()).catch(() => {}); }}>Full screen</button>
-      <button type="button" className="small" onClick={() => { if (using) send('up'); onClose(); }}>Close the view</button></span></div>
+      <button type="button" className="small" onClick={() => { if (using) use(false); onClose(); }}>Close the view</button></span></div>
     {state && <p role="status" className="warn">{state} {!state.startsWith('Connecting') && <button type="button" className="small" onClick={() => setRound(round + 1)}>Try again</button>}</p>}
-    <canvas ref={canvas} width="1280" height="800" tabIndex={0} role="img" aria-label={`Live picture of the desktop of ${node}${using ? '. Your mouse and keyboard work there' : ''}`} className={using ? 'using' : ''}
+    {copied && <p role="status" className="dim" data-testid="desk-copied">{copied.why ? `${node}: ${copied.why}.` : copied.here ? `Copied from ${node}: ${copied.text.length.toLocaleString()} characters. Paste them here with Ctrl+V.`
+      : <>Your browser did not let the page copy {copied.text.length.toLocaleString()} characters from {node} by itself. <button type="button" className="small primary" onClick={() => bring(copied.text)}>Copy them here</button></>}</p>}
+    {using && !copied && <p className="dim">Copy and paste work between both: Ctrl+C there, Ctrl+V here, and the other way round. Text only.</p>}
+    {/* contentEditable: Firefox gives the paste event for Shift+Insert only to something that text could go into */}
+    <canvas ref={canvas} width="1280" height="800" tabIndex={0} contentEditable={using} suppressContentEditableWarning role="img" aria-label={`Live picture of the desktop of ${node}${using ? '. Your mouse and keyboard work there' : ''}`} className={using ? 'using' : ''}
       onPointerMove={(e) => { if (using) move(e); }}
       onPointerDown={(e) => { if (!using) return; e.preventDefault(); canvas.current.focus(); canvas.current.setPointerCapture(e.pointerId); move(e); send('button', e.button + 1, 1); }}
       onPointerUp={(e) => { if (using) { move(e); send('button', e.button + 1, 0); } }}
