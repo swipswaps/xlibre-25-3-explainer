@@ -8,6 +8,7 @@
   control.py site        the same as start, but shows your page inside the project's public site
   control.py site speed  the same, after measuring what limits the live picture of each node
   control.py site tasks  the same, after showing the busiest programs of each node
+  control.py site messages    the same, after showing the newest errors and warnings of each node, word for word
   control.py url         print an address for the page that works once, within 2 minutes
 
 What it obeys, and what it refuses:
@@ -39,6 +40,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -46,6 +48,7 @@ import time
 import urllib.parse
 import urllib.request
 
+import history
 import host_probe
 import menu_entry
 import menus
@@ -73,7 +76,7 @@ class Refused(Exception):
 
 
 def version():
-    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
 
 
 def page():
@@ -299,46 +302,141 @@ class Look:
             n.clear()
 
 
+class Feed:
+    """What runs on one node and what is said there: one connection for all pages and for the history. It ends when nobody needs it."""
+
+    AGAIN = 20  # seconds until a node that was lost is asked again
+
+    def __init__(self, name, feeds):
+        self.name, self.feeds, self.readers, self.rows, self.whole, self.proc, self.reason = name, feeds, set(), {}, None, None, ""
+        self.wake = threading.Event()
+        threading.Thread(target=self.live, daemon=True).start()
+
+    def needed(self):
+        return bool(self.readers) or self.feeds.keep
+
+    def live(self):
+        while True:
+            try:
+                self.follow()
+                reason = self.why()
+            except (Refused, nodes.Problem, OSError) as exc:
+                reason = str(exc)
+            with self.feeds.lock:
+                self.rows, self.whole = {}, None
+                if not self.needed():
+                    self.feeds.all.pop(self.name, None)
+                    return
+                if reason != self.reason:  # once, not at every try
+                    self.feeds.history.tell(self.name, time.time(), "lost", "connection", 0, reason, level=4)
+                self.reason = reason
+                self.send(json.dumps({"node": self.name, "end": reason}).encode() + b"\n")
+            self.wake.wait(self.AGAIN)
+            self.wake.clear()
+            with self.feeds.lock:
+                if not self.needed():
+                    self.feeds.all.pop(self.name, None)
+                    return
+
+    def why(self):
+        code, said = self.proc.wait(), (DIR / f"tasks-{self.name}.err").read_text(errors="replace").strip()
+        return nodes.why(said)[1] if code == 255 else said[-300:] or "the connection to that node ended"
+
+    def follow(self):
+        far, since = self.feeds.far, str(self.feeds.history.since(self.name))
+        node = far.node(self.name) if self.name != "here" else None
+        argv, text = nodes.agent(node, far.list, "tasks", "watch", since) if node else ([sys.executable, str(HERE / "tasks.py"), "watch", since], b"")
+        DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(DIR / f"tasks-{self.name}.err", "wb") as err:
+            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env() if node else None)
+        with contextlib.suppress(OSError):
+            self.proc.stdin.write(text)
+            self.proc.stdin.flush()
+        for line in self.proc.stdout:
+            if not line.startswith(b"{"):
+                continue  # a greeting that the shell there prints
+            now = json.loads(line)
+            with self.feeds.lock:
+                if not self.needed():
+                    self.proc.terminate()
+                    continue
+                self.reason, self.whole = "", now["all"]
+                for pid in now["gone"]:
+                    self.rows.pop(pid, None)
+                self.rows.update({r["pid"]: r for r in now["new"]})
+                for r in now["set"]:
+                    self.rows[r["pid"]] = {**self.rows[r["pid"]], **r}
+                rows, said = dict(self.rows), now.pop("said", [])
+                self.send(json.dumps({"node": self.name, **now, "said": sum(m["level"] <= 4 for m in said)}, separators=(",", ":")).encode() + b"\n")
+            self.feeds.history.add(self.name, {**now, "said": said}, rows)
+
+    def send(self, line):
+        for reader in list(self.readers):
+            reader.put(line)
+
+    def join(self, reader):
+        """A page that comes later first gets everything as it is."""
+        self.readers.add(reader)
+        if self.whole:
+            reader.put(json.dumps({"node": self.name, "all": self.whole, "new": list(self.rows.values()), "set": [], "gone": []}).encode() + b"\n")
+        else:
+            self.wake.set()
+
+
+class Feeds:
+    def __init__(self, far):
+        self.far, self.all, self.lock, self.history = far, {}, threading.RLock(), history.History()
+        self.keep = self.history.setting("keep") == "yes"
+        threading.Thread(target=self.look, daemon=True).start()
+
+    def feed(self, name):
+        if name not in self.all:
+            self.all[name] = Feed(name, self)
+        return self.all[name]
+
+    def look(self):
+        """While everything is to be recorded, there is a connection to each of your nodes, also without a page."""
+        while True:
+            if self.keep:
+                with self.lock:
+                    for name in ["here", *(n["name"] for n in self.far.list if not n["here"])]:
+                        self.feed(name)
+            time.sleep(3)
+
+    def record(self, on):
+        self.history.setting("keep", "yes" if on else "no")
+        self.keep = on
+
+
 class Tasks:
     """What runs on several nodes, as one answer without an end: a browser opens only a few connections to one address."""
 
-    def __init__(self, names, far):
-        self.lines, self.procs, self.over = queue.Queue(maxsize=200), {}, False
-        DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def __init__(self, names, feeds):
         for name in names:
-            node = far.node(name) if name != "here" else None
-            argv, text = nodes.agent(node, far.list, "tasks", "watch") if node else ([sys.executable, str(HERE / "tasks.py"), "watch"], b"")
-            with open(DIR / f"tasks-{name}.err", "wb") as err:
-                proc = self.procs[name] = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env() if node else None)
-            threading.Thread(target=self.follow, args=(name, proc, text), daemon=True).start()
-
-    def follow(self, name, proc, text):
-        with contextlib.suppress(OSError):
-            proc.stdin.write(text)
-            proc.stdin.flush()
-        for line in proc.stdout:
-            if line.startswith(b"{"):  # not a greeting that the shell there prints
-                self.put(json.dumps({"node": name}).encode()[:-1] + b"," + line[1:])
-        proc.wait()
-        said = (DIR / f"tasks-{name}.err").read_text(errors="replace").strip()
-        self.put(json.dumps({"node": name, "end": nodes.why(said)[1] if proc.returncode == 255 else said[-300:] or "the connection to that node ended"}).encode() + b"\n")
+            if name != "here":
+                feeds.far.node(name)  # says so when there is none
+        self.lines, self.feeds, self.over = queue.Queue(maxsize=400), feeds, False
+        with feeds.lock:
+            for name in names:
+                feeds.feed(name).join(self)
 
     def put(self, line):
-        while not self.over:
-            with contextlib.suppress(queue.Full):
-                return self.lines.put(line, timeout=5)
+        try:
+            self.lines.put_nowait(line)
+        except queue.Full:
+            self.over = True  # this page is too slow. It asks again and then gets everything anew
 
     def pieces(self):
-        while True:
+        while not self.over:
             try:
                 yield self.lines.get(timeout=10)
             except queue.Empty:
                 yield b'{"idle":1}\n'  # so that a page that has gone is noticed
 
     def end(self):
-        self.over = True
-        for proc in self.procs.values():
-            proc.terminate()
+        with self.feeds.lock:
+            for feed in self.feeds.all.values():
+                feed.readers.discard(self)
 
 
 class Jobs:
@@ -408,6 +506,7 @@ class Control:
         self.news = News()
         self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
         self.far = Far(self.news)
+        self.feeds = Feeds(self.far)
         self.looks, self.opening = {}, threading.Lock()
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
@@ -446,10 +545,34 @@ class Control:
         if since:
             self.news.wait(since, 25)
         now = self.news.now()  # read first: a change during the next line is then sent again, not lost
-        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown()}
+        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown(), "recording": self.feeds.keep}
 
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
+
+    def past(self, words):
+        """What the history knows. WORDS are those of the address."""
+        def number(name, other):
+            try:
+                return float(words.get(name) or other)
+            except ValueError:
+                raise Refused("not a time or number") from None
+        names = [n for n in dict.fromkeys(words.get("nodes", "").split(",")) if n][:20]
+        end = number("end", time.time())
+        start, ask, store = min(number("start", end - 3600), end - 1), words.get("ask"), self.feeds.history
+        if not names:
+            raise Refused("no node was named")
+        if ask == "timeline":
+            return store.timeline(names, start, end)
+        if ask == "busiest":
+            return store.busiest(names, start, end)
+        if ask == "moment":
+            return store.moment(names, end)
+        if ask == "recent":
+            return {n: store.recent(n) for n in names}
+        if ask == "messages":
+            return store.messages(names, start, end, int(number("level", 4)), words.get("find", "")[:200], words.get("program", ""), words.get("run", ""), words.get("group") != "no", int(min(500, number("most", 100))))
+        raise Refused("unknown request")
 
     def look(self, name, by, op):
         """The desktop or the sound of a node, for the page that calls itself BY."""
@@ -468,6 +591,11 @@ class Control:
         act, size = str(want.get("do", "")), str(want.get("size", ""))
         if size and not SIZE.fullmatch(size):
             raise Refused("a size looks like 1100x700")
+        if act == "record":  # go on recording all nodes when no page is open
+            self.feeds.record(want.get("on") is True)
+            return self.news.tell()
+        if act == "forget":
+            return self.feeds.history.forget()
         if act == "task":  # end, pause or slow down processes, on any node
             items = want.get("items")
             if not isinstance(items, list) or not 0 < len(items) <= 500 or not all(isinstance(i, str) and re.fullmatch(r"\d{1,9}:\d{1,20}", i) for i in items):
@@ -476,12 +604,15 @@ class Control:
             if words[0] not in tasks.DONE:
                 raise Refused("unknown action")
             print(f"task manager: {words[0]} on {name}: {' '.join(items)[:300]}", flush=True)
-            if name != "here":
-                return nodes.ask(self.far.node(name), self.far.list, "tasks", "act", *words, seconds=20).strip()
+            told, level = "", 6
             try:
-                return tasks.act(words[0], words[1:])
-            except SystemExit as exc:
-                raise Refused(str(exc)) from None
+                told = nodes.ask(self.far.node(name), self.far.list, "tasks", "act", *words, seconds=20).strip() if name != "here" else tasks.act(words[0], words[1:])
+            except (SystemExit, Refused, nodes.Problem) as exc:
+                told, level = str(exc), 4
+                raise Refused(told) from None
+            finally:
+                self.feeds.history.tell(name, time.time(), "you", str(want.get("program", ""))[:80] or "you", int(items[0].split(":")[0]), f"you chose {words[0]}: {told}", level=level)
+            return told
         if act == "addnode":
             return nodes.add([str(want.get("spec", ""))])
         if act == "input":  # mouse and keyboard for a desktop that this page shows
@@ -671,8 +802,13 @@ def handler(control, key, port, origins):
             elif path == "/tasks":
                 names = urllib.parse.parse_qs(query).get("nodes", [""])[0].split(",")[:20]
                 try:
-                    self.stream(Tasks([n for n in dict.fromkeys(names) if n], control.far))
+                    self.stream(Tasks([n for n in dict.fromkeys(names) if n], control.feeds))
                 except (Refused, nodes.Problem, OSError) as exc:
+                    self.reply(400, {"error": str(exc)})
+            elif path == "/history":
+                try:
+                    self.reply(200, control.past({k: v[0] for k, v in urllib.parse.parse_qs(query).items()}))
+                except (Refused, sqlite3.Error) as exc:
                     self.reply(400, {"error": str(exc)})
             elif path in ("/menus", "/screen", "/sound"):
                 node, by = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by"))
@@ -861,7 +997,7 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"]):
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"]):
         if todo != "site":
             nodes.main([sys.argv[2]])
         start(site())

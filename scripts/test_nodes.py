@@ -81,6 +81,60 @@ def gpu_tests(work):
     same("not one jump, not too soon, not shrinking", [gpu_use.growth(r) for r in ([(s, 100 if s < 50 else 300) for s in range(0, 121, 2)], steady[:20], [(s, 300 - s) for s, _ in steady])], [None] * 3)
 
 
+def history_tests(work):
+    """Messages as journalctl gives them, and a history of made-up moments."""
+    import history
+    import messages
+
+    def line(n, text, level="4", **more):
+        return json.dumps({"__CURSOR": f"c{n}", "__REALTIME_TIMESTAMP": str((1000 + n) * 1000000), "PRIORITY": level, "SYSLOG_IDENTIFIER": "disk", "_PID": "7", "MESSAGE": text, **more}).encode()
+    odd = 'said "\u00fc" <b>\n  second line'
+    said = messages.Said.read(messages.Said.__new__(messages.Said), [line(1, odd), line(2, [104, 105, 255]), b"{cut", b"-- No entries --", b"Hint: You are", b"   not seeing all"])
+    same("word for word", [m["text"] for m in said], [odd, "hi\ufffd", "Hint: You are\nnot seeing all"])
+    same("a long one says that it is cut", messages.cut("x" * 5000)[-28:], "[cut here: 1000 more letters]"[-28:])
+    same("alike", messages.alike("unit a.service: restart 512, pid 0x7f, id deadbeef01") == messages.alike("unit a.service: restart 9, pid 0x1, id 0123456789"), True)
+    twice = messages.together([messages.from_journal(line(n, "again")) for n in (3, 5)])
+    same("the same words are one row", (len(twice), twice[0]["times"], twice[0]["at"], twice[0]["last"]), (1, 2, 1003.0, 1005.0))
+    log = work / "some.log"
+    log.write_text("old\n")
+    file = messages.File(log)
+    with open(log, "a") as f:
+        f.write("(xfwm4:41): Gtk-WARNING **: no theme\nit failed\nhalf")
+    same("a program's file", [(m["who"], m["pid"], m["level"], m["text"]) for m in file.news()], [("xfwm4", 41, 3 if messages.BAD.search("no theme") else 4, "(xfwm4:41): Gtk-WARNING **: no theme"), ("some", 0, 3, "it failed")])
+    log.write_text("new\n")
+    same("a file that begins again", [m["text"] for m in file.news()], ["new"])
+
+    store = history.History(work / "history.db")
+    whole = {"cpu": 50, "cores": 4, "load": 1, "used": 2000, "total": 8000, "swap": 0, "gpu": {"busy": None, "awake": None}}
+
+    def rows(cpu, mem=100):
+        return {7: {"pid": 7, "start": 70, "group": 7, "name": "disk", "command": "disk -v", "user": "me", "cpu": cpu, "mem": mem, "gpu": -1}, 8: {"pid": 8, "start": 71, "group": 7, "name": "part", "command": "", "user": "me", "cpu": 10, "mem": 0, "gpu": 0}}
+    later = {**rows(20), 9: {"pid": 9, "start": 90, "group": 9, "name": "late", "command": "late --x", "user": "me", "cpu": 0, "mem": 1, "gpu": 0}}
+    restart = [messages.from_journal(line(n, f"restart {n}", "3")) for n in (10, 11, 12)]
+    for at, now, more in ((1000, rows(20), {"said": twice}), (1002, rows(40), {"said": twice}), (1010, rows(20), {}), (1012, later, {"said": restart}), (1024, later, {}), (1030, rows(20), {})):
+        store.add("attic", {"all": whole, **more}, now, now=at)
+    got = store.messages(["attic"], 0, 2000)["rows"]
+    same("alike in one row, the newest shown, nothing twice", [(r["text"], r["times"], r["program"], r["last"]) for r in got], [("restart 12", 3, "disk", 1012.0), ("again", 2, "disk", 1005.0)])
+    same("or each by itself", len(store.messages(["attic"], 0, 2000, group=False)["rows"]), 4)
+    same("found by words, never as SQL", [len(store.messages(["attic"], 0, 2000, find=f)["rows"]) for f in ("RESTART disk", "' OR 1=1 --", "%")], [1, 0, 0])
+    same("starts and ends", [r["text"] for r in store.messages(["attic"], 0, 2000, level=6, find="late")["rows"]], ["late ended", "late started: late --x"])
+    then = store.moment(["attic"], 1003)[0]
+    same("a moment, with its unknown card", (then["at"], then["gpu"], [(p["name"], p["cpu"], p["mem"], p["gpu"], p["parts"]) for p in then["programs"]]), (1000, None, [("disk", 30.0, 100, None, 2)]))
+    same("nothing where nothing was recorded", store.moment(["attic"], 1500), [])
+    line2 = store.timeline(["attic"], 1000, 1100)
+    same("parts of the time", ([h[0] for h in line2["nodes"]["attic"]["health"]], line2["nodes"]["attic"]["said"][:2]), ([0, 1, 2, 3], [[0, 0, 2, 0], [1, 3, 0, 1]]))
+    same("the busiest", [(r["name"], r["peak"]) for r in store.busiest(["attic"], 1000, 1100)], [("disk", 40.0)])
+    same("from where to go on", store.since("attic"), 1012)
+    same("errors belong to the one that said them", [(r["run"], r["bad"], r["odd"]) for r in store.recent("attic", 1100)], [("7:70", 3, 2)])
+    store.add("attic", {"all": {**whole, "begun": 2000, "hertz": 100}, "said": [{**messages.from_journal(line(900, "of an earlier process")), "last": 1900.0}]}, rows(1), now=2010)
+    same("not to a later one with its number", store.messages(["attic"], 1800, 2100)["rows"][0]["program"], "")
+    with store.db:
+        store.db.execute("DELETE FROM health WHERE at > 2000")
+        store.db.execute("DELETE FROM message WHERE last > 1800")
+        store.tidy(1020 + history.KEEP)
+    same("old ones go", (len(store.ask("SELECT at FROM health")), len(store.messages(["attic"], 0, 2000, level=7, group=False)["rows"])), (2, 1))
+
+
 def task_tests(nodes, far, every):
     import tasks
     same("odd names in stat", tasks.title("python3", ["python3", "/x/a b.py", "-v"]), "a b.py (python3)")
@@ -241,6 +295,14 @@ def main(folder):
     except OSError:
         pass  # this computer has no libvpx, so there are single pictures only
     gpu_tests(work)
+    card = work / "drm"
+    for name, driver in (("card0", "simple-framebuffer"), ("card1", "amdgpu")):
+        (card / "drivers" / driver).mkdir(parents=True)
+        (card / name / "device").mkdir(parents=True)
+        (card / name / "device/driver").symlink_to(card / "drivers" / driver)
+    import gpu_use
+    same("a card with a real driver comes first", gpu_use.Card(str(card)).now()["driver"], "amdgpu")
+    history_tests(work)
     task_tests(nodes, far, every)
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)

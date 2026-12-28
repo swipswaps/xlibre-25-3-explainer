@@ -56,6 +56,7 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node text NAME COMMAND           prints what it says
   scripts/xlab.sh node copy FROM:PATH TO:FOLDER    copies a file or folder
   scripts/xlab.sh node tasks [NAME]                its busiest programs
+  scripts/xlab.sh node messages [NAME] [COUNT]     its errors and warnings
   scripts/xlab.sh node task NAME end PID           or force, pause, continue,
                                                    slower, normal
   scripts/xlab.sh node speed [NAME]                what limits the live picture
@@ -261,6 +262,8 @@ OTHER SCRIPTS
   scripts/xlab.sh             use 25.3.0 with your own programs
   scripts/control.py          the helper behind the page's buttons
   scripts/nodes.py            your other computers, through ssh
+  scripts/messages.py         what a computer and its programs say, word for word
+  scripts/history.py          the memory of the task manager: data/history.db
   scripts/tasks.py            what runs on a computer, and ending or pausing it
   scripts/gpu_use.py          the graphics card for each process; from
                               gputaskman by Scott Hanselman, MIT license

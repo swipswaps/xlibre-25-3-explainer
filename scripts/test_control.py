@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -26,7 +27,7 @@ def main(folder):
     entries = entries_of(work)
     entries.mkdir(parents=True)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
-    env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"),
+    env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
            "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work)}
     card, last = work / "xlab/control.json", work / "xlab/control.last"
 
@@ -89,7 +90,18 @@ def check(me, card, work):
         item = f"{child.pid}:{rows[child.pid]['start']}"
         same("the public page cannot end it", call("/do", {"do": "task", "node": "here", "action": "end", "items": [item]}, Origin="https://swipswaps.github.io")[0], 403)
         same("no words where numbers belong", do(do="task", node="here", action="end", items=["1;x"])[0], 400)
-        same("it ends", (do(do="task", node="here", action="end", items=[item])[1].get("said"), child.wait(5)), ("sleep: ended", -15))
+        same("it ends", (do(do="task", node="here", action="end", program="sleep", items=[item])[1].get("said"), child.wait(5)), ("sleep: ended", -15))
+    def past(ask, **more):
+        return call(f"/history?ask={ask}&nodes=here&" + urllib.parse.urlencode(more))
+    line = past("timeline")[1]["nodes"]["here"]
+    same("what was seen is in the history", (len(line["health"]), 0 <= line["health"][0][1] <= 100), (1, True))
+    same("and what you did", [(r["program"], r["text"]) for r in past("messages", level=6, find="you chose")[1]["rows"]], [("sleep", "you chose end: sleep: ended")])
+    same("what ran at that moment", past("moment")[1][0]["node"], "here")
+    same("only questions that it knows", [past("nothing")[0], past("messages", level="x")[0], call("/history?ask=timeline")[0]], [400] * 3)
+    same("the history needs the key", (call("/history?ask=timeline&nodes=here", Authorization="")[0], call("/history?ask=timeline&nodes=here", Origin="https://swipswaps.github.io")[0]), (403, 403))
+    same("only you can read its file", oct((work / "history.db").stat().st_mode & 0o777), "0o600")
+    same("recording can go on without a page", (do(do="record", on=True)[0], call("/state")[1]["recording"], do(do="record", on=False)[0], call("/state")[1]["recording"]), (200, True, 200, False))
+    same("and be forgotten", (do(do="forget")[0], past("messages", level=7, find="you chose")[1]["rows"]), (200, []))
     same("the list of processes needs the key", call("/tasks?nodes=here", Authorization="")[0], 403)
 
     same("your settings are listed", [s["name"] for s in call("/menus")[1]["settings"]], ["My setting"])

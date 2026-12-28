@@ -168,6 +168,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/xlab\.sh run try kate notes\.txt$/);
 
   const asked: object[] = [];
+  const asks: Record<string, string>[] = []; // what the page wanted from the history
   let on = true;
   let picture = Buffer.alloc(0);
   const endless = http.createServer((q, s) => {
@@ -197,6 +198,19 @@ test('local: the control desk asks its helper, and copies commands without one',
     }
     if (['/screen', '/sound', '/tasks'].includes(url.pathname)) { // answers without an end need a real server
       await r.continue({ url: `http://127.0.0.1:${(endless.address() as AddressInfo).port}${url.pathname}` });
+      return;
+    }
+    if (url.pathname === '/history') { // what was recorded, made up
+      const said = { id: 1, node: 'attic', at: Date.now() / 1000 - 300, last: Date.now() / 1000 - 60, level: 3, guess: 0, source: 'journal', who: 'kate', unit: 'app.scope', pid: 7, program: 'kate', run: '7:70', text: 'it <b>broke</b>:\n  code 7', times: 4, speakers: 1 };
+      const end = Number(url.searchParams.get('end')) || Date.now() / 1000;
+      asks.push(Object.fromEntries(url.searchParams));
+      await answer({
+        recent: { attic: [{ run: '7:70', bad: 4, odd: 0 }], here: [] },
+        messages: { rows: [said], more: false },
+        busiest: [{ node: 'attic', name: 'kate', command: 'kate -b', runs: 1, cpu: 53, peak: 90, mem: 180 }],
+        moment: [{ node: 'attic', at: end, cpu: 70, cores: 4, used: 3000, programs: [{ pid: 7, start: 70, name: 'kate', command: 'kate -b', user: 'me', cpu: 80, mem: 200, gpu: null, parts: 2 }], marks: [] }],
+        timeline: { start: end - 3600, end, step: 15, first: end - 600, last: end, size: 5000000, trouble: '', nodes: { attic: { health: [[200, 50, 90, 40, null], [201, 60, 60, 41, null], [239, 10, 10, 41, null]], said: [[236, 4, 1, 9]] }, here: { health: [], said: [] } } },
+      }[url.searchParams.get('ask')!]!);
       return;
     }
     if (url.searchParams.get('node')) { await answer({ programs: [{ name: 'Far program', command: 'farp', icon: '' }], settings: [] }); return; }
@@ -299,7 +313,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.keyboard.press('Delete');
   await page.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(page.getByTestId('task-said')).toHaveText('attic: done');
-  expect(asked.at(-1)).toEqual({ do: 'task', node: 'attic', action: 'end', items: ['7:70'] });
+  expect(asked.at(-1)).toEqual({ do: 'task', node: 'attic', action: 'end', program: 'kate', items: ['7:70'] });
   // Its window, another node for it, several at once, and a comparison.
   await manager.getByRole('button', { name: 'Close window' }).click();
   await expect(page.getByTestId('task-said')).toContainText('Asked “far notes” to close');
@@ -311,9 +325,35 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(page.getByTestId('task-picks')).toContainText('2 chosen on 2 nodes');
   await page.getByTestId('task-picks').getByRole('button', { name: 'Pause' }).click();
   await expect(page.getByTestId('task-said')).toContainText('attic: done');
-  expect(asked.slice(-2)).toEqual(expect.arrayContaining([{ do: 'task', node: 'attic', action: 'pause', items: ['7:70', '8:70'] }, { do: 'task', node: 'here', action: 'pause', items: ['9:90'] }]));
+  expect(asked.slice(-2)).toEqual(expect.arrayContaining([{ do: 'task', node: 'attic', action: 'pause', program: 'kate', items: ['7:70', '8:70'] }, { do: 'task', node: 'here', action: 'pause', program: 'gone soon', items: ['9:90'] }]));
   await manager.getByRole('button', { name: 'Compare from now' }).click();
   await expect(page.getByTestId('task-compared')).toContainText('0 new programs, 0 ended, 0 changed');
+  await manager.getByRole('button', { name: 'Stop comparing' }).click();
+  // What was said, word for word, never as HTML; in the row of its program, and in the history.
+  await expect(manager.locator('tbody tr').first()).toContainText('✖ 4');
+  await expect(manager.getByTestId('messages').locator('pre')).toHaveText('it <b>broke</b>:\n  code 7');
+  await manager.getByRole('button', { name: 'History and messages' }).click();
+  await expect(manager.getByTestId('time-node')).toHaveCount(2);
+  await expect(manager.getByTestId('time-node').filter({ hasText: 'home' })).toContainText('nothing recorded in this time yet');
+  await expect(manager.getByTestId('messages')).toContainText('✖ error attic: kate[7], app.scope');
+  await expect(manager.getByTestId('messages')).toContainText('× 4 since');
+  const line = (await manager.locator('svg.time').boundingBox())!;
+  await page.mouse.move(line.x + line.width * 0.5, line.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(line.x + line.width * 0.9, line.y + 50, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => { const last = asks.filter((a) => a.ask === 'messages' && a.end).at(-1); return last ? Math.round((Number(last.end) - Number(last.start)) / 60) : 0; }).toBeGreaterThan(20);
+  await manager.getByRole('button', { name: 'The whole time again' }).click();
+  await page.mouse.click(line.x + line.width * 0.8, line.y + 50);
+  await manager.getByRole('button', { name: 'See that moment in 3D' }).click();
+  // Without WebGL the page says so; the moment is asked for either way.
+  await expect(manager.locator('.city, .warn').first()).toBeVisible();
+  await expect.poll(() => asks.at(-1)!.ask).toBe('moment');
+  await manager.getByRole('button', { name: 'Back to now' }).click();
+  await expect(manager.getByTestId('replay')).toContainText('Now');
+  await manager.getByRole('button', { name: 'History and messages' }).click();
+  await manager.getByRole('button', { name: 'Record all the time' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'record', on: true });
   await manager.getByRole('button', { name: 'Close it' }).click();
   // Another tab gets a newer key, as after an update: this one takes it over, and goes on when the old one is refused.
   const second = await page.context().newPage();

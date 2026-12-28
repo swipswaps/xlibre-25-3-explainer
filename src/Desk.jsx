@@ -243,7 +243,7 @@ export default function Desk({ probe }) {
       {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} heard={heard === seen} onHear={() => setHeard(heard === seen ? '' : seen)} onClose={() => { setSeen(''); setHeard(''); }} />}
       {live && heard && <><Sound key={heard} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
 
-      {live && tasks && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} onClose={() => setTasks(false)} />}
+      {live && tasks && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} onClose={() => setTasks(false)} />}
 
       <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
         {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>

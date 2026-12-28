@@ -29,7 +29,7 @@ Then run `scripts/xlab.sh control`. It opens the page with a control desk that w
   `/` goes to the box, the arrow keys choose.
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
-- **Task manager.** What runs on any node or on all of them, with buttons to end, pause or slow it.
+- **Task manager.** What runs on any node or on all of them, with buttons to end, pause or slow it; as a table, in 3D, and over time with every error word for word.
 - **Nodes.** Your other computers, behind the same buttons, with their desktops and sound. See [below](#your-other-computers).
 
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
@@ -102,6 +102,18 @@ which is the gentle way, because the program can ask you to save; and open the s
 end, or take more memory from that moment. **grows** marks a program that takes more memory all the time for at least a minute, not in one jump. A click on a column sorts; the box finds a name, user, number or part of a command. In a terminal: `scripts/xlab.sh node tasks attic`,
 and `scripts/xlab.sh node task attic end 1234`, with `here` for this computer. `scripts/xlab.sh node tasks` without a name shows the six busiest programs of every node.
 
+The same in pictures, from a history that your computer records in an SQLite file:
+
+- **3D** ([three.js][threejs]): each node is a square, each program a tower. Its ground is its memory ([treemap][s-tree]), its height the work of the processors. Red with ✖ had errors in the last
+  10 minutes, yellow with ⚠ warnings. Choose a tower to read what it said and to control it. The slider goes back in time, and **Play** shows the chosen time in half a minute.
+- **History and messages** ([d3][d3js]): processors, memory and messages of all nodes on one time line. Drag over a time to see what used the processors then and what was said; click a moment for
+  "All messages around it". Under each message: copy it, see what else happened then, or go to its program with its buttons.
+- **Word for word.** Messages come from the [journal][s-journal] of each node (the system, services, and programs of your desktop), `~/.xsession-errors`, and the errors and warnings of the X server's log.
+  Alike ones that differ only in numbers are one row with a count; a tick shows each by itself. Files have no levels, so there the level is guessed and says so.
+- **Record all the time** goes on when no page is open. Otherwise processors and memory are recorded while the task manager is open; errors and warnings of the last 24 hours come from the journals in any case.
+
+In a terminal: `scripts/xlab.sh node messages` for the newest errors and warnings of every node, `scripts/xlab.sh node messages attic 50` for more of one.
+
 "Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
@@ -116,7 +128,8 @@ and `scripts/xlab.sh node task attic end 1234`, with `here` for this computer. `
 - Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them.
 - A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
 - In a window that opens on another node, pictures are drawn without a graphics card, so video is slow. "See its desktop" is better for video.
-- The task manager has the rights of your login there. Processes of others are shown, but only their owner or an administrator can end them.
+- **Messages can hold private things**: names, addresses, parts of commands. They stay in `data/history.db` on your computer, which only you can read and git ignores, for at most 7 days. "Delete the history" empties it.
+- The task manager has the rights of your login there. That holds for messages as well: on Fedora, administrators (group `wheel`) may read those of the whole system, others only their own. Processes of others are shown, but only their owner or an administrator can end them.
 - It works only while you look at it. A number that another process has got meanwhile is never hit, because each one is held by its handle ([pidfd][s-pidfd]).
 - A `?` for the graphics card means unknown, not 0. Intel cards before generation 8 (Ivy Bridge, Haswell) do not say it for each process; for those only the whole card is shown.
 - Whoever controls the desk can start programs on every node that you have signed in to.
@@ -125,7 +138,7 @@ The ideas come from [Detour][detour], an ssh client: one list of nodes, jump hos
 and from [Haven][haven], an Android app: a node's desktop and files inside the app that lists the nodes, and terminals that
 survive a dropped connection. No code was taken from either, because their license, the AGPL, would then apply to this whole project.
 The task manager follows [gputaskman][gputaskman] by Scott Hanselman. Its license, MIT, allows using its code, so how `scripts/gpu_use.py` reads the
-graphics card for each process, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
+graphics card for each process, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`, and the history the rules of its `record`: one whole record in each interval, a late one is not made up for, unknown is not 0. It reads no messages and draws no 3D; those parts are of this project. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
 
 ### Who may press the buttons
 
@@ -153,6 +166,10 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
 | "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
 | the task manager shows `?` for the graphics card | the driver does not say it for each process, or the process is not yours | nothing is wrong; the line of the node shows the whole card where the driver tells it |
+| the history shows gaps | nothing was recorded then: the page was closed, or the node could not be reached | "Record all the time" |
+| "You are currently not seeing messages from other users and the system" | your login there may not read the whole journal | on that node: `sudo usermod -aG systemd-journal $USER`, then log in again |
+| "This browser shows no 3D here" | WebGL is off or not available | the table and the history show the same |
+| "has no driver: the processors draw" | that node's graphics card runs without its own driver | on that node: `lspci -k` shows the card and its drivers, `scripts/xlab.sh node messages NAME` what the kernel said |
 | "may only get out of the way" | Linux lets everybody lower a priority, but not raise it again | start the program again, or as administrator: `sudo renice 0 PID` |
 | "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
 | "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
@@ -257,9 +274,10 @@ As of 2026-12-27.
 | 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
 | 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
 | 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gave the same numbers here, so it looked like the cause. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
-| 28 Dec, 00:00 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
+| 27 Dec, 23:08 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
 | 27 Dec, 23:39 (UTC) | A test that failed on one computer only | It read files in the order in which the disk names them, and that order differs. The check stopped the update before anything was published. Now the test tries both orders |
-| 28 Dec, 01:00 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
+| 27 Dec, 23:57 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
+| 28 Dec, after 00:00 (UTC) | History, messages and pictures | The table said that `systemd` was busy on ws24, but not why. The reason is in the messages, so they are now beside the numbers, on one time line. The first version gave an error to every program of the same name; now it belongs to the one process that said it |
 
 Five rules came out of the mistakes on the way:
 
@@ -339,6 +357,9 @@ What this project relies on, in the words of those who made it. Each quote was c
 | a changed key stops everything | [ssh_config manual][s-ssh], OpenSSH | "refuses to connect to hosts whose host key has changed" |
 | terminals that survive | [tmux manual][s-tmux] | "may be detached from a screen and continue running in the background" |
 | Wayland asks the person first | [ScreenCast portal][s-portal] | "presenting a dialog letting the user do the selection" |
+| what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
+| reading while recording | [Write-Ahead Logging][s-wal], SQLite | "readers do not block writers and a writer does not block readers" |
+| the ground of the towers | [Treemap][s-tree], d3 | "recursively subdivides area into rectangles according to each node’s associated value" |
 | unreliable tests | [Romano and others, 2021][flaky], *An Empirical Analysis of UI-based Flaky Tests* | "We analyze 235 flaky UI test samples found in 62 projects" |
 
 Books for the background, not quoted here. The numbers were looked up in Open Library:
@@ -368,6 +389,11 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt
+[threejs]: https://threejs.org/docs/
+[d3js]: https://d3js.org/d3-scale/time
+[s-tree]: https://d3js.org/d3-hierarchy/treemap
+[s-journal]: https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html
+[s-wal]: https://www.sqlite.org/wal.html
 [gputaskman]: https://github.com/shanselman/gputaskman
 [s-pidfd]: https://man7.org/linux/man-pages/man2/pidfd_open.2.html
 [s-shm]: https://www.x.org/releases/current/doc/xextproto/shm.html

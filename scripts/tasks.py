@@ -2,7 +2,8 @@
 """What runs on a computer, and what you can do with it. node_agent.py runs this on another node through ssh; nothing is
 installed there and nothing listens. It has exactly the rights of your login: processes of others can be seen, not touched.
 
-  watch                       one JSON line every 2 s: the first with everything, then only what changed
+  watch [SINCE]               one JSON line every 2 s: the first with everything, then only what changed. "said" holds the
+                              messages since then (seconds since 1970): messages.py
   show [COUNT]                the busiest programs as a table, once
   act ACTION PID[:START] ...  end, force, pause, continue, slower or normal
 
@@ -21,6 +22,7 @@ import threading
 import time
 
 import gpu_use
+import messages
 
 EVERY = 2
 NOISE, PAST = 16, 150  # MB that come and go in every program; how many moments are remembered to see it grow
@@ -87,7 +89,7 @@ class Table:
             uid = os.stat(f"{self.proc}/{pid}").st_uid
         except OSError:
             return None
-        self.fixed[pid] = {"pid": pid, "start": start, "comm": comm, "name": title(comm, words if words[0] else []), "command": " ".join(words)[:400],
+        self.fixed[pid] = {"pid": pid, "start": start, "comm": comm, "name": "this task manager" if pid == os.getpid() else title(comm, words if words[0] else []), "command": " ".join(words)[:400],
                            "program": "" if comm.startswith(RUNNERS) else os.path.basename(words[0].split(" ")[0]), "user": self.user(uid),
                            "mine": uid == os.getuid() or os.getuid() == 0, "needed": comm in NEEDED or pid in self.above}
         return self.fixed[pid]
@@ -150,6 +152,7 @@ class Table:
         """The computer as a whole."""
         with open(self.proc + "/stat") as f:
             ticks = list(map(int, f.readline().split()[1:9]))
+            begun = next((int(line.split()[1]) for line in f if line.startswith("btime ")), 0)
         old, self.whole = self.whole, ticks
         passed = sum(ticks) - sum(old) if old else 0
         cpu = 100 * (1 - (ticks[3] + ticks[4] - old[3] - old[4]) / passed) if passed > 0 else 0
@@ -158,7 +161,7 @@ class Table:
             for line in f:
                 key, _, value = line.partition(":")
                 memory[key] = int(value.split()[0]) >> 10
-        return {"cpu": round(max(0, cpu)), "cores": os.cpu_count(), "load": round(os.getloadavg()[0], 1), "used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"],
+        return {"begun": begun, "hertz": HERTZ, "cpu": round(max(0, cpu)), "cores": os.cpu_count(), "load": round(os.getloadavg()[0], 1), "used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"],
                 "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": self.card.now()}
 
 
@@ -170,20 +173,25 @@ def news(old, rows):
     return {"new": fresh, "set": changed, "gone": [p for p in old if p not in rows]}
 
 
-def watch():
+def watch(since=0):
+    def leave(*_):
+        said.end()
+        os._exit(0)
+
     def ended():
         while sys.stdin.buffer.read(4096):  # the connection is gone when this ends
             pass
-        os._exit(0)
+        leave()
+    table, old, said = Table(), {}, messages.Said(since)
+    signal.signal(signal.SIGTERM, leave)
     threading.Thread(target=ended, daemon=True).start()
-    table, old = Table(), {}
     table.all()
     table.read()  # load is a difference between two moments
     time.sleep(0.5)
     while True:
         begun = time.monotonic()
         rows = table.read()
-        print(json.dumps({"all": table.all(), **news(old, rows)}, separators=(",", ":")), flush=True)
+        print(json.dumps({"all": table.all(), **news(old, rows), "said": said.news()}, separators=(",", ":")), flush=True)
         old = rows
         took = time.monotonic() - begun
         time.sleep(max(EVERY - took, took * 9))  # at most a tenth of one processor
@@ -260,14 +268,16 @@ def show(count=25):
     card = whole["gpu"] or {"driver": "none that can be read"}
     print(f"processors {whole['cpu']} % of {whole['cores']}, load {whole['load']}, memory {whole['used']} of {whole['total']} MB, graphics card "
           + ", ".join([card["driver"], *(f"{word} {card[k]} {unit}" for k, word, unit in (("busy", "busy", "%"), ("awake", "awake", "%"), ("mhz", "at", "MHz")) if card.get(k) is not None)]))
+    if card.get("plain"):
+        print("    that is no driver for the graphics card: the processor draws everything itself")
     print(f"{'PID':>8} {'CPU %':>7} {'MB':>7} {'GPU %':>6} {'parts':>5}  {'user':<10} program")
     for pid, g in sorted(groups.items(), key=lambda i: (-i[1]["cpu"], -i[1]["mem"]))[:count]:
         print(f"{pid:>8} {g['cpu']:>7.1f} {g['mem']:>7} {'?' if g['gpu'] < 0 else round(g['gpu']):>6} {g['n']:>5}  {rows[pid]['user']:<10} {rows[pid]['name']}")
 
 
 def main(words):
-    if words == ["watch"]:
-        watch()
+    if words[:1] == ["watch"] and all(w.isdigit() for w in words[1:]):
+        watch(*map(int, words[1:2]))
     elif words[:1] == ["show"] and all(w.isdigit() for w in words[1:]):
         show(*map(int, words[1:2]))
     elif words[:1] == ["act"] and len(words) > 2:

@@ -11,6 +11,7 @@ Operations, chosen by nodes.py:
   speed                  how quickly that desktop can be read, packed and sent: screen.py
   listen                 send what its speakers play: screen.py
   tasks WORDS            what runs there, and ending, pausing or slowing it: tasks.py
+  messages COUNT         the newest errors and warnings there, word for word: messages.py
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
@@ -29,6 +30,7 @@ import time
 
 import menus
 import screen as screens
+import messages
 import tasks
 import windows
 
@@ -267,6 +269,8 @@ def main(op, rest):
         screens.serve() if op == "view" else screens.speed()
     elif op == "tasks" and rest:
         tasks.main(rest)
+    elif op == "messages" and len(rest) == 1:
+        messages.show(int(rest[0]))
     elif op == "listen" and not rest:
         env = desktop() or {}
         os.environ["XDG_RUNTIME_DIR"] = env.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"

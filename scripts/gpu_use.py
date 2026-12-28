@@ -36,6 +36,9 @@ import statistics
 import time
 
 UNITS = {"": 1, "b": 1, "kb": 1000, "kib": 1024, "mb": 1000**2, "mib": 1024**2, "gb": 1000**3, "gib": 1024**3}
+# These only pass on the picture that the firmware set up at the start; the processor draws everything itself.
+# (general knowledge -- not retrieved)
+PLAIN = {"simple-framebuffer", "simpledrm", "efi-framebuffer", "vesa-framebuffer", "efidrm", "vesadrm"}
 BUDGET = 0.05  # seconds for listing the open files of processes each time; the rest has its turn next time
 
 
@@ -200,8 +203,13 @@ class Card:
     """The first graphics card as a whole, as far as its driver tells everybody."""
 
     def __init__(self, root="/sys/class/drm"):
-        self.path = next((p for p in sorted(glob.glob(root + "/card[0-9]*")) if re.search(r"card\d+$", p) and os.path.exists(p + "/device")), "")
+        found = [(self.driver(p) in PLAIN, p) for p in glob.glob(root + "/card[0-9]*") if re.search(r"card\d+$", p) and os.path.exists(p + "/device")]
+        self.path = min(found, default=(True, ""))[1]  # one with a real driver comes first
         self.before = None
+
+    @staticmethod
+    def driver(path):
+        return os.path.basename(os.path.realpath(path + "/device/driver"))
 
     def now(self):
         if not self.path:
@@ -215,6 +223,6 @@ class Card:
             if self.before and when > self.before[1]:
                 awake = round(max(0, min(100, 100 - 100 * (asleep - self.before[0]) / (when - self.before[1]))))
             self.before = asleep, when
-        driver = os.path.basename(os.path.realpath(self.path + "/device/driver"))
-        return {"driver": driver, "busy": busy, "awake": awake, "mhz": clock}
+        driver = self.driver(self.path)
+        return {"driver": driver, "plain": driver in PLAIN, "busy": busy, "awake": awake, "mhz": clock}
 # END gpu_use.py

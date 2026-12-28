@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""The memory of the task manager: what ran on each node, how busy it was, and what was said there. One SQLite file on this
+computer, data/history.db, that only you can read. Git ignores it, and it is never sent anywhere: messages can hold names,
+addresses or parts of commands. After 7 days, or when it is too large, the oldest goes.
+
+As in gputaskman's record: one whole record in each interval, a late one is not made up for, and unknown is empty, not 0.
+Ref: https://github.com/shanselman/gputaskman (src/gputaskman/record.py) and https://www.sqlite.org/wal.html
+"""
+import collections
+import contextlib
+import os
+import pathlib
+import sqlite3
+import threading
+import time
+
+import messages
+
+FILE = pathlib.Path(os.environ.get("XLAB_HISTORY") or pathlib.Path(__file__).resolve().parent.parent / "data/history.db")
+EVERY, KEEP, LARGEST = 10, 7 * 86400, 300 << 20  # seconds between two records; seconds; bytes
+SETTLED = 10  # seconds a program must live before its start and end are worth a line
+TABLES = """
+CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS health(node TEXT, at INTEGER, cpu REAL, peak REAL, mem REAL, used INTEGER, total INTEGER, swap INTEGER, load REAL, cores INTEGER, gpu REAL, PRIMARY KEY(node, at)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS program(id INTEGER PRIMARY KEY, node TEXT, pid INTEGER, start INTEGER, name TEXT, command TEXT, user TEXT, UNIQUE(node, pid, start, name));
+CREATE TABLE IF NOT EXISTS sample(node TEXT, at INTEGER, program INTEGER, cpu REAL, mem INTEGER, gpu REAL, parts INTEGER, PRIMARY KEY(node, at, program)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS message(id INTEGER PRIMARY KEY, node TEXT, key TEXT, at REAL, last REAL, times INTEGER, level INTEGER, guess INTEGER, source TEXT, who TEXT, unit TEXT, pid INTEGER, program TEXT, run TEXT, text TEXT, alike TEXT, UNIQUE(node, key));
+CREATE INDEX IF NOT EXISTS message_time ON message(last);
+"""
+
+
+class History:
+    def __init__(self, file=FILE):
+        self.file, self.lock, self.nodes, self.ids, self.trouble, self.tidied = pathlib.Path(file), threading.RLock(), {}, {}, "", 0.0
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(self.file, os.O_CREAT | os.O_RDWR, 0o600))  # SQLite gives its other files the same rights
+        os.chmod(self.file, 0o600)
+        self.db = sqlite3.connect(self.file, check_same_thread=False, timeout=10)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.executescript(TABLES)
+        # Another connection for questions: a long one then does not hold up what is being recorded.
+        self.reader, self.asking = sqlite3.connect(self.file, check_same_thread=False, timeout=10), threading.Lock()
+        self.reader.row_factory = sqlite3.Row
+
+    def ask(self, text, *values):
+        with self.asking:
+            return [dict(r) for r in self.reader.execute(text, values)]
+
+    def setting(self, name, value=None):
+        with self.lock, self.db:
+            if value is not None:
+                self.db.execute("INSERT OR REPLACE INTO setting VALUES (?, ?)", (name, value))
+            row = self.db.execute("SELECT value FROM setting WHERE name = ?", (name,)).fetchone()
+        return row[0] if row else ""
+
+    def since(self, node):
+        """From when on messages of this node are missing here."""
+        row = self.ask("SELECT max(last) AS last FROM message WHERE node = ? AND source = 'journal'", node)[0]
+        return int(row["last"] or 0)
+
+    # ---- writing
+
+    def add(self, node, news, rows, now=None):
+        """One line of tasks.py, and all processes of that node after it."""
+        now = now or time.time()
+        try:
+            with self.lock, self.db:
+                self.write(node, news, rows, now)
+            self.trouble = ""
+        except (sqlite3.Error, OSError) as exc:  # a full disk must not end the task manager
+            if str(exc) != self.trouble:
+                print("history cannot be written:", exc, flush=True)
+            self.trouble = str(exc)
+
+    def write(self, node, news, rows, now):
+        me = self.nodes.setdefault(node, {"due": 0.0, "cpu": [], "tops": {}, "busy": collections.defaultdict(list)})
+        if news.get("said"):
+            self.say(node, news["said"], rows, news["all"])
+        groups = {}
+        for r in rows.values():
+            groups.setdefault(r["group"], []).append(r)
+        tops = {(pid, (rows.get(pid) or g[0])["start"]): (rows.get(pid) or g[0], g) for pid, g in groups.items()}
+        for key, (top, _) in tops.items():
+            old = me["tops"].get(key)
+            if not old:
+                me["tops"][key] = {"name": top["name"], "command": top["command"], "seen": now, "told": not me["due"]}  # what ran before is no news
+            elif not old["told"] and now - old["seen"] >= SETTLED:
+                old["told"] = True
+                self.note(node, old["seen"], "started", top["name"], key[0], f"{top['name']} started: {top['command'] or top['name']}")
+        for key in [k for k in me["tops"] if k not in tops]:
+            old = me["tops"].pop(key)
+            if old["told"]:
+                self.note(node, now, "ended", old["name"], key[0], f"{old['name']} ended")
+        for key, (_, group) in tops.items():
+            me["busy"][key].append(sum(r["cpu"] for r in group))
+        me["cpu"].append(news["all"]["cpu"])
+        if now < me["due"]:
+            return
+        me["due"] = max(me["due"] + EVERY, now + EVERY / 2)
+        self.record(node, me, news["all"], tops, int(now))
+        me["cpu"], me["busy"] = [], collections.defaultdict(list)
+        if now - self.tidied > 600:
+            self.tidied = now
+            self.tidy(now)
+
+    def record(self, node, me, whole, tops, at):
+        card = whole.get("gpu") or {}
+        self.db.execute("INSERT OR REPLACE INTO health VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (node, at, round(sum(me["cpu"]) / len(me["cpu"]), 1), max(me["cpu"]), round(100 * whole["used"] / max(1, whole["total"]), 1), whole["used"], whole["total"], whole["swap"], whole["load"], whole["cores"],
+                         card["busy"] if card.get("busy") is not None else card.get("awake")))
+        for key, (top, group) in tops.items():
+            busy, mem = me["busy"][key], sum(r["mem"] for r in group)
+            cpu = sum(busy) / max(1, len(busy))
+            if cpu < 0.5 and mem < 40:
+                continue
+            name = (node, *key, top["name"])
+            if name not in self.ids:
+                self.db.execute("INSERT OR IGNORE INTO program(node, pid, start, name, command, user) VALUES (?,?,?,?,?,?)", (*name, top["command"], top["user"]))
+                self.ids[name] = self.db.execute("SELECT id FROM program WHERE (node, pid, start, name) = (?,?,?,?)", name).fetchone()[0]
+            known = [r["gpu"] for r in group if r["gpu"] >= 0]
+            gpu = sum(known) if known and (sum(known) or len(known) == len(group)) else None
+            self.db.execute("INSERT OR REPLACE INTO sample VALUES (?,?,?,?,?,?,?)", (node, at, self.ids[name], round(cpu, 1), mem, gpu, len(group)))
+
+    def say(self, node, said, rows, whole=None):
+        for m in said:
+            row = rows.get(m["pid"])
+            if row and whole and whole.get("begun") and m["last"] < whole["begun"] + row["start"] / whole["hertz"] - 2:
+                row = None  # the number belonged to an earlier process then
+            top = (rows.get(row["group"]) or row) if row else None
+            self.db.execute("INSERT OR IGNORE INTO message(node, key, at, last, times, level, guess, source, who, unit, pid, program, run, text, alike) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (node, m["key"], m["at"], m["last"], m["times"], m["level"], m.get("guess", 0), m["source"], m["who"], m["unit"], m["pid"], top["name"] if top else "", f"{top['pid']}:{top['start']}" if top else "", m["text"], m["who"] + " " + messages.alike(m["text"])))
+
+    def note(self, node, at, kind, program, pid, text, level=6):
+        """What the task manager itself saw or did. The source says so, since these are not words of a program."""
+        self.say(node, [{"key": messages.key_of(node, at, kind, pid, text), "at": at, "last": at, "times": 1, "level": level, "source": "task manager", "who": program, "unit": "", "pid": pid, "text": text}], {pid: {"group": pid, "pid": pid, "start": 0, "name": program}})
+
+    def tell(self, *words, **more):
+        with contextlib.suppress(sqlite3.Error), self.lock, self.db:
+            self.note(*words, **more)
+
+    def size(self):
+        return sum(p.stat().st_size for p in (self.file, pathlib.Path(f"{self.file}-wal")) if p.exists())
+
+    def tidy(self, now):
+        until = now - KEEP
+        if self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0] - self.db.execute("PRAGMA freelist_count").fetchone()[0] * 4096 > LARGEST:
+            first = self.db.execute("SELECT min(at) FROM health").fetchone()[0] or until
+            until = max(until, first + (now - first) / 4)  # the oldest quarter; freed pages are used again
+        for table, column in (("health", "at"), ("sample", "at"), ("message", "last")):
+            self.db.execute(f"DELETE FROM {table} WHERE {column} < ?", (until,))
+        self.db.execute("DELETE FROM program WHERE id NOT IN (SELECT program FROM sample)")
+        self.ids.clear()
+
+    def forget(self):
+        with self.lock:
+            with self.db:
+                for table in ("health", "sample", "program", "message"):
+                    self.db.execute(f"DELETE FROM {table}")
+            self.db.execute("VACUUM")
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.ids.clear()
+
+    # ---- reading
+
+    def timeline(self, names, start, end, parts=240):
+        """For each node and part of the time: the processors, memory and card, and how many messages of which weight."""
+        step = max(EVERY, (end - start) / parts)
+        marks = ",".join("?" * len(names))
+        out = {n: {"health": [], "said": []} for n in names}
+        for r in self.ask(f"SELECT node, CAST((at - ?) / ? AS INTEGER) AS part, avg(cpu) AS cpu, max(peak) AS peak, avg(mem) AS mem, avg(gpu) AS gpu FROM health WHERE node IN ({marks}) AND at BETWEEN ? AND ? GROUP BY node, part ORDER BY part",
+                          start, step, *names, start, end):
+            out[r["node"]]["health"].append([r["part"], *(None if r[k] is None else round(r[k], 1) for k in ("cpu", "peak", "mem", "gpu"))])
+        for r in self.ask(f"SELECT node, CAST((last - ?) / ? AS INTEGER) AS part, sum(times * (level <= 3)) AS bad, sum(times * (level = 4)) AS odd, sum(times * (level > 4)) AS rest FROM message WHERE node IN ({marks}) AND last BETWEEN ? AND ? GROUP BY node, part ORDER BY part",
+                          start, step, *names, start, end):
+            out[r["node"]]["said"].append([r["part"], r["bad"], r["odd"], r["rest"]])
+        span = self.ask("SELECT min(at) AS first, max(at) AS last FROM health")[0]
+        return {"start": start, "end": end, "step": step, "nodes": out, **span, "size": self.size(), "trouble": self.trouble}
+
+    def busiest(self, names, start, end, most=12):
+        """Which programs had the processors in that time, and how much memory they had at most."""
+        marks = ",".join("?" * len(names))
+        count = {r["node"]: r["n"] for r in self.ask(f"SELECT node, count(*) AS n FROM health WHERE node IN ({marks}) AND at BETWEEN ? AND ? GROUP BY node", *names, start, end)}
+        rows = self.ask(f"SELECT p.node, p.name, min(p.command) AS command, count(DISTINCT p.id) AS runs, sum(s.cpu) AS cpu, max(s.cpu) AS peak, max(s.mem) AS mem FROM sample s JOIN program p ON p.id = s.program WHERE s.node IN ({marks}) AND s.at BETWEEN ? AND ? GROUP BY p.node, p.name ORDER BY sum(s.cpu) DESC LIMIT ?",
+                        *names, start, end, most)
+        return [{**r, "cpu": round(r["cpu"] / max(1, count.get(r["node"], 1)), 1)} for r in rows]
+
+    def moment(self, names, at):
+        """What ran at one moment, as it was recorded last before it."""
+        out = []
+        for name in names:
+            row = self.ask("SELECT * FROM health WHERE node = ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1", name, at - 3 * EVERY, at + 1)
+            if row:
+                rows = self.ask("SELECT p.pid, p.start, p.name, p.command, p.user, s.cpu, s.mem, s.gpu, s.parts FROM sample s JOIN program p ON p.id = s.program WHERE s.node = ? AND s.at = ?", name, row[0]["at"])
+                out.append({**row[0], "programs": rows, "marks": self.recent(name, at)})
+        return out
+
+    def messages(self, names, start, end, level=4, find="", program="", run="", group=True, most=100):
+        """The newest first, word for word. With GROUP, those that differ only in numbers are one row: the newest, with a count."""
+        marks = ",".join("?" * len(names))
+        where, values = f"node IN ({marks}) AND last BETWEEN ? AND ? AND level <= ?", [*names, start, end, level]
+        for word in find.split()[:8]:
+            where += " AND (instr(lower(text), ?) OR instr(lower(who || ' ' || unit || ' ' || program || ' ' || node || ' ' || pid), ?))"
+            values += [word.lower()] * 2
+        if program:
+            where += " AND (program = ? OR who = ?)"
+            values += [program, program]
+        if run:  # one program from its start on, not others with the same name
+            where += " AND run = ?"
+            values.append(run)
+        fields = "id, node, last, level, guess, source, who, unit, pid, program, run, text"
+        text = (f"SELECT {fields}, min(at) AS at, sum(times) AS times, count(DISTINCT pid) AS speakers, max(last) FROM message WHERE {where} GROUP BY node, level, alike ORDER BY last DESC LIMIT ?" if group else  # SQLite takes the other fields from the row with max()
+                f"SELECT {fields}, at, times, 1 AS speakers FROM message WHERE {where} ORDER BY last DESC LIMIT ?")
+        rows = self.ask(text, *values, most + 1)
+        for r in rows:
+            r.pop("max(last)", None)
+        return {"rows": rows[:most], "more": len(rows) > most}
+
+    def recent(self, node, end=0, seconds=600):
+        """How many errors and warnings each program had lately: for the marks in the pictures."""
+        return self.ask("SELECT run, sum(times * (level <= 3)) AS bad, sum(times * (level = 4)) AS odd FROM message WHERE node = ? AND last BETWEEN ? AND ? AND level <= 4 AND run != '' GROUP BY run", node, (end or time.time()) - seconds, end or time.time() + 60)
+# END history.py
