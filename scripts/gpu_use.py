@@ -3,8 +3,8 @@
 
 Adapted from gputaskman by Scott Hanselman, src/gputaskman/drm.py, commit 5bd6d4c463e0ed663ad4cedc5308a23f1144da83:
 how fdinfo is read for each driver, the names of the engines, the highest count seen so far for each client, the time
-limit for listing files, and the rule that a value which is not known is never shown as 0. From growth.py there: when a
-program counts as growing. Shortened and changed here.
+limit for listing files, the name of a card from pci.ids, its clock and temperature, and the rule that a value which is
+not known is never shown as 0. From growth.py there: when a program counts as growing. Shortened and changed here.
 Ref: https://github.com/shanselman/gputaskman and https://docs.kernel.org/gpu/drm-usage-stats.html
 
   MIT License
@@ -113,20 +113,30 @@ class Use:
     def __init__(self, proc="/proc", clock=time.monotonic_ns, timer=time.perf_counter):
         self.proc, self.clock, self.timer = proc, clock, timer
         self.files, self.before, self.turn = {}, {}, 0
+        self.sockets = {}  # process: the sockets that it holds, found on the same way
 
     def open_cards(self, pid, start):
         """The files of this process that are a graphics card, or nothing if they are not yours to see."""
-        found = []
+        found, sockets = [], set()
         try:
             for name in os.listdir(f"{self.proc}/{pid}/fd"):
                 try:
-                    if os.readlink(f"{self.proc}/{pid}/fd/{name}").startswith("/dev/dri/"):
+                    goal = os.readlink(f"{self.proc}/{pid}/fd/{name}")
+                    if goal.startswith("/dev/dri/"):
                         found.append(name)
+                    elif goal.startswith("socket:["):
+                        sockets.add(int(goal[8:-1]))
                 except OSError:
                     continue  # closed since
         except OSError:
+            self.sockets.pop(pid, None)
             return start, None
+        self.sockets[pid] = sockets
         return start, found
+
+    def owners(self):
+        """Which process holds a socket. If several do, the one that began last: it got it from the others."""
+        return {n: pid for pid, held in sorted(self.sockets.items()) for n in held}
 
     def sample(self, starts, group):
         """For each process that has a card open: load of each engine in %, bytes, and whether others may hold them too.
@@ -142,6 +152,7 @@ class Use:
         else:
             self.turn = 0
         self.files = {p: v for p, v in self.files.items() if starts.get(p) == v[0]}
+        self.sockets = {p: v for p, v in self.sockets.items() if p in self.files}
         clients = {}
         for pid, (_, names) in self.files.items():
             for name in sorted(names or (), key=int):
@@ -199,6 +210,36 @@ def growth(readings):
     return (whole, ended - began) if whole > 0 and min(middle - low, high - middle) * 5 >= whole else None
 
 
+def product(vendor, device, lists=("/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids")):
+    """The name of a PCI device, or its numbers when no list has it."""
+    for path in lists:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                ours = ""
+                for line in f:
+                    if line[:1] not in "\t#\n":
+                        ours = line[4:].strip() if line.startswith(vendor) else ""
+                    elif ours and line.startswith("\t" + device):
+                        name = line[5:].strip()
+                        return f"{ours} {name[name.index('[') + 1:name.rindex(']')] if '[' in name and ']' in name else name}"
+        except OSError:
+            continue
+    return f"card {vendor}:{device}"
+
+
+def undriven(root="/sys/bus/pci/devices", options="/proc/cmdline"):
+    """Why the processors draw: which cards have no driver, and what the start of the computer forbids."""
+    said = []
+    for path in sorted(glob.glob(root + "/*")):
+        if (read(path + "/class") or "").startswith("0x03") and not os.path.exists(path + "/driver"):
+            vendor, device = ((read(f"{path}/{k}") or "0x0000")[2:] for k in ("vendor", "device"))
+            said.append(product(vendor, device) + " has no driver")
+    words = [w for w in (read(options) or "").split() if w == "nomodeset" or re.search(r"\bmodeset=0|blacklist=", w)]
+    if words:
+        said.append("the computer was started with " + " ".join(words))
+    return "; ".join(said)
+
+
 class Card:
     """The first graphics card as a whole, as far as its driver tells everybody."""
 
@@ -206,6 +247,8 @@ class Card:
         found = [(self.driver(p) in PLAIN, p) for p in glob.glob(root + "/card[0-9]*") if re.search(r"card\d+$", p) and os.path.exists(p + "/device")]
         self.path = min(found, default=(True, ""))[1]  # one with a real driver comes first
         self.before = None
+        self.reason = undriven() if self.path and self.driver(self.path) in PLAIN else ""
+        self.name = "" if not self.path or self.reason else product(*((read(f"{self.path}/device/{k}") or "0x0000")[2:] for k in ("vendor", "device")))
 
     @staticmethod
     def driver(path):
@@ -217,6 +260,10 @@ class Card:
         busy, clock = number(self.path + "/device/gpu_busy_percent"), None
         for name in ("gt/gt0/rps_act_freq_mhz", "gt_act_freq_mhz", "device/tile0/gt0/freq0/act_freq"):
             clock = number(f"{self.path}/{name}") if clock is None else clock
+        if clock is None:  # amdgpu: the line with a star is the present one, "1: 720Mhz *"
+            star = re.search(r"(\d+)Mhz \*", read(self.path + "/device/pp_dpm_sclk") or "", re.I)
+            clock = int(star[1]) if star else None
+        warm = next((v // 1000 for v in map(number, sorted(glob.glob(self.path + "/device/hwmon/hwmon*/temp1_input"))) if v), None)
         asleep = next((v for v in (number(f"{self.path}/{n}") for n in ("gt/gt0/rc6_residency_ms", "power/rc6_residency_ms")) if v is not None), None)
         awake, when = None, time.monotonic() * 1000
         if asleep is not None:  # Intel: how much of the time it was not asleep. That is more than it was busy
@@ -224,5 +271,5 @@ class Card:
                 awake = round(max(0, min(100, 100 - 100 * (asleep - self.before[0]) / (when - self.before[1]))))
             self.before = asleep, when
         driver = self.driver(self.path)
-        return {"driver": driver, "plain": driver in PLAIN, "busy": busy, "awake": awake, "mhz": clock}
+        return {"driver": driver, "plain": driver in PLAIN, "busy": busy, "awake": awake, "mhz": clock, "warm": warm, "name": self.name, "why": self.reason}
 # END gpu_use.py

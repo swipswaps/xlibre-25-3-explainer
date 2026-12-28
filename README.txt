@@ -263,6 +263,7 @@ OTHER SCRIPTS
   scripts/control.py          the helper behind the page's buttons
   scripts/nodes.py            your other computers, through ssh
   scripts/messages.py         what a computer and its programs say, word for word
+  scripts/links.py            which programs talk to other nodes, and how much
   scripts/history.py          the memory of the task manager: data/history.db
   scripts/tasks.py            what runs on a computer, and ending or pausing it
   scripts/gpu_use.py          the graphics card for each process; from

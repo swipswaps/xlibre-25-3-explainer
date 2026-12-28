@@ -46,7 +46,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "messages", "tasks", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "messages", "links", "tasks", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -507,7 +507,7 @@ def main(args):
             import messages
             messages.show(int(count))
         else:
-            print(ask(find(rest[0], nodes), nodes, "messages", count).rstrip())
+            print(ask(find(rest[0], nodes), nodes, "messages", count, seconds=90).rstrip())
     elif op == "copy" and len(rest) == 2:
         copy(*rest)
     elif op in ("signin", "apps", "run", "show", "text", "window", "terminal", "setup") and rest:

@@ -96,7 +96,9 @@ def check(me, card, work):
     line = past("timeline")[1]["nodes"]["here"]
     same("what was seen is in the history", (len(line["health"]), 0 <= line["health"][0][1] <= 100), (1, True))
     same("and what you did", [(r["program"], r["text"]) for r in past("messages", level=6, find="you chose")[1]["rows"]], [("sleep", "you chose end: sleep: ended")])
-    same("what ran at that moment", past("moment")[1][0]["node"], "here")
+    same("what ran at that moment", past("moment")[1]["nodes"][0]["node"], "here")
+    talk = past("links")[1]
+    same("who talks to whom", ([k for k in talk], [r for r in talk["links"] if r["node"] != "here"]), (["links", "why"], []))
     same("only questions that it knows", [past("nothing")[0], past("messages", level="x")[0], call("/history?ask=timeline")[0]], [400] * 3)
     same("the history needs the key", (call("/history?ask=timeline&nodes=here", Authorization="")[0], call("/history?ask=timeline&nodes=here", Origin="https://swipswaps.github.io")[0]), (403, 403))
     same("only you can read its file", oct((work / "history.db").stat().st_mode & 0o777), "0o600")

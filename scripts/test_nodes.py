@@ -91,7 +91,10 @@ def history_tests(work):
     odd = 'said "\u00fc" <b>\n  second line'
     said = messages.Said.read(messages.Said.__new__(messages.Said), [line(1, odd), line(2, [104, 105, 255]), b"{cut", b"-- No entries --", b"Hint: You are", b"   not seeing all"])
     same("word for word", [m["text"] for m in said], [odd, "hi\ufffd", "Hint: You are\nnot seeing all"])
-    same("a long one says that it is cut", messages.cut("x" * 5000)[-28:], "[cut here: 1000 more letters]"[-28:])
+    same("a long one says that it is cut", messages.cut("x" * 17000)[-28:], "[cut here: 1000 more letters]"[-28:])
+    backward = messages.together([messages.from_journal(line(n, "again", _PID=str(n))) for n in (5, 4, 3)])[0]
+    same("the newest first makes no difference", (backward["at"], backward["last"], backward["pid"], messages.often({"at": 0, "last": 90, "times": 10})), (1003.0, 1005.0, 5, ", about every 10 s"))
+    same("long texts are asked for whole", "--all" in messages.journal(), True)
     same("alike", messages.alike("unit a.service: restart 512, pid 0x7f, id deadbeef01") == messages.alike("unit a.service: restart 9, pid 0x1, id 0123456789"), True)
     twice = messages.together([messages.from_journal(line(n, "again")) for n in (3, 5)])
     same("the same words are one row", (len(twice), twice[0]["times"], twice[0]["at"], twice[0]["last"]), (1, 2, 1003.0, 1005.0))
@@ -124,7 +127,16 @@ def history_tests(work):
     line2 = store.timeline(["attic"], 1000, 1100)
     same("parts of the time", ([h[0] for h in line2["nodes"]["attic"]["health"]], line2["nodes"]["attic"]["said"][:2]), ([0, 1, 2, 3], [[0, 0, 2, 0], [1, 3, 0, 1]]))
     same("the busiest", [(r["name"], r["peak"]) for r in store.busiest(["attic"], 1000, 1100)], [("disk", 40.0)])
-    same("from where to go on", store.since("attic"), 1012)
+    same("once all is read again, for texts that came without words", (store.since("attic"), store.messages(["attic"], 0, 2000)["rows"]), (0, []))
+    store.say("attic", [*twice, *restart], rows(1))
+    same("then from where to go on", store.since("attic"), 1012)
+    same("the most work and memory, the first of equals", [(p["what"], p["at"], p["value"]) for p in store.peaks(["attic"], 1000, 1100)], [("cpu", 1000, 50.0), ("mem", 1000, 2000)])
+    same("compared with the time before", [r["before"] for r in store.busiest(["attic"], 1020, 1031) if r["name"] == "disk"], [40.0])
+    talk = {"node": "attic", "name": "a", "run": "1:1", "other": "shed", "oname": "b", "orun": "2:2", "port": 80, "up": 100, "down": 10, "rtt": 1.5, "again": 0, "n": 1}
+    store.connect(1000, [talk])
+    store.connect(1010, [{**talk, "up": 300}, {**talk, "other": "", "oname": "the Internet", "orun": "", "port": 0}])
+    same("connections on average", [(r["name"], r["other"], r["up"]) for r in store.links(["attic", "shed"], 990, 1020)], [("a", "shed", 200), ("a", "", 50)])
+    same("only between the nodes that were asked for", [r["other"] for r in store.links(["attic"], 990, 1020)], [""])
     same("errors belong to the one that said them", [(r["run"], r["bad"], r["odd"]) for r in store.recent("attic", 1100)], [("7:70", 3, 2)])
     store.add("attic", {"all": {**whole, "begun": 2000, "hertz": 100}, "said": [{**messages.from_journal(line(900, "of an earlier process")), "last": 1900.0}]}, rows(1), now=2010)
     same("not to a later one with its number", store.messages(["attic"], 1800, 2100)["rows"][0]["program"], "")
@@ -135,8 +147,40 @@ def history_tests(work):
     same("old ones go", (len(store.ask("SELECT at FROM health")), len(store.messages(["attic"], 0, 2000, level=7, group=False)["rows"])), (2, 1))
 
 
+def link_tests():
+    """Two ends of one connection, as ss tells them on two nodes; and how they are brought together."""
+    import threading
+
+    import control
+    import links
+    text = ("0 0 10.0.0.1:50000 10.0.0.2:22 timer:(keepalive,1min,0) uid:1000 ino:11 sk:1 <-> ts rto:212 rtt:1.5/0.7 bytes_sent:{0} bytes_acked:9 bytes_received:50 retrans:0/2\n"
+            "0 0 [::ffff:10.0.0.1]:8000 [::ffff:10.0.0.2]:41000 ino:12 sk:2 <-> bytes_sent:5\n0 0 127.0.0.1:1 127.0.0.1:2 ino:13 sk:3\nnonsense\n0 0 10.0.0.1:50001 93.184.216.34:443 uid:1000 ino:14 sk:4 <-> bytes_sent:{0} bytes_received:7\n")
+    here = links.Links()
+    here.sorted(links.parse(text.format(1000)), {11: 7, 14: 8}, {8000}, 100.0)
+    one = here.sorted(links.parse(text.format(3000)), {11: 7, 14: 8}, {8000}, 102.0)
+    same("rates, and what is kept", ([(r["key"], r["pid"], r["called"], r["port"], r["up"], r["rtt"]) for r in one["near"]], one["far"]),
+         ([("10.0.0.1 50000 10.0.0.2 22", 7, False, 22, 1000, 1.5), ("10.0.0.1 8000 10.0.0.2 41000", 0, True, 8000, 0, None)], [[8, 0, 1000, 0, 1]]))
+    there = links.Links().sorted(links.parse("0 0 10.0.0.2:22 10.0.0.1:50000 ino:21 <-> x\n0 0 10.0.0.2:41000 10.0.0.1:8000 uid:1000 ino:22 <-> x\n0 0 10.0.0.2:22 10.0.0.9:1 ino:23 <-> x\n"), {22: 9}, {22}, 1.0)
+
+    def feed(name, net, *rows):
+        out = control.Feed.__new__(control.Feed)
+        out.name, out.net, out.whole, out.rows = name, net, {"cpu": 1}, {p: {"pid": p, "start": p * 10, "group": p, "name": n, "comm": n} for p, n in rows}
+        return out
+    feeds = control.Feeds.__new__(control.Feeds)
+    feeds.lock, feeds.all = threading.RLock(), {"a": feed("a", one, (7, "ssh"), (8, "web")), "b": feed("b", there, (3, "sshd"), (9, "curl"))}
+    known = control.socket.getservbyport
+    control.socket.getservbyport = lambda port, _: {22: "ssh", 8000: "irdmi"}[port]  # the list of names differs between computers
+    try:
+        found = {(r["node"], r["name"], r["run"], r["other"], r["oname"], r["orun"], r["port"]) for r in feeds.links()["links"]}
+    finally:
+        control.socket.getservbyport = known
+    same("both ends of a connection", found, {("a", "ssh", "7:70", "b", "sshd", "3:30", 22), ("b", "curl", "9:90", "a", "a program of root (irdmi)", "", 8000),
+                                              ("a", "web", "8:80", "", "the Internet", "", 0), ("b", "sshd", "3:30", "", "other devices", "", 22)})
+
+
 def task_tests(nodes, far, every):
     import tasks
+    same("a name with spaces in one word", tasks.title("npm exec playwr", ["npm exec playwright test"]), "npm exec playwright test")
     same("odd names in stat", tasks.title("python3", ["python3", "/x/a b.py", "-v"]), "a b.py (python3)")
     old = {1: {"start": 1, "comm": "a", "pid": 1, "cpu": 0}, 2: {"start": 1, "comm": "b", "pid": 2, "cpu": 0}, 3: {"start": 1, "comm": "c", "pid": 3, "cpu": 0}}
     new = {1: {**old[1], "cpu": 5}, 2: old[2], 4: {**old[1], "pid": 4}}
@@ -303,6 +347,16 @@ def main(folder):
     import gpu_use
     same("a card with a real driver comes first", gpu_use.Card(str(card)).now()["driver"], "amdgpu")
     history_tests(work)
+    link_tests()
+    pci = work / "pci"
+    for name, kind, driver in (("0000:01:00.0", "0x030000", False), ("0000:02:00.0", "0x020000", False), ("0000:03:00.0", "0x030000", True)):
+        (pci / name).mkdir(parents=True)
+        for k, v in (("class", kind), ("vendor", "0xfffe"), ("device", "0x0001")):
+            (pci / name / k).write_text(v + "\n")
+        if driver:
+            (pci / name / "driver").mkdir()
+    (work / "cmdline").write_text("BOOT_IMAGE=x nomodeset rhgb rd.driver.blacklist=nouveau\n")
+    same("why there is no driver", gpu_use.undriven(str(pci), str(work / "cmdline")), "card fffe:0001 has no driver; the computer was started with nomodeset rd.driver.blacklist=nouveau")
     task_tests(nodes, far, every)
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)

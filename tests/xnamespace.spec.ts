@@ -207,9 +207,11 @@ test('local: the control desk asks its helper, and copies commands without one',
       await answer({
         recent: { attic: [{ run: '7:70', bad: 4, odd: 0 }], here: [] },
         messages: { rows: [said], more: false },
-        busiest: [{ node: 'attic', name: 'kate', command: 'kate -b', runs: 1, cpu: 53, peak: 90, mem: 180 }],
-        moment: [{ node: 'attic', at: end, cpu: 70, cores: 4, used: 3000, programs: [{ pid: 7, start: 70, name: 'kate', command: 'kate -b', user: 'me', cpu: 80, mem: 200, gpu: null, parts: 2 }], marks: [] }],
-        timeline: { start: end - 3600, end, step: 15, first: end - 600, last: end, size: 5000000, trouble: '', nodes: { attic: { health: [[200, 50, 90, 40, null], [201, 60, 60, 41, null], [239, 10, 10, 41, null]], said: [[236, 4, 1, 9]] }, here: { health: [], said: [] } } },
+        busiest: [{ node: 'attic', name: 'kate', command: 'kate -b', runs: 1, before: 20, cpu: 53, peak: 90, mem: 180 }],
+        moment: { links: [], nodes: [{ node: 'attic', at: end, cpu: 70, cores: 4, used: 3000, programs: [{ pid: 7, start: 70, name: 'kate', command: 'kate -b', user: 'me', cpu: 80, mem: 200, gpu: null, parts: 2 }], marks: [] }] },
+        links: { why: {}, links: [{ node: 'here', name: 'gone soon', run: '9:90', other: 'attic', oname: 'kate', orun: '7:70', port: 9000, up: 1250000, down: 500, rtt: 2.5, again: 0, n: 1 },
+          { node: 'attic', name: 'kate', run: '7:70', other: '', oname: 'the Internet', orun: '', port: 0, up: 10, down: 10, rtt: null, again: 0, n: 3 }] },
+        timeline: { start: end - 3600, end, step: 15, first: end - 600, last: end, size: 5000000, trouble: '', peaks: [{ node: 'attic', what: 'cpu', at: end - 600, value: 90, total: 8000 }], nodes: { attic: { health: [[200, 50, 90, 40, null], [201, 60, 60, 41, null], [239, 10, 10, 41, null]], said: [[236, 4, 1, 9]] }, here: { health: [], said: [] } } },
       }[url.searchParams.get('ask')!]!);
       return;
     }
@@ -337,6 +339,8 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(manager.getByTestId('time-node').filter({ hasText: 'home' })).toContainText('nothing recorded in this time yet');
   await expect(manager.getByTestId('messages')).toContainText('✖ error attic: kate[7], app.scope');
   await expect(manager.getByTestId('messages')).toContainText('× 4 since');
+  await expect(manager.getByTestId('busiest')).toContainText('▲ 33 %');
+  await expect(manager.getByTestId('peaks')).toContainText('attic work, 90 %');
   const line = (await manager.locator('svg.time').boundingBox())!;
   await page.mouse.move(line.x + line.width * 0.5, line.y + 50);
   await page.mouse.down();
@@ -346,9 +350,18 @@ test('local: the control desk asks its helper, and copies commands without one',
   await manager.getByRole('button', { name: 'The whole time again' }).click();
   await page.mouse.click(line.x + line.width * 0.8, line.y + 50);
   await manager.getByRole('button', { name: 'See that moment in 3D' }).click();
+  // Who talks to whom: both ends, with what each said, and its program one click away.
+  await manager.getByRole('button', { name: 'Connections' }).click();
+  await expect(manager.getByTestId('link-line')).toHaveCount(1);
+  await expect(manager.locator('tbody tr')).toHaveText(/gone soon home\s*kate attic, port 9000\s*10 Mbit\/s\s*4 kbit\/s\s*2\.5 ms/);
+  await manager.locator('tbody .title').click();
+  await expect(manager.getByTestId('link-more').locator('pre').last()).toContainText('it <b>broke</b>');
+  await manager.getByLabel('Also the Internet').check();
+  await expect(manager.getByTestId('link-line')).toHaveCount(2);
+  await manager.getByRole('button', { name: '3D', exact: true }).click();
   // Without WebGL the page says so; the moment is asked for either way.
   await expect(manager.locator('.city, .warn').first()).toBeVisible();
-  await expect.poll(() => asks.at(-1)!.ask).toBe('moment');
+  await expect.poll(() => asks.some((a) => a.ask === 'moment')).toBe(true);
   await manager.getByRole('button', { name: 'Back to now' }).click();
   await expect(manager.getByTestId('replay')).toContainText('Now');
   await manager.getByRole('button', { name: 'History and messages' }).click();

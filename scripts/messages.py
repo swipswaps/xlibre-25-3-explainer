@@ -4,7 +4,7 @@ them, and the errors and warnings of the X server. tasks.py sends it along with 
 
   show [NAME] [COUNT]      the newest errors and warnings, alike ones together     (scripts/xlab.sh node messages)
 
-Nothing is translated or shortened, except that a text over 4000 letters is cut and says so. The level is what the
+Nothing is translated or shortened, except that a text over 16000 letters is cut and says so. The level is what the
 sender gave. Files have no levels: there it is guessed from words like "error", and marked as a guess.
 You see what your login may read. On Fedora an administrator (group wheel) may read all; otherwise journalctl says so.
 Ref: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html and
@@ -23,7 +23,7 @@ import time
 
 FIELDS = "MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_PID,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,UNIT,USER_UNIT,COREDUMP_PID,OBJECT_PID"
 LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
-LONGEST, MOST = 4000, 500  # letters of one message; lines in one go, so that a flood does not make a busy computer busier
+LONGEST, MOST = 16000, 500  # letters of one message; lines in one go, so that a flood does not make a busy computer busier
 BAD, ODD = re.compile(r"error|critical|fatal|fail|segfault|traceback|abort|\(EE\)", re.I), re.compile(r"warn|\(WW\)", re.I)
 SPEAKER = re.compile(r"^\((?:process|([\w.-]+)):(\d+)\):")  # GLib: (xfwm4:1234): Gtk-WARNING **: ...
 
@@ -73,14 +73,15 @@ def together(rows):
         same = r["source"], r["who"], r["unit"], r["level"], r["text"]
         old = out.get(same)
         if old:
-            old.update(times=old["times"] + r["times"], last=max(old["last"], r["last"]), pid=r["pid"])
+            old.update(times=old["times"] + r["times"], at=min(old["at"], r["at"]), last=max(old["last"], r["last"]), pid=r["pid"] if r["last"] > old["last"] else old["pid"])
         else:
             out[same] = dict(r)
     return list(out.values())
 
 
 def journal(*more):
-    return ["journalctl", "-o", "json", "--no-pager", "--output-fields=" + FIELDS, *more]
+    # Without --all a text over 4096 bytes comes as null, and that is every report of a crash.
+    return ["journalctl", "-o", "json", "--all", "--no-pager", "--output-fields=" + FIELDS, *more]
 
 
 class File:
@@ -142,7 +143,7 @@ def x_server():
 class Said:
     """Everything that is said from SINCE on (seconds since 1970): first the errors and warnings until now, then all as it comes."""
 
-    def __init__(self, since):
+    def __init__(self, since, follow=True):
         now = int(time.time())
         self.since, self.now = max(int(since), now - 86400), now
         self.lines, self.left, self.lock, self.first = collections.deque(), 0, threading.Lock(), True
@@ -150,7 +151,10 @@ class Said:
         self.folder, self.files = folder + "/xlab", {p: File(p) for p in (os.path.expanduser("~/.xsession-errors"),)}
         self.proc = None
         self.there = shutil.which("journalctl")
-        if self.there:
+        # The past comes in a thread of its own, the newest first: a large journal on a busy computer takes minutes.
+        self.old, self.over = [], threading.Event()
+        threading.Thread(target=self.older, daemon=True).start()
+        if self.there and follow:
             proc = self.proc = subprocess.Popen(journal("-f", "--since", f"@{now}", "-n", "all", "-p", "info"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             threading.Thread(target=self.follow, args=(proc,), daemon=True).start()
 
@@ -166,9 +170,15 @@ class Said:
 
     def older(self):
         if not self.there:
-            return [self.own(4, "journalctl is not installed there, so messages of the system cannot be read")]
-        done = subprocess.run(journal("--since", f"@{self.since}", "--until", f"@{self.now}", "-n", "2000", "-p", "warning"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-        return self.read(done.stdout.splitlines())
+            with self.lock:
+                self.old = [b"journalctl is not installed there, so messages of the system cannot be read"]
+            self.over.set()
+            return
+        with subprocess.Popen(journal("--since", f"@{self.since}", "--until", f"@{self.now}", "--reverse", "-n", "2000", "-p", "warning"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            for line in proc.stdout:
+                with self.lock:
+                    self.old.append(line)
+        self.over.set()
 
     def own(self, level, text):
         now = time.time()
@@ -186,13 +196,14 @@ class Said:
             self.proc.terminate()
 
     def news(self):
-        out = [*x_server(), *self.older()] if self.first else []
+        out = x_server() if self.first else []
         self.first = False
         for path in glob.glob(self.folder + "/*.log"):
             if not path.endswith("/control.log"):  # the helper's own
                 self.files.setdefault(path, File(path))
         with self.lock:
-            lines, self.lines, left, self.left = self.lines, collections.deque(), self.left, 0
+            lines, self.lines, left, self.left = [*self.old[:MOST], *self.lines], collections.deque(), self.left, 0
+            del self.old[:MOST]
         out += self.read(lines)
         for file in self.files.values():
             out += file.news()[-MOST:]
@@ -205,19 +216,59 @@ def when(at):
     return time.strftime("%d %b %H:%M:%S", time.localtime(at))
 
 
-def show(count=6):
-    """The newest errors and warnings of the last 24 hours, for a terminal."""
+def often(row):
+    """'about every 10 s', for what comes again and again."""
+    each = (row["last"] - row["at"]) / max(1, row["times"] - 1)
+    return f", about every {each:.0f} s" if row["times"] > 4 and 1 <= each < 100 else f", about every {each / 60:.0f} min" if row["times"] > 4 and 100 <= each < 7200 else ""
+
+
+def tell(row, lines=8):
+    print(f"{when(row['last'])}  {LEVELS[row['level']]:<8} {row['who']}{'[' + str(row['pid']) + ']' if row['pid'] else ''}" + (f", {row['unit']}" if row["unit"] and row["unit"] != row["who"] else "")
+          + (f"  × {row['times']} since {when(row['at'])}{often(row)}" if row["times"] > 1 else ""))
+    text = row["text"].splitlines() or ["(no text)"]
+    print("\n".join("    " + t for t in text[:lines]) + (f"\n    [{len(text) - lines} more lines in the app]" if len(text) > lines else ""))
+
+
+def grouped(rows):
+    """Alike ones together, in the order of the newest of each."""
     found = {}
-    for r in sorted(Said(time.time() - 86400).news(), key=lambda r: r["last"]):
-        if r["level"] <= 4:
-            old = found.pop((r["who"], alike(r["text"])), {"times": 0, "at": r["at"]})
-            found[r["who"], alike(r["text"])] = {**r, "times": old["times"] + r["times"], "at": min(old["at"], r["at"])}
-    if not found:
+    for r in sorted(rows, key=lambda r: r["last"]):
+        name = r["who"], r["level"], alike(r["text"])
+        old = found.pop(name, None)
+        found[name] = {**r, "times": r["times"] + old["times"], "at": min(old["at"], r["at"])} if old else r
+    return list(found.values())
+
+
+def show(count=6, patience=20):
+    """What comes most often and what is newest in the last 24 hours, and who speaks most just now; for a terminal."""
+    said, begun = Said(time.time() - 86400, follow=False), time.monotonic()
+    said.over.wait(patience)
+    rows, more = [], True
+    while more:
+        more = said.news()
+        rows += more
+    found = grouped(r for r in rows if r["level"] <= 4)
+    if not said.over.is_set():
+        first = min((r["at"] for r in rows if r["source"] == "journal"), default=0)
+        print(f"[INFO] its journal is slow to read: after {time.monotonic() - begun:.0f} s " + (f"back to {when(first)}" if first else "nothing yet") + ". The app goes on reading")
+    elif not found:
         print("no errors or warnings in the last 24 hours that your login may read")
-    for r in list(found.values())[-count:]:
-        print(f"{when(r['last'])}  {LEVELS[r['level']]:<8} {r['who']}{'[' + str(r['pid']) + ']' if r['pid'] else ''}" + (f"  × {r['times']} since {when(r['at'])}" if r["times"] > 1 else ""))
-        print("    " + r["text"].replace("\n", "\n    "))
-    kinds = collections.Counter({k: r["times"] for k, r in found.items()})
-    if len(found) > count:
-        print(f"most often, of {len(found)} kinds: " + "; ".join(f"{who} × {n}" for (who, _), n in kinds.most_common(3)))
+    top = sorted((r for r in found if r["times"] > 4), key=lambda r: -r["times"])[:max(1, count // 2)]
+    if top:
+        print(f"-- most often, of {len(found)} kinds")
+        for r in top:
+            tell(r)
+    if len(found) > len(top):
+        print("-- newest")
+    for r in [r for r in found if r not in top][-(count - len(top)):]:
+        tell(r)
+    if said.there:
+        try:
+            done = subprocess.run(journal("--since", "-5min", "-n", "3000", "-p", "info"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=patience / 2, check=False)
+            loud = sorted(grouped(together(said.read(done.stdout.splitlines()))), key=lambda r: -r["times"])[:3]
+            print("-- who speaks most, all levels, last 5 minutes")
+            for r in loud:
+                tell(r, 2)
+        except subprocess.TimeoutExpired:
+            print("[INFO] the last 5 minutes could not be read in time")
 # END messages.py

@@ -40,6 +40,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -309,6 +310,7 @@ class Feed:
 
     def __init__(self, name, feeds):
         self.name, self.feeds, self.readers, self.rows, self.whole, self.proc, self.reason = name, feeds, set(), {}, None, None, ""
+        self.net = {}  # its connections: links.py
         self.wake = threading.Event()
         threading.Thread(target=self.live, daemon=True).start()
 
@@ -323,7 +325,7 @@ class Feed:
             except (Refused, nodes.Problem, OSError) as exc:
                 reason = str(exc)
             with self.feeds.lock:
-                self.rows, self.whole = {}, None
+                self.rows, self.whole, self.net = {}, None, {}
                 if not self.needed():
                     self.feeds.all.pop(self.name, None)
                     return
@@ -367,6 +369,7 @@ class Feed:
                 for r in now["set"]:
                     self.rows[r["pid"]] = {**self.rows[r["pid"]], **r}
                 rows, said = dict(self.rows), now.pop("said", [])
+                self.net = now.pop("net", self.net)
                 self.send(json.dumps({"node": self.name, **now, "said": sum(m["level"] <= 4 for m in said)}, separators=(",", ":")).encode() + b"\n")
             self.feeds.history.add(self.name, {**now, "said": said}, rows)
 
@@ -396,12 +399,59 @@ class Feeds:
 
     def look(self):
         """While everything is to be recorded, there is a connection to each of your nodes, also without a page."""
+        due = 0.0
         while True:
+            if self.all and time.monotonic() >= due:
+                due = time.monotonic() + history.EVERY - 1
+                self.history.connect(time.time(), self.links()["links"])
             if self.keep:
                 with self.lock:
                     for name in ["here", *(n["name"] for n in self.far.list if not n["here"])]:
                         self.feed(name)
             time.sleep(3)
+
+    def who(self, feed, r):
+        """The program at one end of a connection: its node, its name, and which one it is."""
+        row = feed.rows.get(r["pid"])
+        top = row and (feed.rows.get(row["group"]) or row)
+        if top:
+            return feed.name, top["name"], f"{top['pid']}:{top['start']}"
+        service = ""
+        try:  # the socket belongs to somebody else, so only its user and port are known
+            service = socket.getservbyport(r["port"], "tcp") if r["port"] else ""
+        except (OSError, OverflowError):
+            service = f"port {r['port']}"
+        if r["called"]:  # what waits at a known port is named after it: sshd
+            for row in feed.rows.values():
+                if row["comm"] == service + "d":
+                    return feed.name, row["name"], f"{row['pid']}:{row['start']}"
+        return feed.name, f"a program of {'root' if not r['uid'] else 'user ' + str(r['uid'])}" + (f" ({service})" if r["port"] else ""), ""
+
+    def links(self):
+        """Who talks to whom now. Both ends of a connection show the same addresses and ports, each the other way round."""
+        with self.lock:
+            feeds = [f for f in self.all.values() if f.whole]
+            ends = {r["key"]: (f, r) for f in feeds for r in f.net.get("near", [])}
+            found, done = {}, set()
+
+            def add(one, two, port, up, down, rtt, again, n):
+                row = found.setdefault((*one, *two, port), {"node": one[0], "name": one[1], "run": one[2], "other": two[0], "oname": two[1], "orun": two[2], "port": port, "up": 0, "down": 0, "rtt": None, "again": 0, "n": 0})
+                row.update(up=row["up"] + up, down=row["down"] + down, rtt=rtt if row["rtt"] is None else row["rtt"], again=row["again"] + again, n=row["n"] + n)
+            for key, (feed, r) in ends.items():
+                if key in done:
+                    continue
+                here, port, there, other = key.split()
+                match = ends.get(f"{there} {other} {here} {port}")
+                if match and match[0] is not feed:
+                    done.add(f"{there} {other} {here} {port}")
+                    (a, x), (b, y) = ((feed, r), match) if not r["called"] else (match, (feed, r))  # from the one that called
+                    add(self.who(a, x), self.who(b, y), x["port"], x["up"], x["down"], x["rtt"], x["again"] + y["again"], 1)
+                elif not match:
+                    add(self.who(feed, r), ("", "other devices", ""), r["port"], r["up"], r["down"], r["rtt"], r["again"], 1)
+            for feed in feeds:
+                for pid, uid, up, down, n in feed.net.get("far", []):
+                    add(self.who(feed, {"pid": pid, "uid": uid, "port": 0, "called": False}), ("", "the Internet", ""), 0, up, down, None, 0, n)
+            return {"links": sorted(found.values(), key=lambda r: -r["up"] - r["down"]), "why": {f.name: f.net["why"] for f in feeds if f.net.get("why")}}
 
     def record(self, on):
         self.history.setting("keep", "yes" if on else "no")
@@ -567,7 +617,12 @@ class Control:
         if ask == "busiest":
             return store.busiest(names, start, end)
         if ask == "moment":
-            return store.moment(names, end)
+            return {"nodes": store.moment(names, end), "links": store.links(names, end - 15, end + 5)}
+        if ask == "links":  # now, or on average in a time
+            if words.get("start"):
+                return {"links": store.links(names, start, end), "why": {}}
+            now = self.feeds.links()
+            return {**now, "links": [r for r in now["links"] if r["node"] in names and r["other"] in ("", *names)]}
         if ask == "recent":
             return {n: store.recent(n) for n in names}
         if ask == "messages":

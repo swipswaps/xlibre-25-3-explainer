@@ -17,11 +17,13 @@ import os
 import pwd
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
 
 import gpu_use
+import links
 import messages
 
 EVERY = 2
@@ -50,7 +52,9 @@ def stat_of(pid, proc="/proc"):
 def title(comm, words):
     """A name that says more than the 15 letters that the kernel keeps: the whole one, or the script that a language runs."""
     first = os.path.basename(words[0].split(" ")[0]) if words else ""
-    name = first if first.startswith(comm) and len(comm) >= 15 else comm
+    name = comm
+    if len(comm) >= 15:  # "npm exec playwright test" is one word there
+        name = first if first.startswith(comm) else words[0][:40] if words and words[0].startswith(comm) else comm
     if comm.startswith(RUNNERS) and len(words) > 1 and not words[1].startswith("-"):
         name = f"{os.path.basename(words[1])} ({comm})"
     return name
@@ -60,7 +64,7 @@ class Table:
     def __init__(self, proc="/proc"):
         self.proc, self.fixed, self.ticks, self.when, self.whole = proc, {}, {}, None, None
         self.gpu, self.card, self.names = gpu_use.Use(proc), gpu_use.Card(), {}
-        self.past = {}
+        self.past, self.drawn = {}, None
         self.above = set()  # this program and what started it
         pid = os.getpid()
         while pid > 1:
@@ -131,6 +135,8 @@ class Table:
             row["gmem"] = -1 if pid in unknown or mine and mine["bytes"] is None else mine["bytes"] >> 20 if mine else 0
             row["exact"] = not mine or mine["exact"]
             row["grew"] = 0
+        known = [r["gpu"] for r in rows.values() if r["gpu"] >= 0]
+        self.drawn = round(min(100, sum(known)), 1) if use and any(v["load"] is not None for v in use.values()) else None
         self.grown(rows, now)
         return rows
 
@@ -161,8 +167,11 @@ class Table:
             for line in f:
                 key, _, value = line.partition(":")
                 memory[key] = int(value.split()[0]) >> 10
+        card = self.card.now()
+        if card:
+            card["yours"] = self.drawn  # what is known of the programs that you may look into: at least this much
         return {"begun": begun, "hertz": HERTZ, "cpu": round(max(0, cpu)), "cores": os.cpu_count(), "load": round(os.getloadavg()[0], 1), "used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"],
-                "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": self.card.now()}
+                "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": card}
 
 
 def news(old, rows):
@@ -187,12 +196,19 @@ def watch(since=0):
     threading.Thread(target=ended, daemon=True).start()
     table.all()
     table.read()  # load is a difference between two moments
+    talk, turn, net = links.Links(), 0, {}
     time.sleep(0.5)
     while True:
         begun = time.monotonic()
         rows = table.read()
-        print(json.dumps({"all": table.all(), **news(old, rows), "said": said.news()}, separators=(",", ":")), flush=True)
-        old = rows
+        if turn % 2 == 0:  # every 4 s
+            try:
+                net = {"net": talk.now(table.gpu.owners())}
+            except (OSError, subprocess.SubprocessError) as exc:
+                net = {"net": {"why": str(exc), "near": [], "far": []}}
+        turn += 1
+        print(json.dumps({"all": table.all(), **news(old, rows), "said": said.news(), **net}, separators=(",", ":")), flush=True)
+        old, net = rows, {}
         took = time.monotonic() - begun
         time.sleep(max(EVERY - took, took * 9))  # at most a tenth of one processor
 
@@ -269,7 +285,7 @@ def show(count=25):
     print(f"processors {whole['cpu']} % of {whole['cores']}, load {whole['load']}, memory {whole['used']} of {whole['total']} MB, graphics card "
           + ", ".join([card["driver"], *(f"{word} {card[k]} {unit}" for k, word, unit in (("busy", "busy", "%"), ("awake", "awake", "%"), ("mhz", "at", "MHz")) if card.get(k) is not None)]))
     if card.get("plain"):
-        print("    that is no driver for the graphics card: the processor draws everything itself")
+        print("    that is no driver for the graphics card: the processor draws everything itself. " + (card["why"] or "Why is not known"))
     print(f"{'PID':>8} {'CPU %':>7} {'MB':>7} {'GPU %':>6} {'parts':>5}  {'user':<10} program")
     for pid, g in sorted(groups.items(), key=lambda i: (-i[1]["cpu"], -i[1]["mem"]))[:count]:
         print(f"{pid:>8} {g['cpu']:>7.1f} {g['mem']:>7} {'?' if g['gpu'] < 0 else round(g['gpu']):>6} {g['n']:>5}  {rows[pid]['user']:<10} {rows[pid]['name']}")

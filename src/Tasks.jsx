@@ -3,6 +3,7 @@ import { follow } from './stream.js';
 import { sure } from './sure.js';
 import Messages from './Messages.jsx';
 import History, { SPANS } from './History.jsx';
+import Links from './Links.jsx';
 
 const City = lazy(() => import('./City.jsx'));
 
@@ -20,6 +21,7 @@ const MOST = 60;
 const mb = (n) => (n >= 10240 ? `${(n / 1024).toFixed(0)} GB` : n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${n} MB`);
 const change = (n) => (n > 0 ? `+${mb(n)}` : n < 0 ? `−${mb(-n)}` : '');
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const net = (n) => { const bits = n * 8; return bits >= 1e6 ? `${(bits / 1e6).toFixed(bits >= 1e7 ? 0 : 1)} Mbit/s` : bits >= 1000 ? `${Math.round(bits / 1000)} kbit/s` : bits >= 1 ? 'under 1 kbit/s' : 'quiet'; };
 const share = (n) => (n < 0 ? '?' : `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} %`);
 
 const summed = (members, key) => members.reduce((s, r) => s + Math.max(0, r[key]), 0);
@@ -51,10 +53,11 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const [, setTurn] = useState(0);
-  const [view, setView] = useState('table'); // or city, or history
+  const [view, setView] = useState('table'); // or city, links, or history
   const [span, setSpan] = useState(3600); // of the history, in seconds
   const [past, setPast] = useState(null); // the moment that the 3D picture shows; nothing is now
-  const [then, setThen] = useState([]); // what ran at that moment
+  const [then, setThen] = useState({ nodes: [], links: [] }); // what ran at that moment
+  const [talk, setTalk] = useState([]); // connections between the nodes now, for the arcs
   const [playing, setPlaying] = useState(false);
   const [lately, setLately] = useState({}); // errors and warnings of each program in the last 10 minutes
   const [newer, setNewer] = useState(0); // grows when an error or warning has come
@@ -121,6 +124,14 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
     ask(link, `/history?ask=moment&nodes=${encodeURIComponent(wanted)}&end=${past}`, undefined, stop.signal).then(setThen).catch((e) => { if (!stop.signal.aborted) setSaid(e.message); });
     return () => stop.abort();
   }, [link, wanted, past]);
+  useEffect(() => {
+    if (view !== 'city' || past) return undefined;
+    const stop = new AbortController();
+    const look = () => { if (!document.hidden) ask(link, `/history?ask=links&nodes=${encodeURIComponent(wanted)}`, undefined, stop.signal).then((r) => setTalk(r.links)).catch(() => {}); }; // the towers tell when a node is lost
+    look();
+    const tick = setInterval(look, 4000);
+    return () => { clearInterval(tick); stop.abort(); };
+  }, [link, wanted, view, past]);
   useEffect(() => { // the whole time in half a minute
     if (!playing) return undefined;
     const tick = setInterval(() => setPast((at) => { const next = (at || Date.now() / 1000 - span) + span / 120; if (next < Date.now() / 1000 - 10) return next; setPlaying(false); return null; }), 250);
@@ -205,8 +216,8 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
     try { setSaid(`${there}: ${(await ask(link, '/do', { do: 'task', node: row.node, action, program: row.name, items: items.slice(0, 300) })).said}`); } catch (e) { setSaid(e.message.startsWith(`${there}: `) ? e.message : `${there}: ${e.message}`); }
     setBusy(false);
   };
-  const cityNodes = names.map((n) => { const old = past && then.find((t) => t.node === n); return { id: n, text: past ? `${called(n)}: ${old ? `${share(old.cpu)} of ${old.cores} processors, ${mb(old.used)}` : 'not recorded then'}` : `${called(n)}${seen.current[n]?.all ? `: ${seen.current[n].all.cpu} % of ${seen.current[n].all.cores} processors, ${mb(seen.current[n].all.used)}` : seen.current[n]?.end ? ': no connection' : ''}` }; });
-  const cityList = past ? then.flatMap((t) => t.programs.map((p) => ({ ...p, ...(t.marks.find((m) => m.run === `${p.pid}:${p.start}`) || {}), node: t.node, gpu: p.gpu ?? -1, id: `${t.node}:${p.pid}:${p.start}` }))) : list;
+  const cityNodes = names.map((n) => { const old = past && then.nodes.find((t) => t.node === n); return { id: n, text: past ? `${called(n)}: ${old ? `${share(old.cpu)} of ${old.cores} processors, ${mb(old.used)}` : 'not recorded then'}` : `${called(n)}${seen.current[n]?.all ? `: ${seen.current[n].all.cpu} % of ${seen.current[n].all.cores} processors, ${mb(seen.current[n].all.used)}` : seen.current[n]?.end ? ': no connection' : ''}` }; });
+  const cityList = past ? then.nodes.flatMap((t) => t.programs.map((p) => ({ ...p, ...(t.marks.find((m) => m.run === `${p.pid}:${p.start}`) || {}), node: t.node, gpu: p.gpu ?? -1, id: `${t.node}:${p.pid}:${p.start}` }))) : list;
   const gone = view === 'city' && past && !one && cityList.find((r) => r.id === picked);
   const toProgram = (m) => { // from a message to the program that said it, if it still runs
     const row = list.find((r) => r.node === m.node && m.run === `${r.pid}:${r.start}`) || list.find((r) => r.node === m.node && m.program && r.name === m.program);
@@ -258,7 +269,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
     <div className="row bar"><strong>Task manager</strong><span className="tools">
       <button type="button" className="small" aria-pressed={!every} onClick={() => setEvery(false)}>{called(node || 'here')}</button>
       {reached.length > 1 && <button type="button" className="small" aria-pressed={every} onClick={() => setEvery(true)}>All nodes</button>}
-      <span className="views" role="group" aria-label="Show as">{[['table', 'Table'], ['city', '3D'], ['history', 'History and messages']].map(([k, label]) => <button key={k} type="button" className="small" aria-pressed={view === k} onClick={() => { setView(k); if (k !== 'table') setParts(false); }}>{label}</button>)}</span>
+      <span className="views" role="group" aria-label="Show as">{[['table', 'Table'], ['city', '3D'], ['links', 'Connections'], ['history', 'History and messages']].map(([k, label]) => <button key={k} type="button" className="small" aria-pressed={view === k} onClick={() => { setView(k); if (k !== 'table') setParts(false); }}>{label}</button>)}</span>
       {view === 'table' && <><button type="button" className="small" aria-pressed={parts} title="Not each program as one row, but each of its processes" onClick={() => setParts(!parts)}>Every process</button>
       <button type="button" className="small" aria-pressed={own} title="Only what runs as you, which is what you can control" onClick={() => setOwn(!own)}>Only mine</button>
       <button type="button" className="small" aria-pressed={Boolean(mark)} title="Which programs take more or less memory, start or end from now on? For example before and after you open something" onClick={() => { if (mark) { setMark(null); setSort('cpu'); } else compare(); }}>{mark ? 'Stop comparing' : 'Compare from now'}</button></>}
@@ -267,16 +278,17 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
     <div className="whole">{names.map((n) => {
       const { all: now, line = [], end } = seen.current[n] || {};
       const card = now?.gpu;
-      const work = (g) => g?.busy ?? g?.awake;
+      const work = (g) => g?.busy ?? g?.awake ?? g?.yours;
       return <div key={n} data-testid="task-node"><strong>{called(n)}</strong>
-        {end ? <span className="warn">{end}</span> : now && <><span><Line values={line.map((l) => l.cpu)} label={`Processors of ${called(n)} in the last two minutes`} />CPU {now.cpu} % of {now.cores}</span>
-          <span><Line values={line.map((l) => (100 * l.used) / l.total)} label={`Memory of ${called(n)} in the last two minutes`} />Memory {mb(now.used)} of {mb(now.total)}{now.swap > 100 && `, ${mb(now.swap)} swapped out`}</span>
-          {card && <span title={card.busy == null ? 'How much of the time the card was not asleep. It was busy for less than that.' : card.driver}>{work(card) != null && <Line values={line.map((l) => work(l.gpu) ?? 0)} label={`Graphics card of ${called(n)} in the last two minutes`} />}
-            GPU {card.plain ? 'has no driver: the processors draw' : card.busy != null ? `${card.busy} %` : card.awake != null ? `awake ${card.awake} %` : card.driver}{card.mhz ? `, ${card.mhz} MHz` : ''}</span>}</>}</div>;
+        {end ? <span className="warn">{end}</span> : now && <><span><Line values={line.map((l) => l.cpu)} label={`Processors of ${called(n)} in the last two minutes`} /><b>CPU {now.cpu} % of {now.cores}, load {now.load}</b></span>
+          <span><Line values={line.map((l) => (100 * l.used) / l.total)} label={`Memory of ${called(n)} in the last two minutes`} /><b>Memory {mb(now.used)} of {mb(now.total)}{now.swap > 100 && `, ${mb(now.swap)} swapped out`}</b></span>
+          {card && <span title={card.plain ? card.why : card.busy == null && card.awake != null ? 'How much of the time the card was not asleep. It was busy for less than that.' : card.name || card.driver}>{work(card) != null && <Line values={line.map((l) => work(l.gpu) ?? 0)} label={`Graphics card of ${called(n)} in the last two minutes`} />}
+            <b>GPU {card.plain ? 'has no driver: the processors draw' : card.busy != null ? `${card.busy} %` : card.awake != null ? `awake ${card.awake} %` : card.yours != null ? `at least ${card.yours} %` : card.driver}{card.mhz ? `, ${card.mhz} MHz` : ''}{card.warm ? `, ${card.warm} °C` : ''}</b></span>}</>}{card?.plain && card.why && <small>{card.why}</small>}</div>;
     })}</div>
+    {view === 'links' && <Links link={link} ask={ask} names={names} called={called} list={list} newer={newer} onProgram={toProgram} net={net} />}
     {view === 'history' && <History link={link} ask={ask} names={names} called={called} span={span} setSpan={setSpan} newer={newer} recording={recording} share={share} mb={mb} onProgram={toProgram} onMoment={(at) => { setPast(at); setView('city'); }} />}
     {view === 'city' && <Suspense fallback={<p className="dim">Loading the 3D view…</p>}>
-      <City nodes={cityNodes} list={cityList} picked={picked} onPick={(id) => setPicked(id === picked ? '' : id)} share={share} mb={mb} />
+      <City nodes={cityNodes} list={cityList} links={past ? then.links : talk} net={net} onLink={() => setView('links')} picked={picked} onPick={(id) => setPicked(id === picked ? '' : id)} share={share} mb={mb} />
       <div className="row" data-testid="replay"><button type="button" className="small" title="What was recorded, the whole time in half a minute" onClick={() => { if (!playing && (!past || past > Date.now() / 1000 - span / 10)) setPast(Date.now() / 1000 - span); setPlaying(!playing); }}>{playing ? 'Stop' : 'Play'}</button>
         <select aria-label="How far back" value={span} onChange={(e) => { setSpan(Number(e.target.value)); setPast(null); }}>{SPANS.map(([s, name]) => <option key={s} value={s}>last {name}</option>)}</select>
         <input type="range" aria-label="Moment" min={-span} max="0" step={Math.max(10, span / 720)} value={past ? Math.round(past - Date.now() / 1000) : 0} onChange={(e) => { setPlaying(false); setPast(Number(e.target.value) > -10 ? null : Date.now() / 1000 + Number(e.target.value)); }} />
