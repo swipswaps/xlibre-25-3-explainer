@@ -35,7 +35,9 @@ import math
 import os
 import re
 import socket
+import signal
 import subprocess
+import threading
 import time
 
 import network
@@ -168,8 +170,13 @@ def options(node, every, way):
 
 # A connection to ARGV[1], port ARGV[2], in the input and output of a command: what "ssh -W" does, without the ssh server's consent.
 PIPE = '''import os,socket,sys,threading
-try: s=socket.create_connection((sys.argv[1],int(sys.argv[2])),8)
-except OSError as e: sys.exit("no connection to the next node: %s"%(e.strerror or e))
+try: s=socket.create_connection((sys.argv[1],int(sys.argv[2])),4)
+except OSError as e:
+    import subprocess
+    try: r=subprocess.run(["ip","-o","route","get",sys.argv[1]],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True).stdout.split()
+    except OSError: r=[]
+    c=r[r.index("dev")+1] if "dev" in r[:-1] else ""
+    sys.exit("no connection to the next node: %s%s"%(e.strerror or e,c and " (%s %s)"%("a router behind" if "via" in r else "directly on",c)))
 s.settimeout(None)
 s.setsockopt(6,1,1)
 def f():
@@ -213,21 +220,79 @@ def away(address):
         return exc.strerror or str(exc)
 
 
+# What "ssh -v" says when a step of the sign-in is done, and what that step is. Through another node the first is missing,
+# because a program makes the connection; the second then holds the sign-in to that node as well.
+STEPS = (("debug1: Connection established", "reaching it over the network"), ("debug1: Remote protocol version", "waiting for its ssh server"),
+         ("debug1: SSH2_MSG_NEWKEYS received", "agreeing on keys"), ("Authenticated to ", "checking your key"), ("debug1: Exit status", "opening the session"))
+SLOW = 3000  # ms
+
+
+def listen(argv, limit, steps_there=STEPS):
+    """Run ssh and write down when each step was done. Gives (code or None when time ran out, its own words, {step: ms}, the step that it was in)."""
+    begun, last, words, steps, echo, late = time.monotonic(), 0, [], {}, False, []
+    todo = list(steps_there)
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=nodes.quiet_env(), start_new_session=True)
+
+    def stop():
+        late.append(1)
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)  # and the ssh to a node in between
+    clock = threading.Timer(limit, stop)
+    clock.start()
+    try:
+        for raw in proc.stderr:
+            line = raw.decode(errors="replace").rstrip()
+            at = next((i for i, (mark, _) in enumerate(todo) if line.startswith(mark)), None)
+            if at is not None:
+                now_ms = round(1000 * (time.monotonic() - begun))
+                steps[todo[at][1]], last, todo = now_ms - last, now_ms, todo[at + 1:]
+            # ssh repeats the program that makes the connection, over several lines. Those are no messages.
+            echo = "Executing proxy command" in line or echo and not line.startswith("debug1:")
+            if not echo and not line.startswith(("debug1:", "Authenticated to ", "Transferred:", "Bytes per second:")):
+                words.append(line)
+        code = proc.wait()
+    finally:
+        clock.cancel()
+        proc.stderr.close()
+    return None if late else code, "\n".join(words), steps, todo[0][1] if todo else ""
+
+
 def prove(node, every, way):
     """Sign in over this way. Only that counts: a bare answer may come from another computer that has the address now."""
-    argv, begun = nodes.ssh(node, every, "-T", way=way, share=False, wait=PATIENCE) + ["true"], time.monotonic()
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=nodes.quiet_env(), timeout=PATIENCE * 3, check=False)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "why": f"no sign-in within {PATIENCE * 3} s"}
-    if done.returncode != 255:
-        return {"ok": True, "ms": round(1000 * (time.monotonic() - begun)), "why": ""}
-    state, text = nodes.why(done.stderr.decode(errors="replace"))
+    relay = split(way)[1] or not way and node.get("via", "")
+    # Through another node there are two sign-ins, one after the other. With the time for one, ssh gave up before the node in between could say why.
+    argv, begun = nodes.ssh(node, every, "-T", "-v", way=way, share=False, wait=10 if relay else PATIENCE) + ["true"], time.monotonic()
+    code, words, steps, step = listen(argv, PATIENCE * 3, STEPS[1:] if relay else STEPS)
+    if code is None:
+        return {"ok": False, "why": f"no sign-in within {PATIENCE * 3} s. It stopped at {step}"}
+    if code != 255:
+        return {"ok": True, "ms": round(1000 * (time.monotonic() - begun)), "why": "", "steps": steps}
+    if at := relay and re.search(r"no connection to the next node: (.+?)(?: \((a router behind|directly on) (\S+)\))?$", words, re.M):
+        kind = next((a["kind"] for a in entry(node).get("known", []) if a["address"] == split(way)[0]), "")
+        if at[2] == "a router behind" and kind == "tunnel":  # it asked its router for an address that exists only inside a tunnel
+            return {"ok": False, "away": True, "why": f"{relay} is not in that tunnel"}
+        return {"ok": False, "why": f"{relay} gets no connection to that address: {at[1]}" + (f" ({at[2]} its {at[3]})" if at[2] else "")}
+    state, text = nodes.why(words)
     if way and state in ("changed", "new"):
         text = "another computer answers there: its key is not that of this node, so nothing was sent"
     elif "UNKNOWN port" in text:  # how ssh names the other end when it was reached through a program
-        text = f"no answer through {split(way)[1] or node.get('via', 'the other node')}"
+        text = f"no answer through {relay or 'the other node'}. It stopped at {step}"
     return {"ok": False, "why": text}
+
+
+def slowest(row):
+    """The step of a slow sign-in that took most of the time, or None."""
+    return max(row["steps"].items(), key=lambda s: s[1]) if row.get("ok") and row.get("ms", 0) >= SLOW and row.get("steps") else None
+
+
+def verdict(name, rows):
+    """All direct ways are slow, and in the same step: then it is the node, not one of its networks. A sentence, or ""."""
+    direct = [r for r in rows if r.get("ok") and r.get("hops") == 1]
+    steps = {(slowest(r) or [""])[0] for r in direct}
+    if len(direct) < 2 or len(steps) != 1 or "" in steps:
+        return ""
+    step = steps.pop()
+    return f"All {len(direct)} direct ways to {name} are slow in the same step, {step}." + ("" if step == STEPS[0][1] else f" So {name} itself is slow there, not one of its networks")
 
 
 def attempt(node, every, way, wait):
@@ -284,7 +349,7 @@ def note(mine, result):
     was = bool(held(old, result["at"]))
     if old.get("ok") and not result["ok"] and not result.get("away"):
         count = min(radios.MOST, count + radios.DROP)
-    new = {k: result[k] for k in ("ok", "ms", "why", "at", "away") if k in result}
+    new = {k: result[k] for k in ("ok", "ms", "why", "at", "away", "steps") if k in result}
     if count >= 1:
         new.update(worn=round(count), held=was or count >= radios.UNSTABLE)
     mine["tests"][result["key"]] = new
@@ -353,8 +418,8 @@ def view(node, every):
     if not mine.get("known") and not mine.get("tests"):
         return None
     tests = mine.get("tests", {})
-    return {"now": mine.get("now", ""), "since": mine.get("since", 0),
-            "rows": [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {}), "held": held(tests.get(w["key"], {}))} for w in ways(node, every)]}
+    rows = [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {}), "held": held(tests.get(w["key"], {}))} for w in ways(node, every)]
+    return {"now": mine.get("now", ""), "since": mine.get("since", 0), "slow": verdict(node["name"], rows), "rows": [{**r, "slowest": slowest(r)} for r in rows]}
 
 
 def show(node, every, addresses=True):
@@ -367,10 +432,13 @@ def show(node, every, addresses=True):
     settle(node, rows, best)
     used, far = now(node), sum(bool(r.get("away")) for r in rows)
     fine = sum(r["ok"] for r in rows)
-    print(f"[{'SUCCESS' if fine else 'FAILURE'}] {node['name']}: {fine} of {len(rows) - far} ways work" + (f"; {far} more {'is' if far == 1 else 'are'} in networks that this computer is not in now" if far else "") + ("" if fine else ". It may be off or asleep"), flush=True)
+    print(f"[{'SUCCESS' if fine else 'FAILURE'}] {node['name']}: {fine} of {len(rows) - far} ways work" + (f"; {far} more {'is' if far == 1 else 'are'} in networks that this computer, or the node in between, is not in now" if far else "") + ("" if fine else ". It may be off or asleep"), flush=True)
     for r in sorted(rows, key=lambda r: bool(r.get("away"))):
         name = f"{r['key'] or node['address']} ({r['kind']}{', ' + r['card'] + ' there' if r['card'] else ''})" if addresses else r["kind"]
-        print(f"  {'works' if r['ok'] else 'away ' if r.get('away') else 'no   '}  {name}" + (f", sign-in takes {r['ms']} ms" if r["ok"] else f": {r['why'] if addresses else PLACES.sub('(address)', r['why'])}") + ("  <- used" if r["key"] == used and fine else ""), flush=True)
+        most = slowest(r)
+        print(f"  {'works' if r['ok'] else 'away ' if r.get('away') else 'no   '}  {name}" + (f", sign-in takes {r['ms']} ms" + (f", {most[1]} of them for {most[0]}" if most else "") if r["ok"] else f": {r['why'] if addresses else PLACES.sub('(address)', r['why'])}") + ("  <- used" if r["key"] == used and fine else ""), flush=True)
+    if words := verdict(node["name"], rows):
+        print(f"  [INFO] {words}", flush=True)
     return fine > 0
 
 

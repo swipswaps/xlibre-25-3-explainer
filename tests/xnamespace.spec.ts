@@ -212,8 +212,8 @@ test('local: the control desk asks its helper, and copies commands without one',
       asks.push(Object.fromEntries(url.searchParams));
       await answer({
         net: { start: end - 900, end, step: 60, why: '', marks: [{ node: 'attic', at: end - 300, level: 4, who: 'connections', text: 'attic is now reached by 198.51.100.2, because <b>x</b>' }],
-          nodes: { here: { ways: {}, cards: {} }, attic: { cards: {}, now: { now: '198.51.100.2', since: end - 300, rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: end - 60 },
-            { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 210, why: '', at: end - 60, ping: 12, loss: 20 }, { key: '203.0.113.9', address: '203.0.113.9', kind: 'Wi-Fi', card: 'wlp2s0', hops: 1, ok: false, away: true, why: 'Network is unreachable', at: end - 60 }] },
+          nodes: { here: { ways: {}, cards: {} }, attic: { cards: {}, now: { now: '198.51.100.2', since: end - 300, slow: 'All 2 direct ways to attic are slow in the same step', rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: end - 60 },
+            { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 5600, slowest: ['opening the session', 4100], why: '', at: end - 60, ping: 12, loss: 20 }, { key: '203.0.113.9', address: '203.0.113.9', kind: 'Wi-Fi', card: 'wlp2s0', hops: 1, ok: false, away: true, why: 'Network is unreachable', at: end - 60 }] },
           ways: { '': [[8, 12, 12, 9, 1, null], [9, 12, 6, 10, 1, null], [10, 12, 0, null, 0, 0], [11, 12, 0, null, 0, null]], '198.51.100.2': [[9, 12, 12, 11, 0, null], [10, 12, 12, 12, 1, 1]] } } } },
         repeats: { start: end - 3600, end, more: false, rows: [{ node: 'attic', who: 'watch', unit: 'watch.service', level: 3, n: 1200, kinds: 1, parts: [0, 3, 9], from: ['here'], callers: [], said: [{ n: 1200, at: end - 3600, last: end, level: 3, guess: 6, who: 'watch', text: 'Error: <i>locked</i>' }] }] },
         recent: { attic: [{ run: '7:70', bad: 4, odd: 0 }], here: [] },
@@ -300,8 +300,10 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(net.getByTestId('net-verdict')).toContainText('20 % of the pings to attic were lost');
   await expect(net.getByTestId('net-verdict')).toContainText('so there is no reserve');
   const attic = net.getByTestId('net-node').filter({ hasText: 'the usual address' });
+  await expect(attic).toContainText('signing in takes 5.6 s, 4.1 s of it for opening the session');
+  await expect(attic.getByTestId('net-slow')).toContainText('slow in the same step.');
   await expect(attic).toContainText('38 % answered, 9.5 ms, longest gap 2 minutes; 1 of 1 sign-ins failed');
-  await expect(attic).toContainText('1 more of its addresses is in networks that this computer is not in now');
+  await expect(attic).toContainText('1 more of its addresses is in networks that this computer, or the node in between, is not in now');
   await expect(attic).toContainText('1 of 2 ways work · 0 of 2 cards steady');
   await expect(attic).toContainText('<b>no answer</b>');
   // A card that works now but keeps dropping out is not called fine; when it did is on the same time line.
