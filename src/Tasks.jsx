@@ -60,6 +60,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
   const [talk, setTalk] = useState([]); // connections between the nodes now, for the arcs
   const [playing, setPlaying] = useState(false);
   const [lately, setLately] = useState({}); // errors and warnings of each program in the last 10 minutes
+  const [loops, setLoops] = useState([]); // what fails again and again in the last hour
   const [newer, setNewer] = useState(0); // grows when an error or warning has come
   const [dayAgo] = useState(() => Math.floor(Date.now() / 1000 - 86400));
   const mine = useRef({}).current;
@@ -86,7 +87,8 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
       now.set.forEach((change) => { if (rows.has(change.pid)) rows.set(change.pid, { ...rows.get(change.pid), ...change }); });
       seen.current[now.node] = { rows, all: now.all, line: [...old.line, now.all].slice(-MOST) };
       setTurn((n) => n + 1);
-      if (now.said) setNewer((n) => n + 1);
+      // Where something is said all the time, look again every 5 s, not at each word.
+      if (now.said && !mine.wait) mine.wait = setTimeout(() => { mine.wait = 0; mine.told = Date.now(); setNewer((n) => n + 1); }, Math.max(0, 5000 - Date.now() + (mine.told || 0)));
     };
     (async () => {
       while (!stop.signal.aborted) {
@@ -113,9 +115,10 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
 
   useEffect(() => {
     const stop = new AbortController();
+    const again = () => ask(link, `/history?ask=repeats&nodes=${encodeURIComponent(wanted)}`, undefined, stop.signal).then((r) => setLoops(r.rows.filter((l) => l.level <= 3))).catch(() => {});
     const look = () => ask(link, `/history?ask=recent&nodes=${encodeURIComponent(wanted)}`, undefined, stop.signal).then(setLately).catch(() => {}); // only marks; the history says what is wrong
-    const wait = setTimeout(look, 600); // the history is written a moment after the page is told
-    const tick = setInterval(look, 60000);
+    const wait = setTimeout(() => { look(); if (Date.now() - mine.asked < 30000 && mine.askedFor === wanted) return; mine.asked = Date.now(); mine.askedFor = wanted; again(); }, 600); // the history is written a moment after the page is told
+    const tick = setInterval(() => { look(); again(); }, 60000);
     return () => { clearTimeout(wait); clearInterval(tick); stop.abort(); };
   }, [link, wanted, newer]);
   useEffect(() => {
@@ -164,6 +167,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
   const shown = all || terms.length ? fits.slice(0, 500) : fits.slice(0, 15);
   const one = list.find((r) => r.id === picked);
   if (one && !shown.includes(one) && fits.includes(one)) shown.push(one); // what you look at does not slip away
+  if (one) mine.one = one; // so that it can be named when it has ended
   const loading = names.filter((n) => !seen.current[n]?.all && !seen.current[n]?.end).map(called);
 
   if (trail.current.id !== picked) trail.current = { id: picked, points: [] };
@@ -285,6 +289,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
           {card && <span title={card.plain ? card.why : card.busy == null && card.awake != null ? 'How much of the time the card was not asleep. It was busy for less than that.' : card.name || card.driver}>{work(card) != null && <Line values={line.map((l) => work(l.gpu) ?? 0)} label={`Graphics card of ${called(n)} in the last two minutes`} />}
             <b>GPU {card.plain ? 'has no driver: the processors draw' : card.busy != null ? `${card.busy} %` : card.awake != null ? `awake ${card.awake} %` : card.yours != null ? `at least ${card.yours} %` : card.driver}{card.mhz ? `, ${card.mhz} MHz` : ''}{card.warm ? `, ${card.warm} °C` : ''}</b></span>}</>}{card?.plain && card.why && <small>{card.why}</small>}</div>;
     })}</div>
+    {loops.length > 0 && view !== 'history' && <p className="loops" role="status" data-testid="loops"><strong className="bad">✖ Again and again in the last hour:</strong> {loops.slice(0, 3).map((l) => `${l.unit || l.who} on ${called(l.node)} × ${l.n.toLocaleString()}`).join(', ')}{loops.length > 3 && ` and ${loops.length - 3} more`} <button type="button" className="small" onClick={() => { setSpan(3600); setView('history'); setParts(false); }}>What is it?</button></p>}
     {view === 'links' && <Links link={link} ask={ask} names={names} called={called} list={list} newer={newer} onProgram={toProgram} net={net} />}
     {view === 'history' && <History link={link} ask={ask} names={names} called={called} span={span} setSpan={setSpan} newer={newer} recording={recording} share={share} mb={mb} onProgram={toProgram} onMoment={(at) => { setPast(at); setView('city'); }} />}
     {view === 'city' && <Suspense fallback={<p className="dim">Loading the 3D view…</p>}>
@@ -294,6 +299,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
         <input type="range" aria-label="Moment" min={-span} max="0" step={Math.max(10, span / 720)} value={past ? Math.round(past - Date.now() / 1000) : 0} onChange={(e) => { setPlaying(false); setPast(Number(e.target.value) > -10 ? null : Date.now() / 1000 + Number(e.target.value)); }} />
         <strong>{past ? new Date(past * 1000).toLocaleString() : 'Now'}</strong>{past && <button type="button" className="small primary" onClick={() => { setPlaying(false); setPast(null); }}>Back to now</button>}</div>
       {one && <div className="more" data-testid="task-more"><h4>{one.name} on {called(one.node)}{past && `, now: ${share(one.cpu)}, ${mb(one.mem)}`}</h4>{inspect(one)}</div>}
+      {!one && !gone && picked && mine.one?.id === picked && <p data-testid="task-more"><strong>{mine.one.name}</strong> on {called(mine.one.node)} has ended. Last seen: {share(mine.one.cpu)}, {mb(mine.one.mem)}. <code>{mine.one.command}</code></p>}
       {gone && <p data-testid="task-more"><strong>{gone.name}</strong> on {called(gone.node)} does not run any more. Then: {share(gone.cpu)}, {mb(gone.mem)}. <code>{gone.command}</code></p>}</Suspense>}
     {view === 'table' && <><div className="row"><input aria-label="Find a process" placeholder="Find: a name, user, number or part of the command" value={words} spellCheck="false" onChange={(e) => setWords(e.target.value)} />
       <span className="dim">{parts ? `${fits.length} process${fits.length === 1 ? '' : 'es'}` : many(fits.length, 'program')}. Keys in the table: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>s</kbd> sorts, <kbd>p</kbd> holds still, <kbd>Del</kbd> ends.</span></div>

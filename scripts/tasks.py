@@ -27,6 +27,7 @@ import links
 import messages
 
 EVERY = 2
+LOOK = 4  # a process that did not work since the last time is only looked into every so many times
 NOISE, PAST = 16, 150  # MB that come and go in every program; how many moments are remembered to see it grow
 PAGE, HERTZ = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_CLK_TCK")
 # A program ends below these: what they start is a program of its own.
@@ -41,10 +42,18 @@ SIGNALS = {"end": signal.SIGTERM, "force": signal.SIGKILL, "pause": signal.SIGST
 DONE = {"end": "ended", "force": "ended by force", "pause": "paused", "continue": "running again", "slower": "gives way to others now", "normal": "has normal priority again"}
 
 
+def small(path):
+    """One short file of /proc. Without the layers of open(), which cost more than the kernel's answer."""
+    handle = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        return os.read(handle, 4096)
+    finally:
+        os.close(handle)
+
+
 def stat_of(pid, proc="/proc"):
     """The fields of stat after the name, which may hold spaces and brackets itself; and the name."""
-    with open(f"{proc}/{pid}/stat", encoding="utf-8", errors="replace") as f:
-        text = f.read()
+    text = small(f"{proc}/{pid}/stat").decode("utf-8", "replace")
     end = text.rindex(")")
     return text[end + 2:].split(), text[text.index("(") + 1:end]
 
@@ -65,6 +74,7 @@ class Table:
         self.proc, self.fixed, self.ticks, self.when, self.whole = proc, {}, {}, None, None
         self.gpu, self.card, self.names = gpu_use.Use(proc), gpu_use.Card(), {}
         self.past, self.drawn = {}, None
+        self.held, self.turn = {}, 0
         self.above = set()  # this program and what started it
         pid = os.getpid()
         while pid > 1:
@@ -99,33 +109,38 @@ class Table:
         return self.fixed[pid]
 
     def read(self):
-        rows, now, spent = {}, time.monotonic(), {}
+        rows, now, spent, held, quiet = {}, time.monotonic(), {}, {}, set()
+        self.turn += 1
         for pid in map(int, filter(str.isdigit, os.listdir(self.proc))):
             try:
                 f, comm = stat_of(pid, self.proc)
-                with open(f"{self.proc}/{pid}/statm") as m:
-                    _, held, shared, *_ = map(int, m.read().split())
+                start, work, old = int(f[19]), int(f[11]) + int(f[12]), self.ticks.get(pid)
+                # Who did not work cannot have opened or taken much either (a tick is 1/100 s, so look again now and then).
+                if old == (start, work) and (pid + self.turn) % LOOK and pid in self.held:
+                    held[pid] = self.held[pid]
+                    quiet.add(pid)
+                else:
+                    held[pid] = tuple(map(int, small(f"{self.proc}/{pid}/statm").split()[1:3]))
             except (OSError, ValueError):
                 continue  # it has just ended
-            parent, start = int(f[1]), int(f[19])
+            parent = int(f[1])
             if pid == 2 or parent == 2:  # parts of the kernel
                 continue
             about = self.about(pid, start, comm)
             if not about:
                 continue
-            spent[pid] = start, int(f[11]) + int(f[12])
-            old = self.ticks.get(pid)
+            spent[pid] = start, work
             cpu = (spent[pid][1] - old[1]) * 100 / HERTZ / (now - self.when) if old and old[0] == start else 0.0 if not self.when else spent[pid][1] * 100 / HERTZ / max(now - self.when, 0.1)
             # Memory of its own: pages that are also in files or in other processes would count many times.
-            rows[pid] = {**about, "parent": parent, "state": f[0], "nice": int(f[16]), "threads": int(f[17]), "cpu": round(max(0.0, cpu), 1), "mem": max(0, held - shared) * PAGE >> 20}
+            rows[pid] = {**about, "parent": parent, "state": f[0], "nice": int(f[16]), "threads": int(f[17]), "cpu": round(max(0.0, cpu), 1), "mem": max(0, held[pid][0] - held[pid][1]) * PAGE >> 20}
         self.fixed = {p: v for p, v in self.fixed.items() if p in rows}
-        self.ticks, self.when = spent, now
+        self.ticks, self.when, self.held = spent, now, held
         for pid, row in rows.items():
             top = pid
             while rows[top]["parent"] > 1 and rows.get(rows[top]["parent"]) and rows[rows[top]["parent"]]["comm"] not in STARTERS:
                 top = rows[top]["parent"]
             row["group"] = top
-        use, unknown = self.gpu.sample({p: r["start"] for p, r in rows.items()}, {p: r["group"] for p, r in rows.items()}), self.gpu.hidden()
+        use, unknown = self.gpu.sample({p: r["start"] for p, r in rows.items()}, {p: r["group"] for p, r in rows.items()}, quiet), self.gpu.hidden()
         for pid, row in rows.items():
             mine = use.get(pid)
             load = mine and mine["load"]
@@ -291,11 +306,31 @@ def show(count=25):
         print(f"{pid:>8} {g['cpu']:>7.1f} {g['mem']:>7} {'?' if g['gpu'] < 0 else round(g['gpu']):>6} {g['n']:>5}  {rows[pid]['user']:<10} {rows[pid]['name']}")
 
 
+def cost(times=5):
+    """What one look at this computer costs it, part by part: milliseconds of one processor. The parts are those of watch()."""
+    table, talk, spent = Table(), links.Links(), {}
+    table.all()
+    table.read()
+    for n in range(times):
+        time.sleep(1)
+        for name, part in (("processes, memory and graphics card", table.read), ("the computer as a whole", table.all), ("connections", lambda: talk.now(table.gpu.owners()))):
+            begun = time.process_time()
+            rows = part()
+            spent[name] = spent.get(name, 0) + time.process_time() - begun
+            count = len(rows) if name.startswith("processes") else count
+    for name, seconds in spent.items():
+        print(f"{seconds / times * 1000:7.1f} ms  {name}" + (f", {count} processes" if name.startswith("processes") else ""))
+    first, whole, talks = (s / times * 1000 for s in spent.values())
+    print(f"{(first + whole) / EVERY / 10 + talks / EVERY / 20:7.1f} %   of one processor while the task manager is open")
+
+
 def main(words):
     if words[:1] == ["watch"] and all(w.isdigit() for w in words[1:]):
         watch(*map(int, words[1:2]))
     elif words[:1] == ["show"] and all(w.isdigit() for w in words[1:]):
         show(*map(int, words[1:2]))
+    elif words == ["cost"]:
+        cost()
     elif words[:1] == ["act"] and len(words) > 2:
         print(act(words[1], words[2:]))
     else:

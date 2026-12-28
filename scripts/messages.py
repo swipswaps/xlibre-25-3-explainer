@@ -25,6 +25,8 @@ FIELDS = "MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_PID,_SYSTEMD_UNIT,_SYSTEMD_U
 LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 LONGEST, MOST = 16000, 500  # letters of one message; lines in one go, so that a flood does not make a busy computer busier
 BAD, ODD = re.compile(r"error|critical|fatal|fail|segfault|traceback|abort|\(EE\)", re.I), re.compile(r"warn|\(WW\)", re.I)
+# A program may say "Error: ..." at the level of an everyday message. Then its words count, and the row says at which level it was sent.
+SAYS = re.compile(r"^\W*(?:[\w./-]+: )?(?:(?:fatal|internal|critical) )?(?:error|fatal|panic|traceback|segmentation fault)\b(?!\W*(?:0|none|nil|null|no|false)\b)", re.I)
 SPEAKER = re.compile(r"^\((?:process|([\w.-]+)):(\d+)\):")  # GLib: (xfwm4:1234): Gtk-WARNING **: ...
 
 
@@ -60,10 +62,12 @@ def from_journal(line):
         at = int(f["__REALTIME_TIMESTAMP"]) / 1e6
     except (ValueError, KeyError, TypeError):
         return None
-    level = whole(f.get("PRIORITY"))
-    return {"key": key_of(f.get("__CURSOR", line)), "at": at, "last": at, "times": 1, "level": int(level) if level in set("01234567") and level else 6, "source": "journal",
+    level, text = whole(f.get("PRIORITY")), cut(whole(f.get("MESSAGE")))
+    level = int(level) if level in set("01234567") and level else 6
+    sent = level if level in (5, 6) and SAYS.match(text) else 0
+    return {"key": key_of(f.get("__CURSOR", line)), "at": at, "last": at, "times": 1, "level": 3 if sent else level, "guess": sent, "source": "journal",
             "who": whole(f.get("SYSLOG_IDENTIFIER") or f.get("_COMM")) or "unknown", "unit": whole(f.get("UNIT") or f.get("USER_UNIT") or f.get("_SYSTEMD_USER_UNIT") or f.get("_SYSTEMD_UNIT")),
-            "pid": number(f.get("COREDUMP_PID") or f.get("OBJECT_PID") or f.get("_PID")), "text": cut(whole(f.get("MESSAGE")))}
+            "pid": number(f.get("COREDUMP_PID") or f.get("OBJECT_PID") or f.get("_PID")), "text": text}
 
 
 def together(rows):
@@ -120,8 +124,8 @@ class File:
         return out
 
 
-def x_server():
-    """The errors and warnings in the log of each X server that runs. Its times count from the start of the computer."""
+def x_server(since=0):
+    """The errors and warnings since then in the log of each X server that runs. Its times count from the start of the computer."""
     out = []
     begun = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
     for path in sorted(glob.glob("/var/log/Xorg.*.log") + glob.glob(os.path.expanduser("~/.local/share/xorg/Xorg.*.log"))):
@@ -136,6 +140,8 @@ def x_server():
             found = re.match(r"\[\s*(\d+\.\d+)\] \((EE|WW)\) ?(.*)", line)
             if found and not found[3].startswith("warning, (EE) error"):  # that line explains the signs
                 at = begun + float(found[1])
+                if at < since:
+                    continue
                 out.append({"key": key_of(path, line), "at": at, "last": at, "times": 1, "level": 3 if found[2] == "EE" else 4, "source": path, "who": "X server", "unit": "", "pid": 0, "text": cut(line)})
     return out
 
@@ -196,7 +202,7 @@ class Said:
             self.proc.terminate()
 
     def news(self):
-        out = x_server() if self.first else []
+        out = x_server(self.since) if self.first else []
         self.first = False
         for path in glob.glob(self.folder + "/*.log"):
             if not path.endswith("/control.log"):  # the helper's own
@@ -223,7 +229,7 @@ def often(row):
 
 
 def tell(row, lines=8):
-    print(f"{when(row['last'])}  {LEVELS[row['level']]:<8} {row['who']}{'[' + str(row['pid']) + ']' if row['pid'] else ''}" + (f", {row['unit']}" if row["unit"] and row["unit"] != row["who"] else "")
+    print(f"{when(row['last'])}  {LEVELS[row['level']]:<8} {'(sent as ' + LEVELS[row['guess']] + ') ' if row.get('guess', 0) > 1 else ''}{row['who']}{'[' + str(row['pid']) + ']' if row['pid'] else ''}" + (f", {row['unit']}" if row["unit"] and row["unit"] != row["who"] else "")
           + (f"  × {row['times']} since {when(row['at'])}{often(row)}" if row["times"] > 1 else ""))
     text = row["text"].splitlines() or ["(no text)"]
     print("\n".join("    " + t for t in text[:lines]) + (f"\n    [{len(text) - lines} more lines in the app]" if len(text) > lines else ""))

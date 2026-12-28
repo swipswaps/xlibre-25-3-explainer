@@ -111,11 +111,17 @@ The same in pictures, from a history that your computer records in an SQLite fil
 - **History and messages** ([d3][d3js]): processors, memory and messages of all nodes on one time line. Drag over a time to see what used the processors then and what was said; click a moment for
   "All messages around it". Under each message: copy it, see what else happened then, or go to its program with its buttons.
   "Go to the most" jumps to the moment with the most work or memory of each node; ▲ and ▼ compare a program with the same length of time before.
+- **What comes again and again** is the first list there: each service that says something five times or more, with its words, how often, and when. If something fails that way, a red line above
+  the table says so. "What is it?" shows what [systemd][s-sctl] knows of that service on its node: what it runs, what starts it, and its last lines. Services of yours can be stopped, switched off and on, and started again from
+  there, on any node; if a timer starts it, that is the timer. For those of the system you get the command, because an administrator has to do it. If a message names the address of one of your nodes,
+  the row says which, and which programs there were seen with a connection.
+- A text that begins with "Error" counts as an error, also when its program sent it as an everyday message; the row then says "sent as info".
 - **Word for word.** Messages come from the [journal][s-journal] of each node (the system, services, and programs of your desktop), `~/.xsession-errors`, and the errors and warnings of the X server's log.
   Alike ones that differ only in numbers are one row with a count; a tick shows each by itself. Files have no levels, so there the level is guessed and says so.
 - **Record all the time** goes on when no page is open. Otherwise processors and memory are recorded while the task manager is open; errors and warnings of the last 24 hours come from the journals in any case.
 
-In a terminal: `scripts/xlab.sh node messages` for the newest errors and warnings of every node, `scripts/xlab.sh node messages attic 50` for more of one.
+In a terminal: `scripts/xlab.sh node messages` for the newest errors and warnings of every node, `scripts/xlab.sh node messages attic 50` for more of one, and
+`scripts/xlab.sh node cost` for what the task manager itself costs each node, measured there.
 
 "Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
 
@@ -142,6 +148,21 @@ and from [Haven][haven], an Android app: a node's desktop and files inside the a
 survive a dropped connection. No code was taken from either, because their license, the AGPL, would then apply to this whole project.
 The task manager follows [gputaskman][gputaskman] by Scott Hanselman. Its license, MIT, allows using its code, so how `scripts/gpu_use.py` reads the
 graphics card for each process and finds its name, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`, and the history the rules of its `record`: one whole record in each interval, a late one is not made up for, unknown is not 0. "Go to the most" follows the peak of its `replay`. It reads no messages, sees one computer and draws no 3D; those parts are of this project. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
+
+#### Is gputaskman's logic any good here? An audit
+
+Measured on 27 December 2026 with 1,067 processes on two processors in the cloud, not on real nodes; `scripts/xlab.sh node cost` prints yours. Time is that of one processor for one look, every 2 s.
+
+| Its logic | Does it do its work here? | Cost | What became of it |
+| --- | --- | --- | --- |
+| Table of processes and system (`host.py`) | Yes, but it reads each process through a library | 46 to 48 ms | Never taken. Ours reads the same files itself |
+| Graphics card for each process (`drm.py`) | Yes, where the driver tells. Cards before Intel's generation 8 do not | 25 to 29 ms | Taken. Here it goes with the table of processes: 37 ms together |
+| It looks at every process each time | More than needed: who did not work holds the same files | | Changed: a sleeping process is looked at every fourth time. Together now 16 to 19 ms |
+| A limit of 50 ms for each look | Yes. What was not reached comes next time | | Kept |
+| Steady growth, not a jump; `diff`; the peak of `replay` | Yes | small | Kept |
+| `record`: one line of text for each moment | Not for many nodes and days: every question reads all | | SQLite instead. "What used the processors in 7 days", 1.9 million records: 1.46 s before, 0.013 s now, from sums of each full hour, with the same result |
+| Load of old Intel cards through [`perf_event_open`][s-perf] | Only with rights that a normal login lacks | | Not taken |
+| Messages, other nodes, 3D, services | It has none | | Ours. 3D without a graphics driver took 82 % of a processor in the browser, now 6 % |
 
 ### Who may press the buttons
 
@@ -171,6 +192,9 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | the task manager shows `?` for the graphics card | the driver does not say it for each process, or the process is not yours | nothing is wrong; the line of the node shows the whole card where the driver tells it |
 | the history shows gaps | nothing was recorded then: the page was closed, or the node could not be reached | "Record all the time" |
 | "You are currently not seeing messages from other users and the system" | your login there may not read the whole journal | on that node: `sudo usermod -aG systemd-journal $USER`, then log in again |
+| "requires interactive authentication" | that service belongs to the system | copy the command from "What is it?" into a terminal on that node |
+| a service comes back after it was stopped | something else starts it: a timer, `Restart=`, or an option of the start such as `console=ttyS0` for `serial-getty@ttyS0` | "Switch off". Where nothing is enabled that could be switched off, the command is [`mask`][s-sctl], which keeps everything from starting it |
+| the 3D view moves in steps | the processors draw it, because the browser has no driver for the graphics card, or drawing was slow | nothing is wrong; it then draws one picture every 2 s, and at once when you turn it |
 | "its journal is slow to read" | the journal is large or the computer busy | the app goes on reading; to make it smaller, on that node: `sudo journalctl --vacuum-time=30d` deletes messages older than 30 days |
 | a program of root, or of a user, without a name | its connections belong to somebody else, so which process has them is not shown to you | on that node: `sudo ss -tnp` |
 | "This browser shows no 3D here" | WebGL is off or not available | the table and the history show the same |
@@ -284,6 +308,8 @@ As of 2026-12-27.
 | 27 Dec, 23:57 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
 | 28 Dec, after 00:00 (UTC) | History, messages and pictures | The table said that `systemd` was busy on ws24, but not why. The reason is in the messages, so they are now beside the numbers, on one time line. The first version gave an error to every program of the same name; now it belongs to the one process that said it |
 | 28 Dec, after 01:00 (UTC) | Connections between nodes; whole texts | The first real use showed four faults: texts over 4096 bytes, every report of a crash, came without their words; one node read its journal for more than 40 s; "most often" named the sender but not the message; and nothing told why ws24 has no graphics driver. The first and the last have a test now |
+| 28 Dec, after 02:00 (UTC) | An audit, and what comes again and again | The log of the real nodes showed faults of ours: errors of the X server from 18 December stood under "last 24 hours", and "Error: stepping, database is locked", 175 times in 2 minutes, was missing because its program calls it information. It also showed that most messages came from a few services that start and fail all day. Those are now the first thing you see, with the buttons beside them |
+| 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
 
 Five rules came out of the mistakes on the way:
 
@@ -403,6 +429,8 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-journal]: https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html
 [s-jctl]: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
 [s-ss]: https://man7.org/linux/man-pages/man8/ss.8.html
+[s-sctl]: https://man7.org/linux/man-pages/man1/systemctl.1.html
+[s-perf]: https://man7.org/linux/man-pages/man2/perf_event_open.2.html
 [s-wal]: https://www.sqlite.org/wal.html
 [gputaskman]: https://github.com/shanselman/gputaskman
 [s-pidfd]: https://man7.org/linux/man-pages/man2/pidfd_open.2.html

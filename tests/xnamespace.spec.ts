@@ -189,7 +189,12 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/key') { await answer({ key: 'k' }); return; }
     if (url.searchParams.get('since')) await new Promise((ok) => { setTimeout(ok, 500); }); // nothing new for a while
     if (!on || r.request().headers().authorization !== 'Bearer k') { await answer({ error: 'wrong key' }, 403); return; }
-    if (url.pathname === '/do') { asked.push(r.request().postDataJSON()); await answer({ ok: true, said: 'done' }); return; }
+    if (url.pathname === '/do') {
+      const want = r.request().postDataJSON();
+      asked.push(want);
+      await answer({ ok: true, said: want.what === 'look' ? [{ scope: 'user', name: 'watch.service', goal: 'watch.timer', about: 'Watcher', state: 'inactive (dead)', result: 'exit-code', restarts: 0, enabled: 'enabled', file: '/x/watch.service', runs: '/x/watch', commands: {}, text: 'TriggeredBy: <watch.timer>' }] : 'done' });
+      return;
+    }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
       picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot,
@@ -205,6 +210,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       const end = Number(url.searchParams.get('end')) || Date.now() / 1000;
       asks.push(Object.fromEntries(url.searchParams));
       await answer({
+        repeats: { start: end - 3600, end, more: false, rows: [{ node: 'attic', who: 'watch', unit: 'watch.service', level: 3, n: 1200, kinds: 1, parts: [0, 3, 9], from: ['here'], callers: [], said: [{ n: 1200, at: end - 3600, last: end, level: 3, guess: 6, who: 'watch', text: 'Error: <i>locked</i>' }] }] },
         recent: { attic: [{ run: '7:70', bad: 4, odd: 0 }], here: [] },
         messages: { rows: [said], more: false },
         busiest: [{ node: 'attic', name: 'kate', command: 'kate -b', runs: 1, before: 20, cpu: 53, peak: 90, mem: 180 }],
@@ -341,13 +347,32 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(manager.getByTestId('messages')).toContainText('× 4 since');
   await expect(manager.getByTestId('busiest')).toContainText('▲ 33 %');
   await expect(manager.getByTestId('peaks')).toContainText('attic work, 90 %');
-  const line = (await manager.locator('svg.time').boundingBox())!;
+  // What comes again and again: its words, the service behind it, and switching that off on the other node.
+  const loops = manager.getByTestId('repeats');
+  await expect(loops).toContainText('✖ attic: watch.service × 1,200');
+  await expect(loops.locator('pre').first()).toHaveText('watch: error (sent as info): Error: <i>locked</i>');
+  await expect(loops).toContainText('It names home, a node of yours.');
+  await loops.getByRole('button', { name: 'What is it?' }).click();
+  await expect(manager.getByTestId('service')).toContainText('last result: exit-code');
+  await expect(manager.getByTestId('service').locator('pre')).toHaveText('TriggeredBy: <watch.timer>');
+  await manager.getByTestId('service').getByRole('button', { name: 'Switch off' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes' }).click();
+  await expect(manager.getByTestId('service').getByRole('status')).toHaveText('done');
+  expect(asked).toContainEqual({ do: 'unit', what: 'off', scope: 'user', node: 'attic', unit: 'watch.timer' });
+  // The mouse goes to a place in the window, so bring the time line there first: how far the clicks above scroll the page
+  // depends on the fonts of the computer. Ref: https://playwright.dev/docs/api/class-mouse
+  const timeline = async () => {
+    await manager.locator('svg.time').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    return (await manager.locator('svg.time').boundingBox())!;
+  };
+  let line = await timeline();
   await page.mouse.move(line.x + line.width * 0.5, line.y + 50);
   await page.mouse.down();
   await page.mouse.move(line.x + line.width * 0.9, line.y + 50, { steps: 4 });
   await page.mouse.up();
   await expect.poll(() => { const last = asks.filter((a) => a.ask === 'messages' && a.end).at(-1); return last ? Math.round((Number(last.end) - Number(last.start)) / 60) : 0; }).toBeGreaterThan(20);
   await manager.getByRole('button', { name: 'The whole time again' }).click();
+  line = await timeline();
   await page.mouse.click(line.x + line.width * 0.8, line.y + 50);
   await manager.getByRole('button', { name: 'See that moment in 3D' }).click();
   // Who talks to whom: both ends, with what each said, and its program one click away.

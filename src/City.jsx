@@ -33,13 +33,18 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
   const last = useRef({});
   const [error, setError] = useState('');
   const [over, setOver] = useState(null);
+  const [slow, setSlow] = useState(false);
   last.current = { onPick, onLink };
 
   useEffect(() => {
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch (e) { setError(e.message); return undefined; }
     const place = box.current;
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    // Without a driver for the card the processors draw. Then each picture costs a lot, so there are fewer of them.
+    const gl = renderer.getContext();
+    const by = gl.getExtension('WEBGL_debug_renderer_info');
+    const plain = Boolean(by) && /swiftshader|llvmpipe|softpipe|software/i.test(gl.getParameter(by.UNMASKED_RENDERER_WEBGL));
+    renderer.setPixelRatio(plain ? 1 : Math.min(2, window.devicePixelRatio));
     place.prepend(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, 2, 0.1, 400);
@@ -55,18 +60,23 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
     const frame = new THREE.LineSegments(edge, new THREE.LineBasicMaterial({ color: 0xfde047, depthTest: false }));
     frame.renderOrder = 2;
     scene.add(frame);
-    const v = { renderer, scene, camera, controls, cube, towers: new Map(), arcs: [], grounds: new Map(), labels: new Map(), frame: 0, far: 0, wide: SIDE, turned: false };
+    const v = { renderer, scene, camera, controls, cube, towers: new Map(), arcs: [], grounds: new Map(), labels: new Map(), frame: 0, far: 0, wide: SIDE, turned: false, slow: plain, seen: true, drawn: 0, late: 0 };
     view.current = v;
     const quick = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let before = 0;
+    let gaps = [];
     const draw = (now) => {
       v.frame = 0;
-      const k = quick ? 1 : 1 - Math.exp(-Math.min(100, now - before) / 160);
+      if (!v.seen) return; // scrolled away: the next change after it is back draws it
+      if (now - before < 1000) gaps = [...gaps.slice(-19), now - before]; // the time between pictures while it moves
+      if (!v.slow && gaps.length === 20 && [...gaps].sort((a, b) => a - b)[10] > 45) { v.slow = true; setSlow(true); }
+      v.drawn = now;
+      const k = quick || v.slow ? 1 : 1 - Math.exp(-Math.min(100, now - before) / 160);
       before = now;
       let moving = false;
       v.towers.forEach((t, id) => {
         for (const [have, want] of [[t.mesh.position, t.at], [t.mesh.scale, t.size]]) {
-          if (have.distanceToSquared(want) > 1e-5) { have.lerp(want, k); moving = true; } else have.copy(want);
+          if (have.distanceToSquared(want) > 1e-4 && k < 1) { have.lerp(want, k); moving = true; } else have.copy(want);
         }
         if (t.gone && t.mesh.scale.y < 0.03) { scene.remove(t.mesh); t.mesh.material.dispose(); v.towers.delete(id); moving = true; }
       });
@@ -78,6 +88,8 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
       if (moving) v.kick();
     };
     v.kick = () => { if (!v.frame) v.frame = requestAnimationFrame(draw); }; // nothing is drawn while nothing changes
+    // New numbers come from each node by itself. Where drawing is slow, those of all nodes go into one picture every 2 s.
+    v.news = () => { if (!v.slow) v.kick(); else if (!v.late) v.late = setTimeout(() => { v.late = 0; v.kick(); }, Math.max(0, 2000 - (performance.now() - v.drawn))); };
     // Words over the picture. The important ones come first; one that would cover another is left out.
     const spot = new THREE.Vector3();
     v.write = () => {
@@ -116,6 +128,9 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
     };
     const size = new ResizeObserver(v.fit);
     size.observe(place);
+    const sight = new IntersectionObserver(([e]) => { v.seen = e.isIntersecting; if (v.seen) v.kick(); });
+    sight.observe(place);
+    if (plain) setSlow(true);
     controls.addEventListener('change', v.kick);
     const ray = new THREE.Raycaster();
     const at = (e) => {
@@ -138,7 +153,7 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
     const el = renderer.domElement;
     for (const [name, what] of [['pointermove', move], ['pointerdown', press], ['pointerup', up], ['pointerleave', leave]]) el.addEventListener(name, what);
     return () => {
-      cancelAnimationFrame(v.frame); v.frame = -1;
+      cancelAnimationFrame(v.frame); v.frame = -1; clearTimeout(v.late); sight.disconnect();
       size.disconnect(); controls.dispose();
       v.towers.forEach((t) => t.mesh.material.dispose());
       v.labels.forEach((l) => l.span.remove());
@@ -196,7 +211,8 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
       });
     });
     // The arcs, from the top of one tower to the top of the other; from the edge of the node where its program is not known.
-    v.arcs.forEach((a) => { v.scene.remove(a); a.geometry.dispose(); a.material.dispose(); });
+    // One that did not change stays; making its shape again is the most work here.
+    const old = new Map(v.arcs.map((a) => [a.userData.key, a]));
     v.arcs = [];
     const end = (node, run) => {
       const t = v.towers.get(`${node}:${run}`);
@@ -209,12 +225,16 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
       if (!a || !b || l.node === l.other) return;
       const top = a.clone().lerp(b, 0.5).setY(Math.max(a.y, b.y) + 1.5 + a.distanceTo(b) * 0.16);
       const curve = new THREE.QuadraticBezierCurve3(a, top, b);
-      const thick = 0.035 + 0.05 * Math.log10(1 + (l.up + l.down) / 500);
-      const arc = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, thick, 6), new THREE.MeshStandardMaterial({ color: ARC, emissive: ARC, emissiveIntensity: 0.35, transparent: true, opacity: l.up + l.down > 500 ? 0.95 : 0.4 }));
-      arc.userData.link = l;
+      const thick = Math.round((0.035 + 0.05 * Math.log10(1 + (l.up + l.down) / 500)) * 50) / 50;
+      const shape = [l.node, l.run, l.name, l.other, l.orun, l.oname, l.port, thick, ...[a, b].flatMap((p) => p.toArray().map((n) => n.toFixed(1)))].join();
+      const arc = old.get(shape) || new THREE.Mesh(new THREE.TubeGeometry(curve, 28, thick, 6), new THREE.MeshStandardMaterial({ color: ARC, emissive: ARC, emissiveIntensity: 0.35, transparent: true, opacity: l.up + l.down > 500 ? 0.95 : 0.4 }));
+      old.delete(shape);
+      arc.material.opacity = l.up + l.down > 500 ? 0.95 : 0.4;
+      Object.assign(arc.userData, { link: l, key: shape });
       v.scene.add(arc); v.arcs.push(arc);
       if (l.up + l.down > 12500) label(v, `link:${l.node}:${l.run}:${l.other}:${l.orun}:${l.port}`, `${l.name} → ${l.oname} ${net(l.up + l.down)}`, rank < 2 ? 4e5 - rank : 1e4 - rank, { at: curve.getPoint(0.5), tower: '' });
     });
+    old.forEach((a) => { v.scene.remove(a); a.geometry.dispose(); a.material.dispose(); });
     v.labels.forEach((l, id) => { if (!l.fresh) { l.span.remove(); v.labels.delete(id); } });
     if (v.far !== nodes.length) { // so that all of it is in the picture
       v.far = nodes.length;
@@ -223,8 +243,9 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
       v.controls.target.set(0, 0.8, 0);
       v.all();
     }
+    const now = v.picked !== picked;
     v.picked = picked;
-    v.kick();
+    if (now) v.kick(); else v.news();
   }, [nodes, list, links, picked, error]);
 
   const nearer = (by) => { const v = view.current; v.turned = true; v.camera.position.sub(v.controls.target).multiplyScalar(by).clampLength(9, 120).add(v.controls.target); v.controls.update(); v.kick(); };
@@ -232,7 +253,7 @@ export default function City({ nodes, list, links, picked, onPick, onLink, share
   return <figure>
     <div className="city" ref={box} role="img" aria-label={`Programs as towers on ${nodes.map((n) => n.text).join(', ')}. The table shows the same as text.`}>
       <div className="tip" ref={tip} hidden={!over}>{over?.link ? <><strong>{net(over.link.up)}</strong> there, <strong>{net(over.link.down)}</strong> back<br />{over.link.name} → {over.link.oname}, port {over.link.port}</> : over && <><strong>{share(over.cpu)}</strong> processor, <strong>{mb(over.mem)}</strong><br />{over.name}{over.gpu > 0 && <><br />graphics card {share(over.gpu)}</>}{Boolean(over.bad || over.odd) && <><br />in 10 minutes: {over.bad || 0} errors, {over.odd || 0} warnings</>}</>}</div></div>
-    <figcaption className="row"><span>Ground: memory. Height: processor. Arcs: who talks to whom. Drag to turn, choose a tower or an arc.</span>
+    <figcaption className="row"><span>Ground: memory. Height: processor. Arcs: who talks to whom. Drag to turn, choose a tower or an arc{slow && '. Drawing is slow here, so it moves in steps and spares the processors'}.</span>
       <span className="keys"><i style={{ background: '#338ced' }} />works <i style={{ background: '#274468' }} />idle <i style={{ background: '#64748b' }} />paused <i style={{ background: '#fbb315' }} />⚠ warnings <i style={{ background: '#dc3c3d' }} />✖ errors in the last 10 minutes <i style={{ background: '#00a888' }} />connection</span>
       <span className="tools"><button type="button" className="small" onClick={() => nearer(0.8)}>Closer</button><button type="button" className="small" onClick={() => nearer(1.25)}>Farther</button></span></figcaption></figure>;
 }

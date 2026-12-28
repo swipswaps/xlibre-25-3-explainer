@@ -11,6 +11,7 @@ Operations, chosen by nodes.py:
   speed                  how quickly that desktop can be read, packed and sent: screen.py
   listen                 send what its speakers play: screen.py
   tasks WORDS            what runs there, and ending, pausing or slowing it: tasks.py
+  unit WHAT SCOPE NAME   what systemd knows of a service there, or stop, start, restart or switch it off: units.py
   messages COUNT         the newest errors and warnings there, word for word: messages.py
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
@@ -31,6 +32,7 @@ import time
 import menus
 import screen as screens
 import messages
+import units
 import tasks
 import windows
 
@@ -269,6 +271,8 @@ def main(op, rest):
         screens.serve() if op == "view" else screens.speed()
     elif op == "tasks" and rest:
         tasks.main(rest)
+    elif op == "unit" and len(rest) == 3:
+        print(json.dumps(units.main(*rest)))
     elif op == "messages" and len(rest) == 1:
         messages.show(int(rest[0]))
     elif op == "listen" and not rest:

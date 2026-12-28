@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { area, curveMonotoneX, line, max, scaleSqrt, scaleTime, timeFormat } from 'd3';
 import Messages from './Messages.jsx';
+import Repeats from './Repeats.jsx';
 import { sure } from './sure.js';
 
 // What was recorded, on one time line for all nodes: processors and memory in %, and below how many messages came.
@@ -24,6 +25,7 @@ export default function History({ link, ask, names, called, span, setSpan, newer
   const [turn, setTurn] = useState(0);
   const [said, setSaid] = useState('');
   const svg = useRef(null);
+  const words = useRef(null);
   const whole = useRef(null);
   const [W, setW] = useState(900); // as wide as there is room, so that letters keep their size
   const drag = useRef(null);
@@ -121,7 +123,8 @@ export default function History({ link, ask, names, called, span, setSpan, newer
     {got?.peaks.length > 0 && <div className="row" data-testid="peaks"><span className="dim">Go to the most:</span>{got.peaks.map((p) => <button key={p.node + p.what} type="button" className="small" title={dated(p.at * 1000)} onClick={() => { setMark(p.at); setPart([p.at - 60, p.at + 60]); setOnly({ level: 7, group: true }); }}>{called(p.node)} {p.what === 'cpu' ? `work, ${share(p.value)}` : `memory, ${mb(p.value)}`}</button>)}</div>}
     {busy.length > 0 && <><h4>What used the processors</h4><ol className="bars" data-testid="busiest">{busy.map((r) => <li key={`${r.node}:${r.name}`}><button type="button" className="title" title={`Messages of ${r.name}. ${r.command}`} aria-pressed={only?.program === r.name} onClick={() => setOnly(only?.program === r.name ? null : { program: r.name, level: 7 })}>{r.name}{names.length > 1 && <small> {called(r.node)}</small>}</button>
       <span className="bar"><i style={{ width: `${(100 * r.cpu) / top}%` }} /></span>{r.before != null && Math.abs(r.cpu - r.before) >= 5 && <small title="Compared with the same length of time before">{r.cpu > r.before ? '▲' : '▼'} {share(Math.abs(r.cpu - r.before))}</small>}<span title={`At most ${share(r.peak)} and ${mb(r.mem)}${r.runs > 1 ? `; started ${r.runs} times` : ''}`}>{share(r.cpu)}</span></li>)}</ol></>}
-    <h4>What was said, word for word</h4>
+    {got && <Repeats link={link} ask={ask} names={names} called={called} start={Math.floor(from)} end={part ? part[1] : 0} newer={`${turn}`} onSender={(r) => { setOnly({ level: 7, group: true, find: /\d\.scope$/.test(r.unit) || !r.unit ? r.said[0].who : r.unit }); words.current?.scrollIntoView({ block: 'start' }); }} />}
+    <h4 ref={words}>What was said, word for word</h4>
     {got && <Messages link={link} ask={ask} names={names} called={called} start={Math.floor(from)} end={part ? part[1] : 0} newer={`${newer}`} only={only} onProgram={onProgram} onAround={(m) => { setPart([m.last - 60, m.last + 60]); setMark(m.last); setOnly({ level: 7, group: false }); }} />}
     {got && <p className="dim">{got.first ? `Recorded since ${dated(got.first * 1000)}, ` : ''}{mb(Math.max(1, Math.round(got.size / 1048576)))} in data/history.db on this computer. The oldest goes after 7 days. It is never sent anywhere.</p>}
     {said && <p role="status" className="said">{said}</p>}</div>;

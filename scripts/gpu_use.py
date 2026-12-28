@@ -138,11 +138,12 @@ class Use:
         """Which process holds a socket. If several do, the one that began last: it got it from the others."""
         return {n: pid for pid, held in sorted(self.sockets.items()) for n in held}
 
-    def sample(self, starts, group):
+    def sample(self, starts, group, quiet=()):
         """For each process that has a card open: load of each engine in %, bytes, and whether others may hold them too.
-        STARTS says when each process began, so that a number that is used again is not mistaken; GROUP says to which program it belongs."""
+        STARTS says when each process began, so that a number that is used again is not mistaken; GROUP says to which program it belongs.
+        QUIET are those that did nothing since the last time, so that they hold the same files; gputaskman reads all of them again."""
         end = self.timer() + BUDGET
-        order = sorted(starts, key=lambda p: (p in self.files and self.files[p][0] == starts[p], p <= self.turn, p))
+        order = sorted((p for p in starts if p not in quiet or p not in self.files or self.files[p][0] != starts[p]), key=lambda p: (p in self.files and self.files[p][0] == starts[p], p <= self.turn, p))
         complete = True
         for n, pid in enumerate(order):
             if n and self.timer() > end and self.before:  # the first time everything is read

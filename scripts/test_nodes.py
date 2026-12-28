@@ -107,6 +107,11 @@ def history_tests(work):
     log.write_text("new\n")
     same("a file that begins again", [m["text"] for m in file.news()], ["new"])
 
+    hidden = messages.from_journal(line(6, "Error: stepping, database is locked (5)", "6"))
+    same("an error that was sent as information", (hidden["level"], hidden["guess"]), (3, 6))
+    same("but not each text with that word", [messages.from_journal(line(6, t, "6"))["level"] for t in ("0 errors", "error: none", "Errors: 0", "terrible", "no error here", "app: fatal: gone")], [6, 6, 6, 6, 6, 3])
+    same("a level that was given stays", [messages.from_journal(line(6, "Error: x", n))["level"] for n in "247"], [2, 4, 7])
+
     store = history.History(work / "history.db")
     whole = {"cpu": 50, "cores": 4, "load": 1, "used": 2000, "total": 8000, "swap": 0, "gpu": {"busy": None, "awake": None}}
 
@@ -144,6 +149,27 @@ def history_tests(work):
         store.db.execute("DELETE FROM health WHERE at > 2000")
         store.db.execute("DELETE FROM message WHERE last > 1800")
         store.tidy(1020 + history.KEEP)
+    loops = history.History(work / "loops.db")
+    came = [messages.from_journal(line(n, f"New session {n} from 192.0.2.7 port {n}", "6", SYSLOG_IDENTIFIER="sshd", UNIT="sshd.service")) for n in range(100, 200, 10)]
+    came += [messages.from_journal(line(n, "it broke", "3", UNIT="a.service")) for n in range(102, 152, 10)] + [messages.from_journal(line(n, f"a.service: restart {n}", "6", SYSLOG_IDENTIFIER="systemd", UNIT="a.service")) for n in range(101, 161, 10)]
+    came += [messages.from_journal(line(n, "seldom", "2", UNIT="b.service")) for n in (104, 114)]
+    with loops.db:
+        loops.say("attic", came, {})
+    loops.connect(1100, [{**talk, "node": "shed", "name": "watch", "other": "attic", "oname": "sshd", "port": 22}])
+    again = loops.repeats(["attic"], 1000, 1200, {"192.0.2.7": "shed", "192.0.2.77": "barn", "192.0.2.1": "attic"})["rows"]
+    same("again and again: errors first, one row for a service", [(r["unit"], r["who"], r["n"], r["kinds"], r["level"], sum(r["parts"])) for r in again], [("a.service", "disk, systemd", 11, 2, 3, 11), ("sshd.service", "sshd", 10, 1, 6, 10)])
+    same("the node behind an address", ([r["from"] for r in again], [c["name"] for c in again[1]["callers"]]), ([[], ["shed"]], ["watch"]))
+    loops.connect(1105, [{**talk, "up": 0, "down": 0}])
+    same("a quiet connection is not written each time", loops.ask("SELECT count(*) AS n FROM link")[0]["n"], 1)
+    for at in range(3600, 14400, 600):  # three full hours
+        loops.nodes.clear()
+        loops.add("attic", {"all": whole}, rows(at / 600, at // 100), now=at)
+    spans = [(3000, 14400), (4000, 13000), (7200, 10799), (7000, 7300), (3600, 14399)]
+    slow = [loops.busiest(["attic"], *s) for s in spans]
+    with loops.db:
+        loops.sums(14500)
+        loops.db.execute("UPDATE sample SET cpu = 0 WHERE at BETWEEN 7200 AND 10799")  # so that it shows which of the two is asked
+    same("the sums of full hours say the same", [loops.busiest(["attic"], *s) for s in spans[:3] + spans[4:]], slow[:3] + slow[4:])
     same("old ones go", (len(store.ask("SELECT at FROM health")), len(store.messages(["attic"], 0, 2000, level=7, group=False)["rows"])), (2, 1))
 
 
@@ -193,6 +219,9 @@ def task_tests(nodes, far, every):
             rows = {5: {"group": 5, "start": 1, "mem": 50, "grew": 0}, 6: {"group": 5, "start": 2, "mem": moment, "grew": 0}}
             table.grown(rows, moment)
         same("a program that grows", (rows[5]["grew"][0] > 100, rows[6]["grew"]), (True, 0))
+        for _ in range(tasks.LOOK * 2):
+            quiet = table.read()[child.pid]
+        same("a sleeping process that is looked at less often stays complete", {k: quiet[k] for k in ("name", "mem", "gpu")}, {k: row[k] for k in ("name", "mem", "gpu")})
         me = table.read()[os.getpid()]
         same("this program itself is needed", me["needed"], True)
 
@@ -211,6 +240,19 @@ def task_tests(nodes, far, every):
         same("slower", os.getpriority(os.PRIO_PROCESS, child.pid), 10)
         same("a paused one can be ended", (try_act("end", f"{child.pid}:{start}"), child.wait(5)), ("sleep: ended", -15))
         same("by force", (try_act("force", f"{other.pid}:{tasks.begun_at(other.pid)}"), other.wait(5)), ("sleep: ended by force", -9))
+
+
+def unit_tests():
+    import units
+    same("names of services", [bool(units.NAME.fullmatch(n)) for n in ("a.service", "serial-getty@ttyS0.service", "a\\x2db.timer", "-x.service", "a b.service", "a.scope", "a.service;x")], [True, True, True, False, False, False, False])
+    same("for a terminal", [units.command(*w) for w in (("system", "off", "a.service", "enabled"), ("system", "off", "a.service", "static"), ("user", "stop", "a.timer", "enabled"))],
+         ["sudo systemctl disable --now a.service", "sudo systemctl mask --now a.service", "systemctl --user stop a.timer"])
+    for words in (("stop", "system", "a.scope"), ("stop", "all", "a.service")):
+        try:
+            units.main(*words)
+            same("refused", words, None)
+        except SystemExit as exc:
+            same("refused", str(exc), "that is not the name of a service")
 
 
 def main(folder):
@@ -348,6 +390,7 @@ def main(folder):
     same("a card with a real driver comes first", gpu_use.Card(str(card)).now()["driver"], "amdgpu")
     history_tests(work)
     link_tests()
+    unit_tests()
     pci = work / "pci"
     for name, kind, driver in (("0000:01:00.0", "0x030000", False), ("0000:02:00.0", "0x020000", False), ("0000:03:00.0", "0x030000", True)):
         (pci / name).mkdir(parents=True)

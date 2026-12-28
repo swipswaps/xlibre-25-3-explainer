@@ -15,6 +15,7 @@
   node speed [NAME]                           what limits the live picture of its desktop: processor or connection
   node tasks [NAME]                           its busiest programs, with processor, memory and graphics card
   node task NAME ACTION PID ...               end, force, pause, continue, slower or normal
+  node cost [NAME]                           what the task manager costs that computer, measured
   node messages [NAME [COUNT]]                its newest errors and warnings, word for word
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
   node setup NAME                             put this project there too, so that you can manage all nodes from it
@@ -46,7 +47,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "messages", "links", "tasks", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "messages", "links", "tasks", "units", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -487,15 +488,15 @@ def main(args):
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)
         return 1 if bad else 0
-    elif op in ("tasks", "messages") and not rest:
+    elif op in ("tasks", "messages", "cost") and not rest:
         for name in ["here", *(n["name"] for n in load() if not is_here(n))]:
             print("== " + ("this computer" if name == "here" else name), flush=True)
             try:
-                main([op, name, "6"])
+                main([op, name, *(["6"] if op != "cost" else [])])
             except Problem as problem:
                 print(f"[FAILURE] {problem}", flush=True)
-    elif op == "tasks" and len(rest) < 3 or op == "task" and len(rest) > 2:
-        nodes, words = load(), ["show", *rest[1:]] if op == "tasks" else ["act", *rest[1:]]
+    elif op == "cost" and len(rest) == 1 or op == "tasks" and len(rest) < 3 or op == "task" and len(rest) > 2:
+        nodes, words = load(), ["cost"] if op == "cost" else ["show", *rest[1:]] if op == "tasks" else ["act", *rest[1:]]
         if is_local(rest[0], nodes):
             import tasks
             tasks.main(words)

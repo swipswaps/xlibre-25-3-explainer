@@ -8,6 +8,7 @@
   control.py site        the same as start, but shows your page inside the project's public site
   control.py site speed  the same, after measuring what limits the live picture of each node
   control.py site tasks  the same, after showing the busiest programs of each node
+  control.py site cost        the same, after measuring what the task manager costs each node
   control.py site messages    the same, after showing the newest errors and warnings of each node, word for word
   control.py url         print an address for the page that works once, within 2 minutes
 
@@ -55,6 +56,7 @@ import menu_entry
 import menus
 import nodes
 import tasks
+import units
 import windows
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -617,12 +619,14 @@ class Control:
         if ask == "busiest":
             return store.busiest(names, start, end)
         if ask == "moment":
-            return {"nodes": store.moment(names, end), "links": store.links(names, end - 15, end + 5)}
+            return {"nodes": store.moment(names, end), "links": store.links(names, end - history.QUIET - 5, end + 5)}
         if ask == "links":  # now, or on average in a time
             if words.get("start"):
                 return {"links": store.links(names, start, end), "why": {}}
             now = self.feeds.links()
             return {**now, "links": [r for r in now["links"] if r["node"] in names and r["other"] in ("", *names)]}
+        if ask == "repeats":
+            return store.repeats(names, start, end, {n["address"]: "here" if n["here"] else n["name"] for n in self.far.list})
         if ask == "recent":
             return {n: store.recent(n) for n in names}
         if ask == "messages":
@@ -667,6 +671,21 @@ class Control:
                 raise Refused(told) from None
             finally:
                 self.feeds.history.tell(name, time.time(), "you", str(want.get("program", ""))[:80] or "you", int(items[0].split(":")[0]), f"you chose {words[0]}: {told}", level=level)
+            return told
+        if act == "unit":  # a service on any node: what it is, or stop it and the like
+            what, scope, unit, name = (str(want.get(k, "")) for k in ("what", "scope", "unit", "node"))
+            if not units.NAME.fullmatch(unit) or scope not in ("system", "user") or what not in ("look", *units.WHAT):
+                raise Refused("that is not a service that can be asked for")
+            told, level = "", 6
+            try:
+                told = json.loads(nodes.ask(self.far.node(name), self.far.list, "unit", what, scope, unit, seconds=40)) if name != "here" else units.main(what, scope, unit)
+            except (SystemExit, Refused, nodes.Problem, ValueError) as exc:
+                told, level = str(exc), 4
+                raise Refused(told) from None
+            finally:
+                if what != "look":
+                    print(f"task manager: {what} {unit} on {name}: {told}"[:600], flush=True)
+                    self.feeds.history.tell(name, time.time(), "you", unit, 0, f"you chose {what}: {told}", level=level)
             return told
         if act == "addnode":
             return nodes.add([str(want.get("spec", ""))])
@@ -906,7 +925,7 @@ def handler(control, key, port, origins):
             except (Refused, nodes.Problem, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.reply(400, {"error": str(exc)})
                 return
-            self.reply(200, {"ok": True, **({"said": said} if want.get("do") == "task" else {})})
+            self.reply(200, {"ok": True, **({"said": said} if want.get("do") in ("task", "unit") else {})})
 
         def log_message(self, *args):  # the page asks every few seconds; what it starts is logged in Jobs
             pass
@@ -1052,7 +1071,7 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"]):
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"]):
         if todo != "site":
             nodes.main([sys.argv[2]])
         start(site())

@@ -10,6 +10,7 @@ import collections
 import contextlib
 import os
 import pathlib
+import re
 import sqlite3
 import threading
 import time
@@ -18,6 +19,7 @@ import messages
 
 FILE = pathlib.Path(os.environ.get("XLAB_HISTORY") or pathlib.Path(__file__).resolve().parent.parent / "data/history.db")
 EVERY, KEEP, LARGEST = 10, 7 * 86400, 300 << 20  # seconds between two records; seconds; bytes
+QUIET = 60  # a connection that carries nothing is only recorded this often
 SETTLED = 10  # seconds a program must live before its start and end are worth a line
 TABLES = """
 CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -26,6 +28,7 @@ CREATE TABLE IF NOT EXISTS program(id INTEGER PRIMARY KEY, node TEXT, pid INTEGE
 CREATE TABLE IF NOT EXISTS sample(node TEXT, at INTEGER, program INTEGER, cpu REAL, mem INTEGER, gpu REAL, parts INTEGER, PRIMARY KEY(node, at, program)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS message(id INTEGER PRIMARY KEY, node TEXT, key TEXT, at REAL, last REAL, times INTEGER, level INTEGER, guess INTEGER, source TEXT, who TEXT, unit TEXT, pid INTEGER, program TEXT, run TEXT, text TEXT, alike TEXT, UNIQUE(node, key));
 CREATE TABLE IF NOT EXISTS link(at INTEGER, node TEXT, name TEXT, run TEXT, other TEXT, oname TEXT, orun TEXT, port INTEGER, up REAL, down REAL, rtt REAL, again INTEGER, n INTEGER, PRIMARY KEY(at, node, run, name, other, orun, oname, port)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS hour(node TEXT, at INTEGER, program INTEGER, cpu REAL, peak REAL, mem INTEGER, PRIMARY KEY(node, at, program)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_time ON message(last);
 """
 
@@ -33,6 +36,7 @@ CREATE INDEX IF NOT EXISTS message_time ON message(last);
 class History:
     def __init__(self, file=FILE):
         self.file, self.lock, self.nodes, self.ids, self.trouble, self.tidied = pathlib.Path(file), threading.RLock(), {}, {}, "", 0.0
+        self.quiet = 0.0
         self.file.parent.mkdir(parents=True, exist_ok=True)
         os.close(os.open(self.file, os.O_CREAT | os.O_RDWR, 0o600))  # SQLite gives its other files the same rights
         os.chmod(self.file, 0o600)
@@ -132,6 +136,8 @@ class History:
 
     def connect(self, at, found):
         """Who talked to whom, as Feeds.links() says."""
+        every, self.quiet = at - self.quiet >= QUIET, at if at - self.quiet >= QUIET else self.quiet
+        found = [r for r in found if every or r["up"] + r["down"] > 0]
         with contextlib.suppress(sqlite3.Error), self.lock, self.db:
             self.db.executemany("INSERT OR REPLACE INTO link VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 [(int(at), r["node"], r["name"], r["run"], r["other"], r["oname"], r["orun"], r["port"], r["up"], r["down"], r["rtt"], r["again"], r["n"]) for r in found])
@@ -161,16 +167,41 @@ class History:
         if self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0] - self.db.execute("PRAGMA freelist_count").fetchone()[0] * 4096 > LARGEST:
             first = self.db.execute("SELECT min(at) FROM health").fetchone()[0] or until
             until = max(until, first + (now - first) / 4)  # the oldest quarter; freed pages are used again
-        for table, column in (("health", "at"), ("sample", "at"), ("link", "at"), ("message", "last")):
+        for table, column in (("health", "at"), ("sample", "at"), ("hour", "at"), ("link", "at"), ("message", "last")):
             self.db.execute(f"DELETE FROM {table} WHERE {column} < ?", (until,))
-        self.db.execute("DELETE FROM program WHERE id NOT IN (SELECT program FROM sample)")
+        self.sums(now)
+        self.db.execute("DELETE FROM program WHERE id NOT IN (SELECT program FROM sample) AND id NOT IN (SELECT program FROM hour)")
         self.ids.clear()
+
+    def sums(self, now, most=24):
+        """Each full hour as one row for each program, so that a question about days need not add up millions. At most so
+        many hours in one go: what was recorded before this table existed follows step by step, without holding up the rest."""
+        row = self.db.execute("SELECT value FROM setting WHERE name = 'summed until'").fetchone()
+        first = int(row[0]) if row else (self.db.execute("SELECT min(at) FROM sample").fetchone()[0] or int(now)) // 3600 * 3600
+        last = min(int(now - 60) // 3600 * 3600, first + most * 3600)
+        if last > first:
+            self.db.execute("INSERT OR REPLACE INTO hour SELECT node, at / 3600 * 3600 AS h, program, sum(cpu), max(cpu), max(mem) FROM sample WHERE at >= ? AND at < ? GROUP BY node, h, program", (first, last))
+        if last > first or not row:
+            self.db.execute("INSERT OR REPLACE INTO setting VALUES ('summed until', ?), ('summed from', coalesce((SELECT value FROM setting WHERE name = 'summed from'), ?))", (str(max(first, last)), str(first)))
+
+    def used(self, names, start, end):
+        """What each program used from START until before END, as text for a question and its values: full hours from the
+        sums, the rest from the records."""
+        marks = ",".join("?" * len(names))
+        one = f"SELECT program, cpu, cpu AS peak, mem FROM sample WHERE node IN ({marks}) AND at >= ? AND at < ?"
+        known = {r["name"]: int(r["value"]) for r in self.ask("SELECT name, value FROM setting WHERE name LIKE 'summed %'")}
+        low, high = max(-(-start // 3600) * 3600, known.get("summed from", 0)), min(end // 3600 * 3600, known.get("summed until", 0))
+        if high - low < 3600:
+            return one, [*names, start, end]
+        return (f"{one} UNION ALL SELECT program, cpu, peak, mem FROM hour WHERE node IN ({marks}) AND at >= ? AND at < ? UNION ALL {one}",
+                [*names, start, low, *names, low, high, *names, high, end])
 
     def forget(self):
         with self.lock:
             with self.db:
-                for table in ("health", "sample", "program", "link", "message"):
+                for table in ("health", "sample", "hour", "program", "link", "message"):
                     self.db.execute(f"DELETE FROM {table}")
+                self.db.execute("DELETE FROM setting WHERE name LIKE 'summed %'")
             self.db.execute("VACUUM")
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self.ids.clear()
@@ -195,12 +226,13 @@ class History:
         """Which programs had the processors in that time, and how much memory they had at most."""
         marks = ",".join("?" * len(names))
         count = {r["node"]: r["n"] for r in self.ask(f"SELECT node, count(*) AS n FROM health WHERE node IN ({marks}) AND at BETWEEN ? AND ? GROUP BY node", *names, start, end)}
-        rows = self.ask(f"SELECT p.node, p.name, min(p.command) AS command, count(DISTINCT p.id) AS runs, sum(s.cpu) AS cpu, max(s.cpu) AS peak, max(s.mem) AS mem FROM sample s JOIN program p ON p.id = s.program WHERE s.node IN ({marks}) AND s.at BETWEEN ? AND ? GROUP BY p.node, p.name ORDER BY sum(s.cpu) DESC LIMIT ?",
-                        *names, start, end, most)
+        text, values = self.used(names, start, end + 1)
+        rows = self.ask(f"SELECT p.node, p.name, min(p.command) AS command, count(DISTINCT p.id) AS runs, sum(s.cpu) AS cpu, max(s.peak) AS peak, max(s.mem) AS mem FROM ({text}) s JOIN program p ON p.id = s.program GROUP BY p.node, p.name ORDER BY sum(s.cpu) DESC LIMIT ?", *values, most)
         # The same length of time before it, to compare with. Nothing where less than half of it was recorded.
         span = end - start
         then = {r["node"]: r["n"] for r in self.ask(f"SELECT node, count(*) AS n FROM health WHERE node IN ({marks}) AND at >= ? AND at < ? GROUP BY node", *names, start - span, start)}
-        old = {(r["node"], r["name"]): r["cpu"] for r in self.ask(f"SELECT p.node, p.name, sum(s.cpu) AS cpu FROM sample s JOIN program p ON p.id = s.program WHERE s.node IN ({marks}) AND s.at >= ? AND s.at < ? GROUP BY p.node, p.name", *names, start - span, start)}
+        text, values = self.used(names, start - span, start)
+        old = {(r["node"], r["name"]): r["cpu"] for r in self.ask(f"SELECT p.node, p.name, sum(s.cpu) AS cpu FROM ({text}) s JOIN program p ON p.id = s.program GROUP BY p.node, p.name", *values)} if then else {}
 
         def before(r):
             n = then.get(r["node"], 0)
@@ -254,6 +286,37 @@ class History:
         for r in rows:
             r.pop("max(last)", None)
         return {"rows": rows[:most], "more": len(rows) > most}
+
+    def repeats(self, names, start, end, places=None, parts=48, most=40):
+        """Who says something again and again: at least 5 times, alike. One row for each sender, with what it says, how often,
+        and how that is spread over the time. The senders of errors come first, then those of warnings, then the rest.
+        PLACES are the addresses of your nodes: where one is named in a message, the row says which of your nodes that is."""
+        marks, step, found = ",".join("?" * len(names)), max(1.0, (end - start) / parts), {}
+        for r in self.ask(f"SELECT node, who, unit, level, guess, alike, CAST((last - ?) / ? AS INTEGER) AS part, sum(times) AS n, min(at) AS at, max(last) AS last, text, run, program FROM message WHERE node IN ({marks}) AND last BETWEEN ? AND ? AND source != 'task manager' GROUP BY node, who, unit, level, alike, part",
+                          start, step, *names, start, end):
+            # A service is one sender, whether it speaks itself or systemd speaks about it. Other units hold all kinds of programs.
+            sender = r["unit"] if re.search(r"(?<!^user@\d{4})\.(service|timer|socket|path)$", r["unit"]) else r["who"]
+            kind = found.setdefault((r["node"], sender), {}).setdefault((r["level"], r["alike"]), {"n": 0, "at": r["at"], "last": 0, "parts": [0] * parts})
+            kind["n"] += r["n"]
+            kind["at"] = min(kind["at"], r["at"])
+            kind["parts"][min(parts - 1, max(0, r["part"]))] += r["n"]
+            if r["last"] >= kind["last"]:
+                kind.update({k: r[k] for k in ("last", "level", "guess", "text", "run", "program", "who", "unit")})
+        rows = []
+        for (node, _), kinds in found.items():
+            kinds = sorted((k for k in kinds.values() if k["n"] >= 5), key=lambda k: (min(k["level"], 5), -k["n"]))
+            if not kinds:
+                continue
+            newest = max(kinds, key=lambda k: k["last"])
+            text = " ".join(k["text"] for k in kinds)
+            rows.append({"node": node, "who": ", ".join(dict.fromkeys(k["who"] for k in kinds)), "unit": newest["unit"], "run": newest["run"], "program": newest["program"], "level": kinds[0]["level"], "n": sum(k["n"] for k in kinds), "kinds": len(kinds),
+                         "parts": [sum(p) for p in zip(*(k.pop("parts") for k in kinds))], "said": [{k: v for k, v in kind.items() if k in ("n", "at", "last", "level", "guess", "text", "who")} for kind in kinds[:4]],
+                         "from": sorted({name for address, name in (places or {}).items() if name != node and re.search(rf"(?<![\d.]){re.escape(address)}(?![\d.]*\d)", text)})})
+        rows.sort(key=lambda r: (min(r["level"], 5), -r["n"]))
+        ssh = [r for r in rows[:most] if r["from"] and "sshd" in r["who"] + r["unit"]]
+        for r in ssh:  # which programs of that node were seen with a connection to this one
+            r["callers"] = [n for f in r["from"] for n in self.ask("SELECT node, name, count(*) AS n, count(DISTINCT run) AS runs FROM link WHERE node = ? AND other = ? AND port = 22 AND at BETWEEN ? AND ? GROUP BY name ORDER BY count(DISTINCT run) DESC LIMIT 4", f, r["node"], start, end)]
+        return {"rows": rows[:most], "more": len(rows) > most, "start": start, "end": end}
 
     def recent(self, node, end=0, seconds=600):
         """How many errors and warnings each program had lately: for the marks in the pictures."""
