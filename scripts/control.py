@@ -170,6 +170,7 @@ class Far:
         self.news, self.rows, self.procs, self.next, self.asked = news, {}, {}, {}, -1000.0
         self.list, self.read, self.lists = [], None, {}
         self.shaky = {}  # node: its cards that keep dropping out
+        self.slow = set()  # nodes to which every way is slow now
         self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
         self.store, self.mine, self.keep = None, {"cards": [], "why": ""}, lambda: False
         self.pulse = pulse.Pulse(self.targets, lambda name: paths.now(self.by_name(name)), self.suspect, lambda rows: self.store and self.store.ways(rows))
@@ -224,6 +225,19 @@ class Far:
                 text = f"{c['card']} is unstable: it dropped out {c['restless']['drops']} times in the last hour" if c.get("restless") else f"{c['card']} is steady again"
                 self.tell(name, time.time(), "card", "connections", 0, text, 4 if c.get("restless") else 5)
 
+    def slowly(self, node, rows):
+        """Signing in is slow over every network, or is not any more. That comes and goes, so write down when, in which step,
+        and how much both computers had to do. Afterwards nobody can find that out."""
+        name = node["name"]
+        words, before = paths.verdict(name, rows), name in self.slow
+        if words and not before:
+            self.slow.add(name)
+            health = self.rows.get(name, {}).get("health") or {}
+            self.tell(name, time.time(), "way", "connections", 0, words + (f" The load of {name}: {health['load']} on {health.get('cores', '?')}." if "load" in health else ""), 4)
+        elif before and not words and any(r["ok"] for r in rows):
+            self.slow.discard(name)
+            self.tell(name, time.time(), "way", "connections", 0, f"signing in to {name} is quick again", 5)
+
     def suspect(self, name):
         """The used way to this node does not answer pings any more: find out now, not when ssh gives up."""
         node = next((n for n in self.list if n["name"] == name), None)
@@ -267,7 +281,12 @@ class Far:
         if node["name"] in self.testing:
             return
         self.tested[node["name"]] = time.monotonic() + (60 if back else 600)
-        self.work(node, lambda: paths.back(node, self.list, self.found(node)) if back else paths.settle(node, *paths.test(node, self.list), told=self.found(node)))
+
+        def every():
+            rows, best = paths.test(node, self.list)
+            self.slowly(node, rows)
+            return paths.settle(node, rows, best, told=self.found(node))
+        self.work(node, lambda: paths.back(node, self.list, self.found(node)) if back else every())
 
     def work(self, node, todo):
         name = node["name"]

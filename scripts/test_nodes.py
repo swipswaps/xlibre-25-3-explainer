@@ -354,9 +354,11 @@ def way_tests(nodes, work):
     same("a damaged file is no obstacle", (paths.now(far), nodes.ssh(far, every)[-1]), ("", "me@192.0.2.7"))
     paths.prove = real
     (work / "fails").write_text("Connection to UNKNOWN port 65535 timed out\n")
-    same("no answer through a node", paths.prove(far, every, "198.51.100.7 via gate")["why"], "no answer through gate. It stopped at waiting for its ssh server")
+    same("no answer through a node", paths.prove(far, every, "198.51.100.7 via gate")["why"], "no answer through gate. It stopped at getting there through gate")
     (work / "fails").write_text("debug1: Executing proxy command: exec x\n    sys.exit(\"no connection to the next node: %s\")\ndebug1: next\nno connection to the next node: Connection refused (directly on eth0)\nConnection closed by UNKNOWN port 65535\n")
     same("the node in between says why", paths.prove(far, every, "198.51.100.7 via gate")["why"], "gate gets no connection to that address: Connection refused (directly on its eth0)")
+    (work / "fails").write_text("no connection to the next node: No route to host (directly on wlan0; nobody)\n")
+    same("nobody has that address there", paths.prove(far, every, "198.51.100.7 via gate")["why"], "gate gets no connection to that address: No route to host (directly on its wlan0, where no computer answers for that address)")
     (work / "fails").write_text("no connection to the next node: timed out (a router behind wlan0)\n")
     with paths.changing(far) as mine:
         mine["known"] = [{"address": "192.0.2.77", "kind": "tunnel", "card": "wg0", "at": int(time.time())}, {"address": "198.51.100.7", "kind": "Wi-Fi", "card": "wlp1s0", "at": int(time.time())}]
@@ -368,7 +370,13 @@ def way_tests(nodes, work):
     same("where it stopped when time ran out", (code, step), (None, "opening the session"))
     slow = {"ok": True, "ms": 4000, "hops": 1, "steps": {"reaching it over the network": 9, "opening the session": 3900}}
     same("the slow step", (paths.slowest(slow), paths.slowest({**slow, "ms": 500}), paths.slowest({**slow, "ok": False})), (("opening the session", 3900), None, None))
-    same("slow over every network: the node itself", ["itself is slow" in paths.verdict("far", rows) for rows in ([slow, slow], [slow, {**slow, "ms": 90}], [slow], [slow, {**slow, "hops": 2, "ms": 9}, slow])], [True, False, False, True])
+    same("two sign-ins may take twice as long", (paths.slowest({**slow, "hops": 2}), paths.slowest({**slow, "hops": 2, "ms": 6000})), (None, ("opening the session", 3900)))
+    import control
+    wrote, desk = [], types.SimpleNamespace(slow=set(), rows={"far": {"health": {"load": 7.5, "cores": 8}}}, tell=lambda *w: wrote.append(w[5]))
+    for rows in ([slow, slow], [slow, slow], [{**slow, "ok": False}], [{**slow, "ms": 90}] * 2):
+        control.Far.slowly(desk, far, rows)
+    same("a slow time is written down once, with its end", (len(wrote), "The load of far: 7.5 on 8." in wrote[0], wrote[1:]), (2, True, ["signing in to far is quick again"]))
+    same("slow over every network: the node itself", ["no fault of one network" in paths.verdict("far", rows) for rows in ([slow, slow], [slow, {**slow, "ms": 90}], [slow], [slow, {**slow, "hops": 2, "ms": 9}, slow])], [True, False, False, True])
     (work / "fails").write_text("REMOTE HOST IDENTIFICATION HAS CHANGED\nHost key verification failed.\n")
     same("somebody else has the address", "another computer answers there" in paths.prove(far, every, "198.51.100.7")["why"], True)
     (work / "fails").unlink()
