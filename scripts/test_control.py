@@ -22,10 +22,22 @@ def entries_of(work):
     return work / "data/applications"
 
 
+def port_tests(work):
+    sys.path.insert(0, str(HERE))
+    import control
+    file = work / "page.port"
+    control.find_port(("echo", "127.0.0.1:8123"), file)
+    same("the desk follows the page to another port", file.read_text(), "8123\n")
+    for told in ("", "127.0.0.1:0", "no such service"):
+        control.find_port(("echo", told), file)
+    same("and stays there while Docker says nothing", file.read_text(), "8123\n")
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
     entries = entries_of(work)
     entries.mkdir(parents=True)
+    port_tests(work)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
            "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work)}

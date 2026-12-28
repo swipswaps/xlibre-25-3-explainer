@@ -5,25 +5,84 @@ Your desktop keeps its own X server the whole time.
 
 **Live site:** <https://swipswaps.github.io/xlibre-25-3-explainer/> · **Every command:** [README.txt](README.txt)
 
-[How to use it](#how-to-use-it) · [Your other computers](#your-other-computers) · [Troubleshooting](#troubleshooting) · [Where we are](#where-we-are) ·
-[How we got here](#how-we-got-here) · [What comes next](#what-comes-next) · [Sources](#sources)
+- **Start:** [Install it](#install-it) · [How to use it](#how-to-use-it) · [Your other computers](#your-other-computers)
+- **Something is wrong:** [while installing](#while-installing) · [while using it](#while-using-it)
+- **The project:** [How we got here](#how-we-got-here) · [Where we are](#where-we-are) · [What it is for](#what-this-project-is-for) · [What comes next](#what-comes-next) · [Sources](#sources)
 
 > XLibre 25.3.0 is the first beta of its series, released on 2026-12-21. Upstream expects two more betas before a
 > stable release ([25.3 changes][changes]).
 
-## How to use it
+## Install it
 
-You need Linux with an X11 desktop, Docker, Python 3 and Bash.
+**What it needs**
+
+| | What for |
+| --- | --- |
+| Linux with an X11 desktop | your programs open in windows on it |
+| [Docker][s-docker] with its Compose plugin | the page, its storage, and the 25.3.0 servers. Nothing of them is installed on your system |
+| Python 3.9 or newer, Bash, Git | the scripts |
+| about 1 GB of disk, and the Internet while it builds | 667 MB for the servers, 220 MB for the storage, 75 MB for the page |
+| the ports 8080 and 8000 of this computer | the page and its storage. Both listen on 127.0.0.1 only, so no other computer reaches them |
+
+Docker on Fedora, from [Docker's own instructions][s-docker]. If another Docker is installed already and works, keep it:
+
+```bash
+sudo dnf config-manager addrepo --from-repofile https://download.docker.com/linux/fedora/docker-ce.repo
+sudo dnf install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER       # then log out and in again
+```
+
+The last line lets you use Docker without `sudo`. It also gives your login the rights of an administrator ([Docker says so][s-dockergroup]), so do it only on a computer of your own.
+
+**The project itself**
 
 ```bash
 git clone https://github.com/swipswaps/xlibre-25-3-explainer.git
 cd xlibre-25-3-explainer
 python3 scripts/host_probe.py       # looks at your computer; the result stays on it
 docker compose up -d --build        # the page and its storage
-xdg-open http://127.0.0.1:8080/     # port taken? put FRONTEND_PORT=8081 before "docker compose"
+scripts/xlab.sh build               # the 25.3.0 servers, once: 2 to 20 minutes
+scripts/xlab.sh control             # opens the page, with working buttons
 ```
 
-Then run `scripts/xlab.sh control`. It opens the page with a control desk that works directly:
+**Did it work?**
+
+```bash
+docker compose ps                               # both "Up", the backend "(healthy)"
+docker compose port frontend 80                 # the address of the page
+curl -fsS http://127.0.0.1:8000/api/health      # {"status":"ok", ...}
+```
+
+**Another port for the page:** `echo FRONTEND_PORT=8081 > .env`, then `docker compose up -d`. The file keeps it for the next time too.
+
+**Update:** `git pull --ff-only`, `docker compose up -d --build`, then `scripts/xlab.sh control`. Your notes, results and history stay.
+
+**Remove it**
+
+```bash
+scripts/xlab.sh stop                            # closes the windows; programs may ask to save
+scripts/xlab.sh control stop                    # ends the helper
+scripts/xlab.sh menu                            # lists what you added to your menu; "menu --remove NAME" takes it out
+docker compose down --rmi local                 # the page, its storage program and their images
+docker image rm xlibre-lab                      # the 25.3.0 servers
+```
+
+Then delete this folder. Your notes, test results and history are in its `data/`. Outside it are only your list of nodes in `~/.config/xlab`, and
+in `~/.local/share/xlab` the profiles of programs that ran beside a copy on your desktop. Nothing described here changes your X server. Only `scripts/xlibre_deps.sh` does, if you ran it; [README.txt](README.txt) says how to undo that.
+
+## How to use it
+
+**The first five minutes**, after [installing](#install-it):
+
+1. `scripts/xlab.sh control` opens the page with working buttons. It says "[SUCCESS] that page is connected" when they work.
+2. Press `/`, type part of the name of one of your programs, for example `kate`, and press Enter.
+   A window opens, and the program in it runs on XLibre 25.3.0.
+3. Use the program as always, with your own files. Then say in step 1 of the page whether it works.
+4. `scripts/xlab.sh test all` tries the rest of your programs by itself, and `scripts/xlab.sh log` tells what happened.
+5. `scripts/xlab.sh stop` closes the windows. Programs may ask to save first.
+
+What the page with its control desk offers:
 
 - **One box for everything.** Type part of a name and press Enter: a program, setting, tool, open window, file or command.
   `/` goes to the box, the arrow keys choose.
@@ -41,7 +100,7 @@ only after the command. The browser
 asks once whether the site may reach this device: choose Allow. Only a browser on your computer can show it; for everybody else
 the site stays the public one.
 
-Or open a program from a terminal. The first time builds the servers, which takes 2 to 20 minutes.
+Everything also works from a terminal:
 
 | I want to | Command |
 | --- | --- |
@@ -151,7 +210,7 @@ graphics card for each process and finds its name, and how it tells steady growt
 
 #### Is gputaskman's logic any good here? An audit
 
-Measured on 27 December 2026 with 1,067 processes on two processors in the cloud, not on real nodes; `scripts/xlab.sh node cost` prints yours. Time is that of one processor for one look, every 2 s.
+Measured on 27 December 2026 with 1,067 processes, nearly all asleep, on two processors in the cloud, not on real nodes; [real nodes](#where-we-are) cost more, probably because their programs hold more files open; `scripts/xlab.sh node cost` prints yours. Time is that of one processor for one look, every 2 s.
 
 | Its logic | Does it do its work here? | Cost | What became of it |
 | --- | --- | --- | --- |
@@ -184,11 +243,76 @@ First look: `scripts/xlab.sh log` says what happened with your programs, and "Wh
 the desk. The helper writes to `xlab/control.log`, and the last words of ssh about a node are in `xlab/node-NAME.err`,
 `view-NAME.err` and `listen-NAME.err`, all in the folder that `$XDG_RUNTIME_DIR` names.
 
+If the row you need is missing: [README.txt](README.txt) describes some cases at more length, and `docker compose logs` shows what the page's storage says.
+
+### While installing
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| "permission denied while trying to connect to the docker API" | your login may not use Docker yet | `sudo usermod -aG docker $USER`, then log out and in again. `groups` must list `docker` |
+| "failed to connect to the docker API … check if the path is correct and if the daemon is running" | Docker does not run | `sudo systemctl enable --now docker`. If that fails, `journalctl -u docker` says why |
+| "unknown shorthand flag: 'd' in -d" | Docker's Compose plugin is missing | `sudo dnf install docker-compose-plugin` from Docker's repository, or the package of your system |
+| "failed to bind host port 127.0.0.1:8080/tcp: address already in use" (or "port is already allocated") | another program has the port of the page | `echo FRONTEND_PORT=8081 > .env`, then `docker compose up -d` |
+| the same with port 8000 | another program has the port of the storage. This one is fixed, because the page and the public site look for it there | `ss -ltnp 'sport = :8000'` names the program, `docker ps` the container. Stop it, then `docker compose up -d` |
+| "failed to solve: … did not complete successfully" | a download failed while an image was built. The reason is some lines above | check the connection, then run the same command again: finished parts are kept. Behind a proxy, Docker needs [its settings][s-dockerproxy] |
+| "your local page does not answer at …" | its containers do not run | `docker compose up -d`; then `docker compose ps -a` and `docker compose logs --tail 50` |
+| step 5 of the page says "No card detected" | the page does not know your computer yet | `python3 scripts/host_probe.py` here, not in a container; then "Connect now" |
+| the first program takes minutes to open | the 25.3.0 servers are being built, once | wait, or do it beforehand with `scripts/xlab.sh build`, which shows the progress |
+| after an update the page looks as before | the image is the old one | `docker compose up -d --build` |
+| an update stopped with FAIL | a check failed. Before the commit, all files are put back | the reason is above the word FAIL; run the same command again after a network fault |
+
+### While using it
+
+**Your programs**
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| a program fails in a 25.3.0 window | it can be the program, these windows or 25.3.0 | `scripts/xlab.sh compare PROGRAM` finds out |
+| a program opens on the desktop instead, or without your settings | a copy of it is open there already. The window then gets a profile of its own, in `~/.local/share/xlab` | close the copy on the desktop first, then open it here |
+| "Unlock Login Keyring" | the program keeps passwords in your keyring, and each window has a message bus of its own | your login password, or Cancel to go on without saved passwords |
+| copied text does not arrive in the window | each window has a clipboard of its own | `scripts/xlab.sh copy-in`, and `copy-out` for the other way (needs `xclip`) |
+| 3D and video are slow in the window | the processor draws them, not the graphics card | nothing yet; see [What comes next](#what-comes-next) |
+
+**The control desk and the public site**
+
 | What you see | Why | What to do |
 | --- | --- | --- |
 | Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control`, or `scripts/xlab.sh control site` |
 | the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
 | "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
+| "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
+| "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
+| "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
+
+**Other nodes**
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
+| **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
+| **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
+| "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
+| "opened no window" with a node | a copy that is open there already took over | close that copy, or use it with "See its desktop" |
+| "it is there already, so nothing was copied" | copying never replaces anything | choose another folder, or move the old one away |
+
+**A node's desktop and sound**
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
+| the picture is slow | next to its title: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
+| on a slow connection, video stays below about 13 pictures/s and uses all of it | the node has no `libvpx` (Fedora's Firefox brings it), or this browser cannot play VP8, so there are single pictures only | on the node: `sudo dnf install libvpx`. `libyuv` makes it quicker still |
+| about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
+| the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
+| "no sound server of yours answers there" | PipeWire or PulseAudio does not run for you on that node | log in at its screen; check there: `systemctl --user status pipewire-pulse` |
+| the sound is connected but silent | nothing plays, or another output became the default after you connected | "Stop its sound", then "Hear its sound" |
+| no sound in the browser at all | browsers may keep a page silent until you click on it ([Web Audio][s-audio]) | click a button of the page; look at the volume of the tab |
+| mouse and keyboard need `libXtst` | the library that presses the keys is missing there | `sudo dnf install libXtst` on that node |
+
+**Task manager, history and messages**
+
+| What you see | Why | What to do |
+| --- | --- | --- |
 | the task manager shows `?` for the graphics card | the driver does not say it for each process, or the process is not yours | nothing is wrong; the line of the node shows the whole card where the driver tells it |
 | the history shows gaps | nothing was recorded then: the page was closed, or the node could not be reached | "Record all the time" |
 | "You are currently not seeing messages from other users and the system" | your login there may not read the whole journal | on that node: `sudo usermod -aG systemd-journal $USER`, then log in again |
@@ -200,30 +324,65 @@ the desk. The helper writes to `xlab/control.log`, and the last words of ssh abo
 | "This browser shows no 3D here" | WebGL is off or not available | the table and the history show the same |
 | "has no driver: the processors draw" | that node's graphics card runs without its own driver | the line below it names the card, and options of the start like `nomodeset` that forbid the driver. On that node, `lspci -k` shows which drivers there are for it |
 | "may only get out of the way" | Linux lets everybody lower a priority, but not raise it again | start the program again, or as administrator: `sudo renice 0 PID` |
-| "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
-| "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
-| "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
-| **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
-| **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
-| **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
-| "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
-| "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
-| the picture is slow | next to its title: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
-| on a slow connection, video stays below about 13 pictures/s and uses all of it | the node has no `libvpx` (Fedora's Firefox brings it), or this browser cannot play VP8, so there are single pictures only | on the node: `sudo dnf install libvpx`. `libyuv` makes it quicker still |
-| about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
-| the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
-| "no sound server of yours answers there" | PipeWire or PulseAudio does not run for you on that node | log in at its screen; check there: `systemctl --user status pipewire-pulse` |
-| the sound is connected but silent | nothing plays, or another output became the default after you connected | "Stop its sound", then "Hear its sound" |
-| no sound in the browser at all | browsers may keep a page silent until you click on it ([Web Audio][s-audio]) | click a button of the page; look at the volume of the tab |
-| mouse and keyboard need `libXtst` | the library that presses the keys is missing there | `sudo dnf install libXtst` on that node |
-| "opened no window" with a node | a copy that is open there already took over | close that copy, or use it with "See its desktop" |
-| "it is there already, so nothing was copied" | copying never replaces anything | choose another folder, or move the old one away |
-| a program fails in a 25.3.0 window | it can be the program, these windows or 25.3.0 | `scripts/xlab.sh compare PROGRAM` finds out |
-| an update stopped with FAIL | a check failed. Before the commit, all files are put back | the reason is above the word FAIL; run the same command again after a network fault |
+
+## How we got here
+
+In short: it began as a page that *explains* XLibre 25.3.0, and each step came from a question that the last one left open.
+
+1. **Explain** (25 December). A page with models of the four new features. It could not say whether *your* programs work.
+2. **Try** (26 December). `xlab.sh` runs your own programs on the real 25.3.0 servers, in windows. Then: does it work, and if not, whose fault is it?
+3. **Test and compare** (26 and 27 December). Tests that look at pictures and saved files, and a control on your own X server.
+4. **Control** (27 December). Buttons instead of commands, first for this computer, then for programs, windows, desktops and sound of every node.
+5. **Watch and understand** (27 and 28 December). What runs on all nodes, what it says word for word, who talks to whom, and what fails again and again.
+
+Step by step, with what each one taught:
+
+| When | What | What it taught |
+| --- | --- | --- |
+| 25 Dec, midday | A page that explains the four new features | An explanation alone does not tell you whether *your* programs work |
+| 25 Dec, evening | Four experiments on one slow request, saving a note | Writing it safely to disk took 257 of its 259 ms. The web framework was not to blame |
+| 26 Dec, morning | Labs checked against upstream source; the real 25.3.0 servers in a container | Models drift. Compare them with the real program |
+| 26 Dec, midday | `xlab.sh`: your own programs on 25.3.0 | The question changed from "how fast?" to "can I use it?" |
+| 26 to 27 Dec | Tests with pictures, menu entries, clipboard, files, passwords, crash reports | Almost every fault came from the space between programs: launchers, message buses, keyrings, helpers |
+| 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
+| 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
+| 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
+| 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
+| 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
+| 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
+| 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
+| 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
+| 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
+| 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gave the same numbers here, so it looked like the cause. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
+| 27 Dec, 23:08 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
+| 27 Dec, 23:39 (UTC) | A test that failed on one computer only | It read files in the order in which the disk names them, and that order differs. The check stopped the update before anything was published. Now the test tries both orders |
+| 27 Dec, 23:57 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
+| 28 Dec, after 00:00 (UTC) | History, messages and pictures | The table said that `systemd` was busy on ws24, but not why. The reason is in the messages, so they are now beside the numbers, on one time line. The first version gave an error to every program of the same name; now it belongs to the one process that said it |
+| 28 Dec, after 01:00 (UTC) | Connections between nodes; whole texts | The first real use showed four faults: texts over 4096 bytes, every report of a crash, came without their words; one node read its journal for more than 40 s; "most often" named the sender but not the message; and nothing told why ws24 has no graphics driver. The first and the last have a test now |
+| 28 Dec, after 02:00 (UTC) | An audit, and what comes again and again | The log of the real nodes showed faults of ours: errors of the X server from 18 December stood under "last 24 hours", and "Error: stepping, database is locked", 175 times in 2 minutes, was missing because its program calls it information. It also showed that most messages came from a few services that start and fail all day. Those are now the first thing you see, with the buttons beside them |
+| 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
+| 28 Dec, 15:00 (UTC) | The first costs from real nodes; this README | The audit had measured 1,067 sleeping test processes. The real nodes have about 160, and a look costs two to three times as much there. A test showed what counts: the files that *busy* programs hold open, not the number of processes. And a new installation, with each usual fault caused on purpose, showed three faults: the manual quoted an old message for a taken port, it did not mention port 8000, and the control desk did not follow the page to another port. All three are mended |
+
+Five rules came out of the mistakes on the way:
+
+1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
+2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
+3. **Show the reason, not the last lines.** The useful line is often not the last one.
+4. **Close programs the way a person does**, so that they can save and undo what they changed.
+5. **Test with things made for the test.** Never with your files, settings or profile.
 
 ## Where we are
 
-As of 2026-12-27.
+As of 2026-12-28. Everything described here is on `main` and on the [live site][live].
+
+| Part | State | How it was checked |
+| --- | --- | --- |
+| Your programs on 25.3.0 (`run`, `open`, `test`, `compare`, `menu`) | in use | on Fedora 43, by the tests below and by use on a real computer |
+| Control desk and your own copy inside the public site | in use | 17 checks before every update, on the local and on the live page |
+| Other nodes: programs, windows, desktop, sound, files | in use on three real computers | between three Fedora 43 containers in every direction; its speed on the real ones is measured below |
+| Task manager, connections, history, messages | in use on three real computers | with made-up and real journals; graphics cards only by made-up files of the kernel and by use |
+| What comes again and again, with its service | new on 28 December | with a real systemd in a container; not yet confirmed by use on the real nodes |
+| Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
 
 **Works**
 - Programs run on the real 25.3.0 release, built from its tag, in resizable windows or inside a terminal.
@@ -263,10 +422,21 @@ As of 2026-12-27.
   | 25 Mbit/s, 8 ms each way | 15 to 28 pictures/s, 13 Mbit/s | 25 to 34 pictures/s, 5 to 9 Mbit/s |
 
   What stood still was exact, dot by dot, after 9 s at 6 Mbit/s. The same speed was not yet seen on real nodes: `scripts/xlab.sh node speed` prints yours.
+- The task manager costs little while it is open, and nothing after, unless "Record all the time" is on. Measured on the real nodes on 28 Dec at 15:00 (UTC) by `scripts/xlab.sh node cost`:
+
+  | Real node | Processes | One look, every 2 s | Of one processor |
+  | --- | --- | --- | --- |
+  | lighthouse | 159 | 39 ms | 2.2 % |
+  | ws24 | 163 | 61 ms | 3.3 % |
+  | Darkhouse | 169 | 54 ms | 2.9 % |
+
+  Open files of busy programs are probably most of it: in a test, 20 busy processes with 0, 300 and 1,000 open files each cost 3, 18 and 56 ms.
 - The control desk at the top of the page starts and manages programs, tools and settings, through a helper on your computer.
 - Every update passes 17 checks before it counts as done, on the local copy and on the live site. Evidence is in [notes/](notes/).
 
 **Known limits**
+- Tested on Fedora 43 with Xfce. Other systems with Docker and X11 should work, but nobody has reported on them yet.
+- The storage always uses port 8000, so two copies of this project cannot run at the same time.
 - The processor draws all 3D, not the graphics card. Blender, games and video are slow.
 - Xnamespace, the new way to separate programs inside one server, is shown but not used: GTK 3 programs stop with
   `BadAccess` in it on 25.3.0. Each window is a server of its own instead.
@@ -283,41 +453,6 @@ As of 2026-12-27.
 | mpv | crashes when it looks for a graphics card (`drm_egl_init`, then the Mesa library). `compare`: the settings of these windows are the cause, not 25.3.0 | nothing; `xlab.sh` starts it with `--vo=x11` |
 | dnfdragora | stops with a `DaemonError`, an error from its package service. `compare`: it does not start on the installed X server either | not a matter of XLibre. Fedora has [similar reports][dnfdragora] |
 | gparted | stops your disks from being mounted while it runs | close it normally; `scripts/xlab.sh leftovers` checks |
-
-## How we got here
-
-| When | What | What it taught |
-| --- | --- | --- |
-| 25 Dec, midday | A page that explains the four new features | An explanation alone does not tell you whether *your* programs work |
-| 25 Dec, evening | Four experiments on one slow request, saving a note | Writing it safely to disk took 257 of its 259 ms. The web framework was not to blame |
-| 26 Dec, morning | Labs checked against upstream source; the real 25.3.0 servers in a container | Models drift. Compare them with the real program |
-| 26 Dec, midday | `xlab.sh`: your own programs on 25.3.0 | The question changed from "how fast?" to "can I use it?" |
-| 26 to 27 Dec | Tests with pictures, menu entries, clipboard, files, passwords, crash reports | Almost every fault came from the space between programs: launchers, message buses, keyrings, helpers |
-| 27 Dec, afternoon (UTC) | `compare`: the same program on your own X server | A failure means nothing without a control |
-| 27 Dec, after 17:00 (UTC) | The tests press keys, then type and save | Tab is text to an editor: the first version left a draft behind. A test must not change what it measures |
-| 27 Dec, evening (UTC) | A control desk with real buttons | The first typing test knew nine editors, and its user had none of them. Look at the computer before choosing what to test |
-| 27 Dec, evening (UTC) | One box, pins, changes shown at once | Asking every 3 s started a process for every screen each time. Now one watcher per screen sleeps until the X server reports a change |
-| 27 Dec, night (UTC) | Other nodes through ssh | Send the program to the data: the part that runs on a node travels with each connection, so there is nothing to install or to keep up to date |
-| 27 Dec, 20:00 (UTC) | A window from any node on any node | Choosing a node answered only "where does it run?". Where it shows is a second question, so it got a row of its own |
-| 27 Dec, 21:00 (UTC) | A node's desktop in the page | A window cannot move, but its picture can. Asking for the next picture only after drawing the last one keeps a slow connection from lagging |
-| 27 Dec, 21:30 (UTC) | More pictures, and sound | One picture at a time also kept a *fast* connection waiting. Now up to five are on their way, small ones (JPEG) while something moves, exact ones (PNG) when it stands still. The X server says what changed, so nothing is compared while nothing moves |
-| 27 Dec, 22:00 (UTC) | Your own copy inside the public site | "Why does the site not show my nodes?" The rule that a website may not command your computer was right, but nothing on the site led to the page that may |
-| 27 Dec, 23:00 (UTC) | A film for slow connections | A real node gave 10 pictures/s where the test computers gave 50. A connection of that speed gave the same numbers here, so it looked like the cause. The node now compares both costs and takes the quicker way, and `node speed` measures the cause |
-| 27 Dec, 23:08 (UTC) | Shared memory; open pages survive an update | The measurement disagreed with the guess: reading the screen was slowest. And each update gave the helper a new key, while a tab that was still open deleted the key of the new one. Now the key stays, and "its buttons work" is said only after a page has connected |
-| 27 Dec, 23:39 (UTC) | A test that failed on one computer only | It read files in the order in which the disk names them, and that order differs. The check stopped the update before anything was published. Now the test tries both orders |
-| 27 Dec, 23:57 (UTC) | Task manager for all nodes | "Which computer is busy, and with what?" needed one terminal for each. A browser opens only a few connections to one address, so the helper joins all nodes into one stream, and each sends only what changed |
-| 28 Dec, after 00:00 (UTC) | History, messages and pictures | The table said that `systemd` was busy on ws24, but not why. The reason is in the messages, so they are now beside the numbers, on one time line. The first version gave an error to every program of the same name; now it belongs to the one process that said it |
-| 28 Dec, after 01:00 (UTC) | Connections between nodes; whole texts | The first real use showed four faults: texts over 4096 bytes, every report of a crash, came without their words; one node read its journal for more than 40 s; "most often" named the sender but not the message; and nothing told why ws24 has no graphics driver. The first and the last have a test now |
-| 28 Dec, after 02:00 (UTC) | An audit, and what comes again and again | The log of the real nodes showed faults of ours: errors of the X server from 18 December stood under "last 24 hours", and "Error: stepping, database is locked", 175 times in 2 minutes, was missing because its program calls it information. It also showed that most messages came from a few services that start and fail all day. Those are now the first thing you see, with the buttons beside them |
-| 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
-
-Five rules came out of the mistakes on the way:
-
-1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
-2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
-3. **Show the reason, not the last lines.** The useful line is often not the last one.
-4. **Close programs the way a person does**, so that they can save and undo what they changed.
-5. **Test with things made for the test.** Never with your files, settings or profile.
 
 ## What this project is for
 
@@ -367,8 +502,9 @@ In order of value for the question above. None of this is built yet.
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
-| 7 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
-| 8 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
+| 7 | **Look less often at the open files of busy programs** in the task manager | In a test they were most of its cost, and real programs hold many |
+| 8 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
+| 9 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
 
 ## Sources
 
@@ -376,6 +512,7 @@ What this project relies on, in the words of those who made it. Each quote was c
 
 | What it is about | Source | Quote |
 | --- | --- | --- |
+| the group `docker` | [Docker, after installing][s-dockergroup] | "grants root-level privileges to the user" |
 | 25.3.0 is a beta | [XLibre 25.3 changes][changes] | "We released 25.3.0 on 2026-12-21 as the first beta of the 25.3 series." |
 | what Xnamespace does | [Xnamespace.md][s-ns], XLibre | "This extension separates clients into several namespaces" |
 | the page asks, the node answers | [RFC 6143][s-vnc], The Remote Framebuffer Protocol, section 3 | "The update protocol is demand-driven by the client." |
@@ -419,6 +556,9 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [dnfdragora]: https://bugzilla.redhat.com/show_bug.cgi?id=2299679
 [dogtail]: https://github.com/vhumpa/dogtail
 [live]: https://swipswaps.github.io/xlibre-25-3-explainer/
+[s-docker]: https://docs.docker.com/engine/install/
+[s-dockergroup]: https://docs.docker.com/engine/install/linux-postinstall/
+[s-dockerproxy]: https://docs.docker.com/engine/cli/proxy/
 [s-lna]: https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Local_network_access
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3

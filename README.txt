@@ -1,6 +1,7 @@
 XLIBRE 25.3 GUIDED EXPLAINER: MANUAL
 
-README.md says where the project is, how it got there and what comes next.
+README.md says how to install, update and remove it, where the project is,
+how it got there and what comes next.
 This file is the full manual, for reading in a terminal.
 
 Try XLibre 25.3's four new graphics features in a browser before you try
@@ -15,7 +16,8 @@ QUICK START
   docker compose up -d --build
   xdg-open http://127.0.0.1:8080/
 
-Port 8080 taken?  FRONTEND_PORT=8081 docker compose up -d --build
+Port 8080 taken?  echo FRONTEND_PORT=8081 > .env    then the same again
+The storage always uses port 8000.
 The ship script reuses whichever port your frontend already has.
 
 
@@ -235,8 +237,10 @@ xlab.sh sixel opens another terminal
   OpenGL 4.5 and Vulkan work, but the processor draws them, not your graphics card. A
   window that was open before this was added needs a restart.
 
-"port is already allocated"
-  See which program has it:   ss -ltnp 'sport = :8080'
+"address already in use", or "port is already allocated"
+  The message names the port, 8080 (page) or 8000 (storage). See which
+  program has it:   ss -ltnp 'sport = :8080'    or    docker ps
+  Another port for the page:   echo FRONTEND_PORT=8081 > .env
 
 "vite: command not found"
   Run  npm ci  first.

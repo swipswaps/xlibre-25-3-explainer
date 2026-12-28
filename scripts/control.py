@@ -1007,7 +1007,21 @@ def site():
     return f"https://{found[1].lower()}.github.io/{found[2]}/"
 
 
+def find_port(ask=("docker", "compose", "port", "frontend", "80"), file=HERE.parent / "data/page.port"):
+    """Ask Docker where the page is, and remember it: another port can be chosen at any time, and on the usual one there may be
+    a different program. Ref: https://docs.docker.com/reference/cli/docker/compose/port/"""
+    try:
+        told = subprocess.run(ask, cwd=HERE.parent, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=20, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[INFO] Docker did not say where the page is: {exc}")
+        return
+    found = re.search(r":([1-9]\d{1,4})\s*$", told)
+    if found and host_probe.read(file) != found[1]:
+        file.write_text(found[1] + "\n")
+
+
 def start(public=""):
+    find_port()
     try:
         with urllib.request.urlopen(page(), timeout=5) as res:
             res.read(1)
