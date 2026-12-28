@@ -21,6 +21,8 @@ import subprocess
 import threading
 import time
 
+import network
+
 FIELDS = "MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_PID,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,UNIT,USER_UNIT,COREDUMP_PID,OBJECT_PID"
 LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 LONGEST, MOST = 16000, 500  # letters of one message; lines in one go, so that a flood does not make a busy computer busier
@@ -99,7 +101,7 @@ class File:
         except OSError:
             self.at, self.id = 0, None
 
-    def news(self):
+    def lines(self):
         try:
             about = os.stat(self.path)
             if about.st_ino != self.id or about.st_size < self.at:  # a new file with that name
@@ -113,6 +115,10 @@ class File:
         except OSError:
             return []
         *lines, self.rest = data.split(b"\n")
+        return lines
+
+    def news(self):
+        lines = self.lines()
         now, name = time.time(), os.path.basename(self.path).removesuffix(".log")
         out = []
         for n, line in enumerate(lines):
@@ -122,6 +128,18 @@ class File:
                 out.append({"key": key_of(self.path, self.id, self.at, n), "at": now, "last": now, "times": 1, "level": 3 if BAD.search(text) else 4 if ODD.search(text) else 6, "guess": 1,
                             "source": self.path, "who": by[1] or name if by else name, "unit": "", "pid": int(by[2]) if by else 0, "text": cut(text)})
         return out
+
+
+class Events(File):
+    """The event log of node-net-watchdog.py. Its lines have times, so the last of the older ones are read too."""
+
+    def __init__(self, path, since):
+        super().__init__(path)
+        self.since, self.at = since, max(0, self.at - (1 << 18))
+
+    def news(self):
+        rows = [r and {"key": key_of(self.path, r["text"]), **r, "text": cut(r["text"])} for r in (network.event(line.decode("utf-8", "replace"), self.path) for line in self.lines())]
+        return [r for r in rows if r and r["at"] >= self.since]
 
 
 def x_server(since=0):
@@ -155,6 +173,8 @@ class Said:
         self.lines, self.left, self.lock, self.first = collections.deque(), 0, threading.Lock(), True
         folder = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         self.folder, self.files = folder + "/xlab", {p: File(p) for p in (os.path.expanduser("~/.xsession-errors"),)}
+        watched = network.folder()
+        self.events = watched and Events(f"{watched}/{network.EVENTS}", self.since)
         self.proc = None
         self.there = shutil.which("journalctl")
         # The past comes in a thread of its own, the newest first: a large journal on a busy computer takes minutes.
@@ -211,7 +231,7 @@ class Said:
             lines, self.lines, left, self.left = [*self.old[:MOST], *self.lines], collections.deque(), self.left, 0
             del self.old[:MOST]
         out += self.read(lines)
-        for file in self.files.values():
+        for file in [*self.files.values(), *filter(None, [self.events])]:
             out += file.news()[-MOST:]
         if left:
             out.append(self.own(4, f"{left} more messages came within 2 seconds than are read here. All of them: journalctl -f"))

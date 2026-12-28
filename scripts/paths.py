@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Several ways to each node. When its usual address does not answer, another one is found, tested and used.
+
+  scripts/xlab.sh node ways          test every way to every node; prints no addresses, so it can be published
+  scripts/xlab.sh node ways NAME     the same for one node, with the addresses
+
+The logic follows Reticulum, a network that needs no fixed addresses. No code was taken from it.
+  * A node is its key, not its address. Here that is the key of its ssh server: whichever address is tried, ssh compares
+    the key with the one you accepted for the node, and refuses everything else (HostKeyAlias).
+  * A way counts as working only after a sign-in over it, as Reticulum marks a path responsive only after a proof.
+  * Each way is unknown, working or not. One that fails is not forgotten: it is tried after the others.
+  * Fewer hops come first. A way through another node is the last resort, like a Transport Node.
+  * No more than one search in 20 s for a node.
+  * Link-local IPv6 needs no router and no DHCP, like AutoInterface.
+Also: an address stays an addition to the usual one and never replaces it, and a way is used only once it has answered.
+Both are faults that Haven had with Reticulum and describes in its list of changes (issue 588).
+Attempts start 0.25 s apart, as in Happy Eyeballs.
+
+Nothing here changes the network of any computer, needs root, or is installed on a node.
+Ref: https://reticulum.network/manual/understanding.html
+     https://github.com/markqvist/Reticulum/blob/master/RNS/Transport.py
+     https://github.com/GlassHaven/Haven/blob/main/CHANGELOG.md
+     https://www.rfc-editor.org/rfc/rfc8305#section-5
+     https://man.openbsd.org/ssh_config#HostKeyAlias
+"""
+import concurrent.futures
+import contextlib
+import fcntl
+import functools
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+
+import network
+import nodes
+
+REST, APART, PATIENCE, KEPT = 20, 0.25, 4, 7 * 86400  # seconds: between searches, between attempts, for one attempt, and until an address is forgotten
+BACK = 3  # so many good tests in a row until the usual address is used again, so that it does not go to and fro
+FILE = nodes.FILE.with_name("ways.json")
+PLAIN = re.compile(r"[0-9a-fA-F:.]+(%[\w.-]{1,15})?")  # an address that a node reported, nothing that ssh could take for more
+ORDER = {"cable": 0, "Wi-Fi": 1, "network": 2, "tunnel": 3}
+seen = {"stamp": None, "all": {}}
+
+
+def read():
+    """All nodes' ways. Read again only when the file has changed."""
+    try:
+        stamp = FILE.stat().st_mtime_ns
+        if stamp != seen["stamp"]:
+            seen.update(all=json.loads(FILE.read_text()), stamp=stamp)
+    except (OSError, ValueError):
+        seen.update(all={}, stamp=None)
+    return seen["all"]
+
+
+def entry(node):
+    """What is known about this node. Nothing, once you gave it another address."""
+    mine = read().get(node["name"], {})
+    return mine if mine.get("for") == [node["address"], node.get("port", ""), node.get("via", "")] else {}
+
+
+@contextlib.contextmanager
+def changing(node):
+    """The helper and a command in a terminal may both write, so one waits for the other."""
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(FILE.with_name("ways.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        seen["stamp"] = None
+        everything = dict(read())
+        mine = {"for": [node["address"], node.get("port", ""), node.get("via", "")], "known": [], "now": "", "since": 0, "searched": 0, "good": 0, "tests": {}, **json.loads(json.dumps(entry(node)))}
+        yield mine
+        everything[node["name"]] = mine
+        part = FILE.with_name(f"ways.json.{os.getpid()}")
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(everything, f, indent=1)
+        os.replace(part, FILE)
+        seen["stamp"] = None
+
+
+def now(node):
+    """The way that is used now: "" is the usual address."""
+    return entry(node).get("now", "")
+
+
+def learn(node, found):
+    """Keep the addresses that the node itself reported over a connection that was proven to be to it."""
+    today = int(time.time())
+    new = {str(a["address"]): {k: str(a[k])[:60] for k in ("address", "card", "kind")} for a in found[:16] if PLAIN.fullmatch(str(a.get("address", "")))}
+    old = {a["address"]: a for a in entry(node).get("known", [])}
+    if not all(a in old and today - old[a].get("at", 0) < 3600 for a in new):
+        with changing(node) as mine:
+            # An address that is gone for the moment, such as that of a radio that is off, may come back. So it stays for a week.
+            mine["known"] = [*({**a, "at": today} for a in new.values()), *(a for k, a in old.items() if k not in new and today - a.get("at", 0) < KEPT)][:16]
+            keys = {w["key"] for w in ways(node, nodes.load(), mine["known"])}
+            mine["tests"] = {k: t for k, t in mine["tests"].items() if k in keys or k == mine["now"]}
+        return any(a not in old for a in new)
+    return False
+
+
+def split(way):
+    """"192.168.4.9 via ws24" as its two parts"""
+    address, _, relay = way.partition(" via ")
+    return address, relay
+
+
+@functools.lru_cache(maxsize=1)
+def own_addresses(_):
+    return network.addresses()
+
+
+def ways(node, every, known=None):
+    """All ways worth a try, the best first. The usual address is always the first."""
+    mine, known = entry(node), known or entry(node).get("known", [])
+    own = own_addresses(time.monotonic() // 15)  # the page asks often
+    taken = {a["address"] for a in own} | {node["address"]}
+    out = []
+    for a in known:
+        if a["address"] in taken:
+            continue
+        if a["address"].lower().startswith("fe80:"):  # such an address counts only together with the own card to use
+            out += [{"key": f"{a['address']}%{c}", "kind": a["kind"] + ", no router needed", "card": a["card"], "hops": 1, "rank": 2.5} for c in sorted({o["card"] for o in own if o["kind"] != "tunnel"})]
+        else:
+            out.append({"key": a["address"], "kind": a["kind"], "card": a["card"], "hops": 1, "rank": ORDER.get(a["kind"], 2)})
+    for relay in every:
+        if relay["name"] == node["name"] or relay.get("via") or nodes.is_here(relay) or split(now(relay))[1] or node.get("via", "").lower() == relay["name"].lower():
+            continue
+        last = entry(relay).get("tests", {}).get(now(relay))
+        if last and not last["ok"]:
+            continue
+        there = [{"address": node["address"], "card": "", "kind": "the usual address"}, *(a for a in known if not a["address"].lower().startswith("fe80:"))]
+        out += [{"key": f"{a['address']} via {relay['name']}", "kind": f"{a['kind']}, through {relay['name']}", "card": a["card"], "hops": 2, "rank": 4}
+                for a in list({a["address"]: a for a in there}.values())[:4]]
+    tests = mine.get("tests", {})
+
+    def order(w):
+        last = tests.get(w["key"], {})
+        return w["hops"], not last.get("ok", True), w["rank"], last.get("ms") or 9999
+    return [{"key": "", "kind": "the usual address", "card": "", "hops": 2 if node.get("via") else 1, "rank": -1}, *sorted(out, key=order)]
+
+
+@functools.lru_cache(maxsize=64)
+def alias(name, port):
+    """Under which name ssh keeps the key of the usual address. Your own ~/.ssh/config counts, so ssh itself is asked."""
+    said = subprocess.run(["ssh", "-T", "-G", *(["-p", port] if port else []), "--", name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=10, check=False).stdout
+    has = dict(line.split(" ", 1) for line in said.splitlines() if " " in line)
+    host, port = has.get("hostname", name.rpartition("@")[2]), has.get("port", port or "22")
+    return has.get("hostkeyalias") or (host if port == "22" else f"[{host}]:{port}")
+
+
+def options(node, every, way):
+    """For ssh: another address, but still the key of this node. The target stays the usual one, so your settings for it count."""
+    address, relay = split(way)
+    out = ["-o", "HostName=" + address.replace("%", "%%"), "-o", "HostKeyAlias=" + alias(nodes.target(node), node.get("port", ""))]
+    if not relay:
+        return [*out, "-o", "ProxyJump=none"]
+    return out + through(nodes.find(relay, every), every)
+
+
+def through(jump, every):
+    """Like -J, but the first part may itself take another way. Ref: https://man.openbsd.org/ssh#W"""
+    first = nodes.ssh(jump, every, "-W", "[%h]:%p", share=False)
+    # Both ssh and the shell read this line; %h and %p are for the outer ssh, any other % is not.
+    line = nodes.shlex.join(first).replace("%", "%%").replace("[%%h]:%%p", "[%h]:%p")
+    return ["-o", "ProxyCommand=" + line]
+
+
+def knock(address, port, wait=0.0, patience=PATIENCE):
+    """Does an ssh server answer there? Far cheaper than ssh, so it is asked first."""
+    time.sleep(wait)
+    try:
+        with socket.create_connection((address, port), timeout=patience) as s:
+            return "" if s.recv(4).startswith(b"SSH") else "what answers there is no ssh server"
+    except OSError as exc:
+        return exc.strerror or str(exc) or "no answer"
+
+
+def prove(node, every, way):
+    """Sign in over this way. Only that counts: a bare answer may come from another computer that has the address now."""
+    argv, begun = nodes.ssh(node, every, "-T", way=way, share=False, wait=PATIENCE) + ["true"], time.monotonic()
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=nodes.quiet_env(), timeout=PATIENCE * 3, check=False)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "why": f"no sign-in within {PATIENCE * 3} s"}
+    if done.returncode != 255:
+        return {"ok": True, "ms": round(1000 * (time.monotonic() - begun)), "why": ""}
+    state, text = nodes.why(done.stderr.decode(errors="replace"))
+    if way and state in ("changed", "new"):
+        text = "another computer answers there: its key is not that of this node, so nothing was sent"
+    elif "UNKNOWN port" in text:  # how ssh names the other end when it was reached through a program
+        text = f"no answer through {split(way)[1] or node.get('via', 'the other node')}"
+    return {"ok": False, "why": text}
+
+
+def test(node, every, first=False):
+    """Try the ways to this node. FIRST: stop as soon as one works. Gives (all that were tried, the best that works or None)."""
+    port, rows, best = int(node.get("port") or 22), [], None
+    todo = ways(node, every)
+    direct, relayed = [w for w in todo[1:] if w["hops"] == 1], [w for w in todo[1:] if w["hops"] > 1]
+
+    def note(way, result):
+        nonlocal best
+        rows.append({**way, **result, "at": int(time.time())})
+        if result["ok"] and best is None:
+            best = way["key"]
+    with concurrent.futures.ThreadPoolExecutor(len(direct) + 1) as pool:
+        usual = pool.submit(prove, node, every, "")  # the others are asked meanwhile, so a dead address costs no extra time
+        answers = pool.map(lambda p: knock(p[1]["key"], port, (p[0] + 1) * APART), enumerate(direct))
+        note(todo[0], usual.result())
+        for way, why in zip(direct, answers):
+            if first and best is not None:
+                break
+            note(way, {"ok": False, "why": why} if why else prove(node, every, way["key"]))
+    if relayed and not (first and best is not None):
+        with concurrent.futures.ThreadPoolExecutor(min(4, len(relayed))) as pool:
+            for way, result in zip(relayed, pool.map(lambda w: prove(node, every, w["key"]), relayed)):
+                note(way, result)
+    return rows, best
+
+
+def recover(node, every, patient=True):
+    """The node does not answer. Find a way that works and use it from now on. Gives a sentence about what changed, or ""."""
+    if patient and time.time() - entry(node).get("searched", 0) < REST:
+        return ""
+    before = now(node)
+    with changing(node) as mine:
+        mine["searched"] = time.time()
+    return settle(node, *test(node, every, first=True), before)
+
+
+def settle(node, rows, best, before=None):
+    """Keep what a test found. If the way that is used now failed and another one works, use that one. Gives a sentence then."""
+    with changing(node) as mine:
+        for r in rows:
+            mine["tests"][r["key"]] = {k: r[k] for k in ("ok", "ms", "why", "at") if k in r}
+        before = mine["now"] if before is None else before
+        failed = next((r for r in rows if r["key"] == before), {"ok": False, "why": "it failed"})
+        if best is None or best == before or mine["now"] != before or failed["ok"]:
+            return ""
+        mine.update(now=best, since=time.time(), good=0)
+    return said(node, best, f"{'its usual address' if before == '' else 'the way used until now'} does not answer: {failed['why']}")
+
+
+def back(node, every):
+    """While another way is used: is the usual address well again? Only after several good tests in a row is it used again."""
+    result = prove(node, every, "")
+    with changing(node) as mine:
+        mine["tests"][""] = {"at": int(time.time()), **result}
+        mine["good"] = mine["good"] + 1 if result["ok"] else 0
+        if not mine["now"] or mine["good"] < BACK:
+            return ""
+        mine.update(now="", since=time.time(), good=0)
+    return said(node, "", f"its usual address answered {BACK} times in a row")
+
+
+def said(node, way, why):
+    place = "its usual address" if not way else describe(node, way)
+    return f"{node['name']} is now reached by {place}, because {why}"
+
+
+def describe(node, way):
+    row = next((w for w in ways(node, nodes.load()) if w["key"] == way), None)
+    return f"{way} ({row['kind']}{', ' + row['card'] + ' there' if row['card'] else ''})" if row else way
+
+
+def view(node, every):
+    """For the page: every way that is known, and what its last test said."""
+    mine = entry(node)
+    if not mine.get("known") and not mine.get("tests"):
+        return None
+    tests = mine.get("tests", {})
+    return {"now": mine.get("now", ""), "since": mine.get("since", 0),
+            "rows": [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {})} for w in ways(node, every)]}
+
+
+def show(node, every, addresses=True):
+    """Test all of them and print the result. Gives False when none works."""
+    try:
+        learn(node, json.loads(nodes.ask(node, every, "network", again=False))["addresses"])
+    except (nodes.Problem, ValueError, KeyError):
+        pass  # it does not answer; what is known from before is tested
+    rows, best = test(node, every)
+    settle(node, rows, best)
+    used = now(node)
+    fine = sum(r["ok"] for r in rows)
+    print(f"[{'SUCCESS' if fine else 'FAILURE'}] {node['name']}: {fine} of {len(rows)} ways work" + ("" if fine else ". It may be off or asleep"), flush=True)
+    for r in rows:
+        name = f"{r['key'] or node['address']} ({r['kind']}{', ' + r['card'] + ' there' if r['card'] else ''})" if addresses else r["kind"]
+        print(f"  {'works' if r['ok'] else 'no   '}  {name}" + (f", sign-in takes {r['ms']} ms" if r["ok"] else f": {r['why'] if addresses else PLACES.sub('(address)', r['why'])}") + ("  <- used" if r["key"] == used and fine else ""), flush=True)
+    return fine > 0
+
+
+PLACES = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){2,7}(?:%[\w.-]+)?")
+# END paths.py

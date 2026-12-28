@@ -15,6 +15,7 @@ import zlib
 
 BAD = []
 SSH = """#!/bin/bash
+case " $* " in *" -G "*) exit 0 ;; esac
 printf '%s\\n' "$*" >> "$HOME/asked"
 if [ -s "$HOME/fails" ]; then cat "$HOME/fails" >&2; exit 255; fi
 exec bash -c "${@: -1}"
@@ -255,6 +256,77 @@ def unit_tests():
             same("refused", str(exc), "that is not the name of a service")
 
 
+def way_tests(nodes, work):
+    """Several ways to a node, without a network: which ones there are, which one is taken, and when."""
+    import network
+    import paths
+    cards = [{"ifname": "lo", "flags": ["LOOPBACK", "UP"], "addr_info": [{"local": "127.0.0.1"}]},
+             {"ifname": "wlp1s0", "flags": ["BROADCAST", "UP"], "addr_info": [{"local": "198.51.100.7"}, {"local": "2001:db8::7"}, {"local": "fe80::7"}]},
+             {"ifname": "nebula0", "flags": ["POINTOPOINT", "UP"], "addr_info": [{"local": "192.0.2.7"}, {"local": "fe80::8"}]},
+             {"ifname": "docker0", "flags": ["UP"], "addr_info": [{"local": "172.17.0.1"}]}, {"ifname": "eth0", "flags": ["NO-CARRIER", "UP"], "addr_info": [{"local": "198.51.100.9"}]}]
+    found = network.addresses(json.dumps(cards), lambda name: "Wi-Fi")
+    same("addresses that others can use", [(a["address"], a["kind"]) for a in found], [("198.51.100.7", "Wi-Fi"), ("fe80::7", "Wi-Fi"), ("192.0.2.7", "tunnel")])
+
+    (work / "jev").mkdir()
+    network.JEV = [str(work / "jev")]
+    same("no watchdog there", (network.watchdog(), network.folder()), (None, ""))
+    (work / "jev" / network.STATE).write_text(json.dumps({"overall": "degraded", "primary_if": "wlp1s0", "why": ["no lease"], "radios": {"wlp1s0": {"state": "healthy"}}}))
+    told = network.watchdog()
+    same("what the watchdog says", (told["overall"], told["card"], told["why"], told["radios"]), ("degraded", "wlp1s0", ["no lease"], {"wlp1s0": "healthy"}))
+    (work / "jev" / network.STATE).write_text("[1]")
+    same("a damaged state", network.watchdog(), None)
+    line = json.dumps({"type": "state_change", "overall": "offline", "ts_ms": 5000})
+    same("its events", [(r["level"], r["at"], r["text"] == line) for r in [network.event(line, "f")]], [(3, 5.0, True)])
+    same("a cut line is no event", network.event(line[:20], "f"), None)
+    import messages
+    (work / "jev" / network.EVENTS).write_text(line + "\n" + line.replace("5000", "9000") + "\n")
+    same("only events since then", [r["at"] for r in messages.Events(str(work / "jev" / network.EVENTS), 6).news()], [9.0])
+
+    every = [{"name": "gate", "address": "192.0.2.1"}, {"name": "far", "address": "192.0.2.7", "port": "2222", "user": "me"}]
+    far = every[1]
+    nodes.save(every)
+    paths.own_addresses = lambda _: [{"address": "198.51.100.1", "card": "wlan9", "kind": "Wi-Fi"}]
+    same("it reports a new address", paths.learn(far, found), True)
+    same("and no new one", paths.learn(far, found), False)
+    keys = [w["key"] for w in paths.ways(far, every)]
+    same("the order of the ways", keys, ["", "198.51.100.7", "fe80::7%wlan9", "192.0.2.7 via gate", "198.51.100.7 via gate"])
+    paths.learn(far, [{"address": "-oProxyCommand=id", "card": "x", "kind": "x"}])
+    same("an address that is none is not kept", [w["key"] for w in paths.ways(far, every)], keys)
+    line = nodes.ssh(far, every, way="fe80::7%wlan9")
+    same("another address, the same key", [w for w in line if w.startswith("Host")], ["HostName=fe80::7%%wlan9", "HostKeyAlias=[192.0.2.7]:2222"])
+    same("strict there too", ("StrictHostKeyChecking=yes" in line, line[-1]), (True, "me@192.0.2.7"))
+    line = next(w for w in nodes.ssh(far, every, way="198.51.100.7 via gate") if w.startswith("ProxyCommand="))
+    same("through another node", (line.endswith("-W '[%h]:%p' 192.0.2.1"), "StrictHostKeyChecking=yes" in line), (True, True))
+
+    sockets = {way: next(w for w in nodes.ssh(far, every, way=way) if w.startswith("ControlPath=")) for way in ("192.0.2.7 via gate", "")}
+    same("a way through a node has a connection of its own", (len(set(sockets.values())), sockets[""].endswith("%C")), (2, True))
+    alive, real = {"198.51.100.7 via gate"}, paths.prove
+    paths.knock = lambda address, *_: "" if address in alive | {"fe80::7%wlan9"} else "No route to host"
+    paths.prove = lambda node, every, way: {"ok": way in alive, "ms": 9, "why": "" if way in alive else "refused"}
+    same("the last resort", "now reached by 198.51.100.7 via gate" in paths.recover(far, every), True)
+    alive.add("198.51.100.7")
+    same("not more than one search in 20 s", (paths.recover(far, every), paths.now(far)), ("", "198.51.100.7 via gate"))
+    same("fewer hops first", ("now reached by 198.51.100.7 (Wi-Fi" in paths.recover(far, every, patient=False), paths.now(far)), (True, "198.51.100.7"))
+    same("ssh takes it by itself", "HostName=198.51.100.7" in nodes.ssh(far, every), True)
+    same("the usual address is not well yet", paths.back(far, every), "")
+    alive.add("")
+    same("twice is not enough", [bool(paths.back(far, every)) for _ in range(2)], [False, False])
+    alive.discard("")
+    same("and a failure starts anew", bool(paths.back(far, every)), False)
+    alive.add("")
+    same("three in a row are", ([bool(paths.back(far, every)) for _ in range(3)], paths.now(far)), ([False, False, True], ""))
+    same("another address of yours starts anew", paths.now({**far, "address": "192.0.2.8"}) + str(paths.entry({**far, "address": "192.0.2.8"})), "{}")
+    same("the page sees them", (paths.view(far, every)["now"], paths.view(far, every)["rows"][0]["ok"]), ("", True))
+    paths.FILE.write_text("{")
+    same("a damaged file is no obstacle", (paths.now(far), nodes.ssh(far, every)[-1]), ("", "me@192.0.2.7"))
+    paths.prove = real
+    (work / "fails").write_text("Connection to UNKNOWN port 65535 timed out\n")
+    same("no answer through a node", paths.prove(far, every, "198.51.100.7 via gate")["why"], "no answer through gate")
+    (work / "fails").write_text("REMOTE HOST IDENTIFICATION HAS CHANGED\nHost key verification failed.\n")
+    same("somebody else has the address", "another computer answers there" in paths.prove(far, every, "198.51.100.7")["why"], True)
+    (work / "fails").unlink()
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
     (work / "bin").mkdir()
@@ -308,7 +380,7 @@ def main(folder):
     same("a window from there", (here[1:3], "-Y" in here, "ControlPath=none" in here, shlex.split(here[-1])[:2]), (["run", "try"], True, True, ["sh", "-c"]))
 
     for text, state in {"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.": "changed", "No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.": "new",
-                        "me@x: Permission denied (publickey,password).": "key", "ssh: connect to host x port 22: No route to host": "off", "bash: line 1: python3: command not found": "python", "": "failed"}.items():
+                        "me@x: Permission denied (publickey,password).": "key", "ssh: connect to host x port 22: No route to host": "off", "bash: line 1: python3: command not found": "python", "": "off", "something else": "failed"}.items():
         same(f"understands {state}", nodes.why(text)[0], state)
     (work / "from").mkdir()
     (work / "from/a b;x").write_text("hi")
@@ -404,6 +476,8 @@ def main(folder):
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)
+    (work / "fails").unlink()
+    way_tests(nodes, work)
     print("fine" if not BAD else "; ".join(BAD))
 
 

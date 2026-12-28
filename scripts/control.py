@@ -9,6 +9,7 @@
   control.py site speed  the same, after measuring what limits the live picture of each node
   control.py site tasks  the same, after showing the busiest programs of each node
   control.py site cost        the same, after measuring what the task manager costs each node
+  control.py site ways        the same, after testing every way to each node; prints no addresses
   control.py site messages    the same, after showing the newest errors and warnings of each node, word for word
   control.py url         print an address for the page that works once, within 2 minutes
 
@@ -55,6 +56,7 @@ import host_probe
 import menu_entry
 import menus
 import nodes
+import paths
 import tasks
 import units
 import windows
@@ -79,7 +81,7 @@ class Refused(Exception):
 
 
 def version():
-    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "paths.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
 
 
 def page():
@@ -163,6 +165,7 @@ class Far:
     def __init__(self, news):
         self.news, self.rows, self.procs, self.next, self.asked = news, {}, {}, {}, -1000.0
         self.list, self.read, self.lists = [], None, {}
+        self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
         threading.Thread(target=self.look, daemon=True).start()
 
     def look(self):
@@ -184,10 +187,50 @@ class Far:
                 if open_page and not node["here"] and name not in self.procs and time.monotonic() >= self.next.get(name, 0):
                     self.procs[name] = None
                     threading.Thread(target=self.follow, args=(node,), daemon=True).start()
+                if open_page and self.rows.get(name, {}).get("state") == "ok" and time.monotonic() >= self.tested.get(name, 0):
+                    self.test(node, back=bool(paths.now(node)))
             for name, proc in list(self.procs.items()):
                 if proc and (not open_page or all(n["name"] != name for n in self.list)):
+                    self.moved.add(name)
                     proc.terminate()
             time.sleep(1)
+
+    def test(self, node, back=False):
+        """A way that was never tried is no reserve, so all are tested now and then. While another way is used, the usual
+        address is tested each minute: it is used again after several good answers."""
+        name = node["name"]
+        if name in self.testing:
+            return
+        self.testing.add(name)
+        self.tested[name] = time.monotonic() + (60 if back else 600)
+
+        def work():
+            try:
+                news = ""
+                if back:
+                    news = paths.back(node, self.list)
+                else:
+                    news = paths.settle(node, *paths.test(node, self.list))
+                self.changed(node, news)
+            except (nodes.Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f"the ways to {name} could not be tested: {exc}", flush=True)
+            finally:
+                self.testing.discard(name)
+                self.news.tell()
+        threading.Thread(target=work, daemon=True).start()
+        self.news.tell()
+
+    def changed(self, node, news):
+        """Another way is used from now on. The quiet connection moves to it at once; what else is open stays until its own ends."""
+        if not news:
+            return
+        print(news, flush=True)
+        self.tell(node["name"], time.time(), "way", "connections", 0, news, 5 if not paths.now(node) else 4)
+        self.next[node["name"]] = self.tested[node["name"]] = 0
+        proc = self.procs.get(node["name"])
+        if proc:
+            self.moved.add(node["name"])
+            proc.terminate()
 
     def follow(self, node):
         name, note = node["name"], DIR / f"node-{node['name']}.err"
@@ -207,6 +250,12 @@ class Far:
                     news = json.loads(line)
                 except ValueError:
                     continue  # a greeting that the shell there prints
+                if news.get("network"):
+                    try:
+                        if paths.learn(node, news["network"].pop("addresses")):
+                            self.tested[name] = 0
+                    except (OSError, ValueError, KeyError, TypeError) as exc:  # the node answers; that comes first
+                        print(f"the ways to {name} could not be kept in {paths.FILE}: {exc!r}", flush=True)
                 old = self.rows.get(name, {})
                 row = {**(old if old.get("state") == "ok" else {}), "state": "ok", "why": "", **news}
                 if row != old:
@@ -216,14 +265,27 @@ class Far:
             state, text = nodes.why(note.read_text(errors="replace"))
         except (nodes.Problem, OSError) as exc:
             state, text = "failed", str(exc)
-        self.rows[name] = {"state": state, "why": text}
-        self.next[name] = time.monotonic() + self.WAIT.get(state, 60)
+        moved = name in self.moved  # it was ended here: nobody looks any more, or it comes back at once over another way
+        self.moved.discard(name)
+        self.rows[name] = {"state": "checking"} if moved else {"state": state, "why": text}
+        wait = 0 if moved else self.WAIT.get(state, 60)
+        try:
+            if moved:
+                pass
+            elif state == "off" or paths.now(node) and state in ("new", "changed", "failed"):
+                if news := paths.recover(node, self.list):
+                    self.changed(node, news)
+                    self.moved.discard(name)  # there is nothing left to end
+                    wait = 0
+        except (nodes.Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"no other way to {name} could be looked for: {exc}", flush=True)
+        self.next[name] = time.monotonic() + wait
         self.procs.pop(name, None)
         self.news.tell()
 
     def shown(self):
         self.asked = time.monotonic()
-        return [{**{k: n[k] for k in ("name", "address", "via") if n.get(k)}, **({"state": "here"} if n["here"] else self.rows.get(n["name"], {"state": "checking"}))} for n in list(self.list)]
+        return [{**{k: n[k] for k in ("name", "address", "via") if n.get(k)}, **({"state": "here"} if n["here"] else {**self.rows.get(n["name"], {"state": "checking"}), "ways": paths.view(n, self.list), "testing": n["name"] in self.testing})} for n in list(self.list)]
 
     def again(self, name):
         self.next.pop(name, None)
@@ -559,6 +621,7 @@ class Control:
         self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
         self.far = Far(self.news)
         self.feeds = Feeds(self.far)
+        self.far.tell = self.feeds.history.tell
         self.looks, self.opening = {}, threading.Lock()
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
@@ -742,6 +805,8 @@ class Control:
         name = node["name"]
         if act == "retry":
             return self.far.again(name)
+        if act == "ways":
+            return self.far.test(node)
         if act == "window" and want.get("action") in windows.ACTIONS:
             return nodes.ask(node, self.far.list, "window", want["action"], str(want.get("id", "")), seconds=15)
         if act in ("signin", "terminal"):
@@ -815,6 +880,15 @@ class Control:
         if not frame:
             raise Refused(f"screen {name} is not on your desktop")
         return self.arrange({}, action, frame["id"])
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        """A page that was closed is no error, and 15 lines about it would hide the real ones."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def handler(control, key, port, origins):
@@ -941,10 +1015,9 @@ def serve():
     except (OSError, ValueError, KeyError):
         pass
     try:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), None)
+        server = Server(("127.0.0.1", port), None)
     except OSError:  # somebody else has it now
-        key, server = secrets.token_urlsafe(32), http.server.ThreadingHTTPServer(("127.0.0.1", 0), None)
-    server.daemon_threads = True
+        key, server = secrets.token_urlsafe(32), Server(("127.0.0.1", 0), None)
     port, here = server.server_address[1], page()
     server.RequestHandlerClass = handler(Control(), key, port, {here, here.replace("127.0.0.1", "localhost")})
     DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1085,7 +1158,7 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"]):
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"]):
         if todo != "site":
             nodes.main([sys.argv[2]])
         start(site())

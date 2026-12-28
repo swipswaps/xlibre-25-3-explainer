@@ -4,6 +4,7 @@ import { sure } from './sure.js';
 import Screen from './Screen.jsx';
 import Sound from './Sound.jsx';
 import Tasks from './Tasks.jsx';
+import Ways from './Ways.jsx';
 
 // The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
 // the open screens with their windows.
@@ -235,6 +236,7 @@ export default function Desk({ probe }) {
             <button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
             <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={async () => { if (await sure(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
           <button type="button" className="small" onClick={async () => { if (await sure(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
+      {far && (far.ways || far.network?.watchdog) && <Ways key={node} node={far} act={act} />}
       {far && files && <form className="copy" data-testid="desk-copy" onSubmit={(e) => { e.preventDefault(); const end = (n) => (n === home ? 'here' : n); act({ do: 'copy', from: `${end(files.from)}:${files.path.trim()}`, to: `${end(files.to)}:${files.folder.trim()}` }); }}>
         {[['from', 'path', 'Copy from', 'File or folder', 'Documents/notes.txt'], ['to', 'folder', 'to', 'Into this folder', 'empty: the home folder']].map(([end, what, label, title, hint]) => <React.Fragment key={end}>
           <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>

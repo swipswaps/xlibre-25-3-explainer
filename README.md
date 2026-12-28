@@ -208,6 +208,50 @@ survive a dropped connection. No code was taken from either, because their licen
 The task manager follows [gputaskman][gputaskman] by Scott Hanselman. Its license, MIT, allows using its code, so how `scripts/gpu_use.py` reads the
 graphics card for each process and finds its name, and how it tells steady growth from a jump, are adapted from it, with its notice in that file. "Compare from now" follows its `diff`, and the history the rules of its `record`: one whole record in each interval, a late one is not made up for, unknown is not 0. "Go to the most" follows the peak of its `replay`. It reads no messages, sees one computer and draws no 3D; those parts are of this project. gputaskman itself is for the terminal of one computer and does not end processes; its look inside AI models was not taken over.
 
+#### Several ways to each node
+
+A node often has more than one address: in the mesh, in the Wi-Fi at home, on a second radio. The desk knew only the one that you gave it, so it lost
+a node when the mesh failed, although the node was still in reach. Now each node reports its addresses, and the desk tests them every ten minutes while a page is open.
+
+- **When the usual address fails**, the next way that works is used by itself: first directly, then through another node. "Show the ways" at the node lists
+  all of them, with what each one last said. In a terminal: `scripts/xlab.sh node ways attic`.
+- **A node is its key, not its address.** Over each way, ssh compares the server's key with the one that you accepted for that node ([HostKeyAlias][s-ssh]). Another computer that has the address now is refused.
+- **Without a router**, two nodes in the same Wi-Fi or on the same cable can still use their link-local IPv6 addresses, if ssh may be reached there.
+- **The usual address comes back** after three good tests in a row, one each minute.
+- A change is a message like others, in "History and messages". What is open over the old way, such as a window or a copy, ends with it.
+- If [opencode-deepseek-jev][jev] runs on a node, the desk shows what its Wi-Fi watchdog says, and its events are among the messages.
+- It is quick only once it notices: a connection that goes silent is given up after 20 to 30 s. Between two containers the node was back after 36 s.
+
+It changes no network: no radio, route or service, and it needs no administrator. That stays with opencode-deepseek-jev.
+Addresses are kept in `~/.config/xlab/ways.json` for a week, on your computer only. `node ways` without a name prints none, so that its output can be published.
+
+#### Two projects, one network: an audit
+
+Compared on 28 December 2026: this project, [opencode-deepseek-jev][jev] at `5fe9541`, the source of [Reticulum][rns] 1.6.2, and how [Haven][haven] uses it.
+opencode-deepseek-jev repairs links: it watches radios, starts [Nebula][nebula] again and builds a spare Wi-Fi link. It contains nothing of Reticulum. This project uses the links.
+
+| Question | Reticulum | opencode-deepseek-jev | This project |
+| --- | --- | --- | --- |
+| What is a node? | a key; its place may change | an address, `10.100.0.x` | was an address, now the key of its ssh server |
+| When does a link work? | after a proof from the other end | the gateway answers a ping | after a sign-in |
+| How many ways are known? | one for each destination | mesh, second radio, spare link | was one, now all that the node reports, and through other nodes |
+| When one fails | asks the network for another, at most once in 20 s | restarts, changes the radio; at most 4 actions in 15 minutes | takes the next that works, one search in 20 s |
+| Without DHCP | link-local IPv6 | no, except on its spare link | link-local IPv6 |
+
+Taken, as ideas and written anew: the first, second, fourth and fifth line from Reticulum's [Transport.py][rnstransport] and [manual][rnsmanual]; from Haven's list of changes, that a second
+connection is *added* and never replaces the first, and that "connected" is only said once something has answered. Its code was not used: Reticulum's license adds conditions of its own, and Haven's is the AGPL.
+
+Reticulum itself, with its remote shell `rnsh`, would also reach over radio and serial lines without any IP network. It needs a program that listens on each node, so it is not part of this.
+
+Found in opencode-deepseek-jev by reading its source, not by a failure seen on the nodes, and not changed from here:
+
+| Where | What | Consequence |
+| --- | --- | --- |
+| `peer-health.py`, `probe` | a node counts as well only if it answers a ping *and* port 21120 (RustDesk) | with RustDesk closed on all others, a healthy mesh is restarted, up to every 10 minutes. The ping alone should decide |
+| `node-net-watchdog.py`, `quiesce_secondary` | it switches `connection.autoconnect` off for the profiles of the second radio, and nothing in that file switches it on again | the reserve may be missing after the next start |
+| the same, `path_ok` | only the gateway is asked | "healthy" says nothing about the Internet or the mesh |
+| its Nebula settings | no [relay][nebularelay] is set up in the repository | two nodes that cannot reach each other directly have no way through a third that both can reach |
+
 #### Is gputaskman's logic any good here? An audit
 
 Measured on 27 December 2026 with 1,067 processes, nearly all asleep, on two processors in the cloud, not on real nodes; [real nodes](#where-we-are) cost more, probably because their programs hold more files open; `scripts/xlab.sh node cost` prints yours. Time is that of one processor for one look, every 2 s.
@@ -289,6 +333,9 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | What you see | Why | What to do |
 | --- | --- | --- |
 | **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
+| "Reached by another way" | its usual address does not answer, another one does | nothing: it goes back by itself. "Show the ways" says what failed |
+| "so there is no reserve" | only one way to it works | see why the others fail in "Show the ways"; often a firewall there, or a second radio that is off |
+| "another computer answers there" | an address that the node had belongs to another computer now. Nothing was sent | nothing |
 | **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
 | **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
 | "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
@@ -362,6 +409,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 02:00 (UTC) | An audit, and what comes again and again | The log of the real nodes showed faults of ours: errors of the X server from 18 December stood under "last 24 hours", and "Error: stepping, database is locked", 175 times in 2 minutes, was missing because its program calls it information. It also showed that most messages came from a few services that start and fail all day. Those are now the first thing you see, with the buttons beside them |
 | 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
 | 28 Dec, 15:00 (UTC) | The first costs from real nodes; this README | The audit had measured 1,067 sleeping test processes. The real nodes have about 160, and a look costs two to three times as much there. A test showed what counts: the files that *busy* programs hold open, not the number of processes. And a new installation, with each usual fault caused on purpose, showed three faults: the manual quoted an old message for a taken port, it did not mention port 8000, and the control desk did not follow the page to another port. All three are mended |
+| 28 Dec, after 16:00 (UTC) | Several ways to each node | The nodes repair their own mesh, but the desk knew only the mesh. Its first version had a fault that no unit test showed: the way through another node and the direct one shared one connection, so the desk believed itself back on the direct way and was not. Cutting the real connection between two containers showed it: nothing happened |
 
 Five rules came out of the mistakes on the way:
 
@@ -382,6 +430,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Other nodes: programs, windows, desktop, sound, files | in use on three real computers | between three Fedora 43 containers in every direction; its speed on the real ones is measured below |
 | Task manager, connections, history, messages | in use on three real computers | with made-up and real journals; graphics cards only by made-up files of the kernel and by use |
 | What comes again and again, with its service | new on 28 December | with a real systemd in a container; not yet confirmed by use on the real nodes |
+| Several ways to each node | new on 28 December | between containers with two networks: address cut off, another computer at the address, only another node left, and back. Link-local IPv6 only by unit tests; nothing of it yet on the real nodes |
 | Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
 
 **Works**
@@ -524,6 +573,9 @@ What this project relies on, in the words of those who made it. Each quote was c
 | the same with PipeWire | [pipewire-pulse manual][s-pw] | "This daemon is a drop-in replacement for the PulseAudio daemon." |
 | silence until you click | [Web Audio API][s-audio], W3C | "A user agent may disallow this initial transition" |
 | a changed key stops everything | [ssh_config manual][s-ssh], OpenSSH | "refuses to connect to hosts whose host key has changed" |
+| a node is not its address | [Reticulum manual][rnsmanual] | "destinations are allowed to move around the network at will" |
+| the same key at another address | [ssh_config manual][s-ssh], OpenSSH | "Specifies an alias that should be used instead of the real host name" |
+| attempts one after another | [RFC 8305][s-eyeballs], Happy Eyeballs, section 5 | "One recommended value for a default delay is 250 milliseconds." |
 | terminals that survive | [tmux manual][s-tmux] | "may be detached from a screen and continue running in the background" |
 | Wayland asks the person first | [ScreenCast portal][s-portal] | "presenting a dialog letting the user do the selection" |
 | what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
@@ -584,6 +636,13 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-ssh]: https://man.openbsd.org/ssh_config#StrictHostKeyChecking
 [s-tmux]: https://github.com/tmux/tmux/blob/master/tmux.1
 [s-portal]: https://github.com/flatpak/xdg-desktop-portal/blob/main/data/org.freedesktop.portal.ScreenCast.xml
+[jev]: https://github.com/swipswaps/opencode-deepseek-jev
+[rns]: https://github.com/markqvist/Reticulum
+[rnstransport]: https://github.com/markqvist/Reticulum/blob/master/RNS/Transport.py
+[rnsmanual]: https://reticulum.network/manual/understanding.html
+[nebula]: https://github.com/slackhq/nebula
+[nebularelay]: https://nebula.defined.net/docs/config/relay/
+[s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
 [detour]: https://github.com/INotSleep/Detour
 [haven]: https://github.com/GlassHaven/Haven
 [amiwm]: https://github.com/sdomi/amiwm

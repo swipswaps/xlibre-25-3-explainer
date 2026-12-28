@@ -18,6 +18,7 @@
   node cost [NAME]                           what the task manager costs that computer, measured
   node messages [NAME [COUNT]]                its newest errors and warnings, word for word
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
+  node ways [NAME]                            test every way to it. When its usual address fails, another is used by itself
   node setup NAME                             put this project there too, so that you can manage all nodes from it
 
 Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on
@@ -27,6 +28,7 @@ anything is sent. No code was taken from it. Ref: https://github.com/INotSleep/D
 Ref: https://man.openbsd.org/ssh and https://man.openbsd.org/ssh_config
 """
 import contextlib
+import hashlib
 import json
 import os
 import pathlib
@@ -47,7 +49,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "messages", "links", "tasks", "units", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "messages", "links", "tasks", "units", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -108,19 +110,29 @@ def target(node):
 def route(node, nodes):
     out = ["-p", node["port"]] if node.get("port") else []
     if node.get("via"):
+        import paths
         jump = find(node["via"], nodes)
-        if not is_here(jump):
+        if not is_here(jump) and paths.now(jump):
+            out += paths.through(jump, nodes)
+        elif not is_here(jump):
             out += ["-J", target(jump) + (":" + jump["port"] if jump.get("port") else "")]
     return out
 
 
-def ssh(node, nodes, *more, share=True, patience=2):
-    """Never asks, never accepts an unknown or changed server key. One connection serves many calls for a minute."""
-    out = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10",
-           "-o", f"ServerAliveCountMax={patience}", "-o", "ControlPath=" + (f"{RUN}/ssh-%C" if share else "none")]
+def ssh(node, nodes, *more, share=True, patience=2, way=None, wait=8):
+    """Never asks, never accepts an unknown or changed server key. One connection serves many calls for a minute.
+    WAY is another address than the usual one (see paths.py); without it, the one that is used now."""
+    import paths
+    way = paths.now(node) if way is None else way
+    path = (["-p", node["port"]] if node.get("port") else []) + paths.options(node, nodes, way) if way else route(node, nodes)
+    # %C names a connection by both ends, not by a program in between. Without the mark, the direct way would go on using
+    # a connection that leads through another node. Ref: https://man.openbsd.org/ssh_config#TOKENS
+    mark = "".join("-" + hashlib.blake2s(w.encode(), digest_size=4).hexdigest() for w in path if w.startswith("ProxyCommand="))
+    out = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"ConnectTimeout={wait}", "-o", "ServerAliveInterval=10",
+           "-o", f"ServerAliveCountMax={patience}", "-o", "ControlPath=" + (f"{RUN}/ssh-%C{mark}" if share else "none")]
     if share:
         out += ["-o", "ControlMaster=auto", "-o", "ControlPersist=60"]
-    return out + route(node, nodes) + list(more) + [target(node)]
+    return out + path + list(more) + [target(node)]
 
 
 def quiet_env():
@@ -157,10 +169,12 @@ def why(text):
     if any(s in text for s in ("timed out", "No route", "refused", "unreachable", "Could not resolve", "closed by", "reset by", "not responding")):
         last = [s for s in text.strip().splitlines() if s.strip()]
         return "off", "no answer: " + (last[-1].strip() if last else "it may be off, asleep, or without an ssh server")
-    return "failed", " ".join(text.split())[-250:] or "the connection ended without a message"
+    if not text.strip():  # that is all that ssh says when a shared connection has gone silent
+        return "off", "no answer: the connection was lost"
+    return "failed", " ".join(text.split())[-250:]
 
 
-def ask(node, nodes, op, *rest, seconds=40):
+def ask(node, nodes, op, *rest, seconds=40, again=True):
     argv, text = agent(node, nodes, op, *rest)
     # stderr goes to a file: a shared connection stays in the background and would keep a pipe open.
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -175,6 +189,12 @@ def ask(node, nodes, op, *rest, seconds=40):
     finally:
         note.unlink(missing_ok=True)
     if done.returncode == 255:
+        # Only when nothing was started there yet: what may have been done already is not done twice.
+        if again and re.search(r"^ssh: connect to host|^ssh: Could not resolve|banner exchange", said, re.M):
+            import paths
+            if news := paths.recover(node, nodes):
+                print(f"[INFO] {news}", file=sys.stderr, flush=True)
+                return ask(node, nodes, op, *rest, seconds=seconds, again=False)
         raise Problem(f"{node['name']}: {why(said)[1]}")
     if done.returncode:
         raise Problem(f"{node['name']}: {why(said)[1] if 'not found' in said else said.strip()[-300:]}")
@@ -488,6 +508,11 @@ def main(args):
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)
         return 1 if bad else 0
+    elif op == "ways" and len(rest) < 2:
+        import paths
+        nodes = load()
+        fine = [paths.show(n, nodes, addresses=bool(rest)) for n in ([find(rest[0], nodes)] if rest else nodes) if not is_here(n)]
+        return 0 if all(fine) else 1
     elif op in ("tasks", "messages", "cost") and not rest:
         for name in ["here", *(n["name"] for n in load() if not is_here(n))]:
             print("== " + ("this computer" if name == "here" else name), flush=True)
@@ -547,7 +572,9 @@ def main(args):
             os.execvp("ssh", ssh(node, nodes, "-tt" if not sys.stdin.isatty() else "-t", "-o", "LogLevel=ERROR") + [there(rest)])
         elif op == "terminal":
             # A session that is still there after a dropped connection: the same command comes back to it.
-            os.execvp("ssh", ["ssh", "-t", *route(node, nodes), target(node), 'infocmp "$TERM" >/dev/null || export TERM=xterm-256color; '
+            import paths
+            way = paths.now(node)
+            os.execvp("ssh", ["ssh", "-t", *(paths.options(node, nodes, way) + (["-p", node["port"]] if node.get("port") else []) if way else route(node, nodes)), target(node), 'infocmp "$TERM" >/dev/null || export TERM=xterm-256color; '
                               'if command -v tmux >/dev/null; then exec tmux new-session -A -s xlab; else exec "${SHELL:-sh}" -l; fi'])
         else:
             raise SystemExit(__doc__)

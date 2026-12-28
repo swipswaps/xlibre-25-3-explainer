@@ -225,7 +225,10 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '' }, { name: 'Calculator', command: 'xcalc', icon: '' }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
     await answer({ now: 'a.1', menus: 'm', screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', active: true, hidden: false, zoomed: false }, { id: '0x2', title: 'later', active: false, hidden: true, zoomed: false }] }],
       jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }],
-      nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }] },
+      nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }],
+        ways: { now: '198.51.100.2', since: Date.now() / 1000 - 300, rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: Date.now() / 1000 - 60 },
+          { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 210, why: '', at: Date.now() / 1000 - 60 }] },
+        network: { watchdog: { overall: 'degraded', card: 'wlp1s0', why: ['no <i>lease</i>'], radios: { wlp1s0: 'healthy' }, at: Date.now() / 1000 } } },
         { name: 'shed', address: '192.0.2.3', state: 'key', why: 'it does not know a key of yours yet. Set up sign-in' }] });
   });
   await page.goto('about:blank');
@@ -261,6 +264,16 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.getByRole('button', { name: 'Set up sign-in' }).click();
   await nodes.getByRole('button', { name: /^attic/ }).click();
   await expect(page.getByTestId('desk-far')).toContainText('memory 40 %');
+  // Its usual address fails, so another way is used. What a node says is shown as it is, never as a part of the page.
+  const ways = page.getByTestId('desk-ways');
+  await expect(ways).toContainText('Reached by another way: 198.51.100.2 (Wi-Fi), for 5 minutes. 1 of 2 ways work, so there is no reserve.');
+  await expect(page.getByTestId('desk-dog')).toContainText('degraded · wlp1s0 healthy (first)no <i>lease</i>');
+  await ways.getByRole('button', { name: 'Show the ways' }).click();
+  await expect(ways.locator('tbody tr').first()).toContainText('<b>no answer</b>');
+  await ways.getByRole('button', { name: 'Test all now' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'ways', node: 'attic' });
+  asked.pop();
+  await ways.getByRole('button', { name: 'Hide the ways' }).click();
   // Its desktop: nothing is sent there before you say so. Then mouse, keys and a modifier.
   await page.getByRole('button', { name: 'See its desktop' }).click();
   const view = page.getByTestId('desk-screen');

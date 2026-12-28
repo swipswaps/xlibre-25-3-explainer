@@ -33,6 +33,7 @@ import menus
 import screen as screens
 import messages
 import units
+import network
 import tasks
 import windows
 
@@ -115,7 +116,7 @@ def watch():
                 child.stdin.write(SOURCE)
                 child.stdin.flush()
                 threading.Thread(target=lambda c=child: [tell(windows=json.loads(line)) for line in c.stdout], daemon=True).start()
-        tell(health=health(), menus=menus.stamp(), desktop=display or "", **({} if display else {"windows": []}))
+        tell(network=network.report(), health=health(), menus=menus.stamp(), desktop=display or "", **({} if display else {"windows": []}))
         time.sleep(20)
 
 
@@ -253,6 +254,8 @@ def main(op, rest):
         watch()
     elif op == "windows":
         windows.Desk().watch("")
+    elif op == "network":
+        print(json.dumps(network.report()))
     elif op == "menus":
         print(json.dumps(menus.plain(menus.read())))
     elif op == "start" and rest:
