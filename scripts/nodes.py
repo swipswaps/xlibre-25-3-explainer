@@ -20,7 +20,8 @@
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
   node ways [NAME]                            test every way to it. When its usual address fails, another is used by itself
   node radios [NAME]                          its network cards, step by step, and the first step that fails
-  node radio NAME connect|search|auto CARD    connect a card again, look for networks, or let saved networks connect by themselves
+  node radio NAME connect|search|auto|adopt CARD    connect a card again, look for networks, let saved networks connect by
+                                              themselves, or let the card use the saved network of a card that is gone
   node setup NAME                             put this project there too, so that you can manage all nodes from it
 
 Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on

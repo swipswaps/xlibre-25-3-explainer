@@ -11,6 +11,8 @@ import pathlib
 import shlex
 import subprocess
 import sys
+import time
+import types
 import zlib
 
 BAD = []
@@ -317,6 +319,33 @@ def way_tests(nodes, work):
     same("and a failure starts anew", bool(paths.back(far, every)), False)
     alive.add("")
     same("three in a row are", ([bool(paths.back(far, every)) for _ in range(3)], paths.now(far)), ([False, False, True], ""))
+    # It comes and goes: three good tests are not enough any more, until the count has faded. Nor is it the first choice.
+    clock, shift = time.time, [0]
+    paths.time = types.SimpleNamespace(**{k: getattr(time, k) for k in ("sleep", "monotonic", "strftime", "gmtime")}, time=lambda: clock() + shift[0])
+    for _ in range(2):
+        alive.discard("")
+        paths.recover(far, every, patient=False)
+        alive.add("")
+        shift[0] += 60
+        for _ in range(3):
+            paths.back(far, every)
+    same("a usual address that comes and goes is not used again at once", (paths.now(far) != "", paths.view(far, every)["rows"][0]["held"] > 600), (True, True))
+    shift[0] += 1800
+    same("but later", [bool(paths.back(far, every)) for _ in range(3)].count(True), 1)
+    paths.time = time
+    import control
+    said, some = [], types.SimpleNamespace(shaky={}, tell=lambda *w: said.append(w[5]))
+    for restless in (None, {"drops": 3}, {"drops": 4}, {"drops": 4}, None, None):  # the third and fourth as after connecting anew
+        control.Far.unrest(some, "two", {"cards": [{"card": "w0", "restless": restless}]})
+    same("one line when it starts, and one when it ends", said, ["w0 is unstable: it dropped out 3 times in the last hour", "w0 is steady again"])
+    two = {**far, "name": "two", "address": "192.0.2.9"}
+    paths.learn(two, [{"address": "198.51.100.8", "card": "eth9", "kind": "cable"}, {"address": "198.51.100.9", "card": "wlan8", "kind": "Wi-Fi"}])
+
+    def direct():
+        return [w["card"] for w in paths.ways(two, every) if w["hops"] == 1 and w["key"]]
+    before = direct()
+    paths.steady(two, ["eth9"])
+    same("ways to a card that drops out come later", (before, direct()), (["eth9", "wlan8"], ["wlan8", "eth9"]))
     same("another address of yours starts anew", paths.now({**far, "address": "192.0.2.8"}) + str(paths.entry({**far, "address": "192.0.2.8"})), "{}")
     same("the page sees them", (paths.view(far, every)["now"], paths.view(far, every)["rows"][0]["ok"]), ("", True))
     paths.FILE.write_text("{")
@@ -351,9 +380,16 @@ def radio_tests(nodes, work):
     same("no address", radios.judge({**one, "IP4.ADDRESS": ""})[:2], (2, "attached_no_ip"))
     same("a direct link needs no router", radios.judge({**one, "IP4.GATEWAY": ""}, direct=True)[:2], (3, "direct"))
     same("a line of nmcli", radios.fields("a\\:b:c"), ["a:b", "c"])
-    same("the air", radios.station("Station aa (on w0)\n\ttx packets:\t900\n\ttx retries:\t100\n\tsignal:  \t-71 [-72, -73] dBm\n\tsignal avg:\t-70 dBm"), {"signal": -71, "again": 10})
+    same("the air", radios.station("Station aa (on w0)\n\ttx packets:\t900\n\ttx retries:\t100\n\tsignal:  \t-71 [-72, -73] dBm\n\tsignal avg:\t-70 dBm"), {"signal": -71, "sent": 900, "again": 100})
+    same("sent again: since it joined, then since the last look", [radios.resent("w0", *c) for c in ((900, 100), (1900, 1100), (1910, 1101), (200, 20))], [10, 50, 37, 9])
+    same("works, but", (radios.risk(-40, 42), radios.risk(-80, 5), radios.risk(-60, 25)), ("42 of 100 packets had to be sent again", "it is heard only weakly (-80 dBm)", ""))
+    same("one drop is no alarm", radios.unrest([0, 5, 29], 60), None)
+    same("three are", radios.unrest([0, 300, 600], 660), {"drops": 3, "calm": 1463})
+    same("no all-clear after a good minute, but after its time", [bool(radios.unrest([0, 300, 600], t)) for t in (1200, 2120, 2126)], [True, True, False])
+    same("one drop an hour never is", radios.unrest(range(0, 36000, 3600), 36000), None)
+    same("at most an hour", radios.unrest(range(0, 7200, 40), 7200)["calm"] <= 3600, True)
     lines = "1700000000.5 h kernel: w1: deauthenticating from aa by local choice\n1700000001.5 h NetworkManager[1]: <info> device (w1): state change: config -> failed (reason 'ssid-not-found')\n1700000002.5 h NetworkManager[1]: device (w10): Activation: failed for connection 'x'\n1700000003.5 h kernel: usb 1-2: reset high-speed USB device"
-    found = radios.causes(["w0", "w1"], lines)
+    found = radios.causes(radios.events(["w0", "w1"], lines, 1))
     same("causes, never from a card with a similar name", sorted((r["card"], r["what"]) for r in found), [("", "connecting failed"), ("", "the USB card was reset or came anew"), ("w1", "it was disconnected"), ("w1", "the network was not found")])
     cards = [{"card": "w0", "address": "192.0.2.5", "order": 1, "network": "one"}, {"card": "w1", "address": "", "order": 0, "network": ""}]
     old = os.environ.pop("SSH_CONNECTION", None)
@@ -368,6 +404,8 @@ def radio_tests(nodes, work):
     same("connect again", radios.commands("connect", "w0", cards), [["nmcli", "--wait", "20", "connection", "up", "id", "one", "ifname", "w0"]])
     same("connect at all", radios.commands("connect", "w1", cards)[0][3:], ["device", "connect", "w1"])
     same("only its own networks, or those of no card", [c[4] for c in radios.commands("auto", "w1", cards, [{"uuid": "1", "card": "w1"}, {"uuid": "2", "card": "w0"}, {"uuid": "3", "card": ""}])], ["1", "3"])
+    same("the network of a card that is gone", [c[2:] for c in radios.commands("adopt", "w1", cards, [{"uuid": "1", "card": "w9", "gone": True}])], [["modify", "uuid", "1", "connection.interface-name", "w1", "connection.autoconnect", "yes"], ["20", "connection", "up", "uuid", "1", "ifname", "w1"]])
+    same("none is gone", radios.commands("adopt", "w1", cards, [{"uuid": "1", "card": "w0", "gone": False}]), [])
     real, radios.look = radios.look, lambda why=False: {"why": "", "cards": [{**cards[0], "state": "healthy", "why": ""}, {**cards[1], "state": "down", "why": "it has joined no network"}]}
 
     def said(*words):

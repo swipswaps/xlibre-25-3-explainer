@@ -11,6 +11,8 @@ The logic follows Reticulum, a network that needs no fixed addresses. No code wa
   * Each way is unknown, working or not. One that fails is not forgotten: it is tried after the others.
   * Fewer hops come first. A way through another node is the last resort, like a Transport Node.
   * No more than one search in 20 s for a node.
+  * A way that comes and goes is avoided for a while, and so are the ways to a network card that drops out again and again:
+    they are taken only when no steady one works. How long, says the same count as in radios.py.
   * Link-local IPv6 needs no router and no DHCP, like AutoInterface.
 Also: an address stays an addition to the usual one and never replaces it, and a way is used only once it has answered.
 Both are faults that Haven had with Reticulum and describes in its list of changes (issue 588).
@@ -29,6 +31,7 @@ import contextlib
 import fcntl
 import functools
 import json
+import math
 import os
 import re
 import socket
@@ -37,6 +40,7 @@ import time
 
 import network
 import nodes
+import radios
 
 REST, APART, PATIENCE, KEPT = 20, 0.25, 4, 7 * 86400  # seconds: between searches, between attempts, for one attempt, and until an address is forgotten
 LEAST = 2.5  # seconds that the used way gets at least
@@ -136,11 +140,11 @@ def ways(node, every, known=None):
         there = [{"address": node["address"], "card": "", "kind": "the usual address"}, *(a for a in known if not a["address"].lower().startswith("fe80:"))]
         out += [{"key": f"{a['address']} via {relay['name']}", "kind": f"{a['kind']}, through {relay['name']}", "card": a["card"], "hops": 2, "rank": 4}
                 for a in list({a["address"]: a for a in there}.values())[:4]]
-    tests = mine.get("tests", {})
+    tests, shaky = mine.get("tests", {}), mine.get("restless", [])
 
     def order(w):
         last = tests.get(w["key"], {})
-        return w["hops"], not last.get("ok", True), w["rank"], last.get("ms") or 9999
+        return w["hops"], not last.get("ok", True), bool(held(last)) or w["card"] in shaky, w["rank"], last.get("ms") or 9999
     return [{"key": "", "kind": "the usual address", "card": "", "hops": 2 if node.get("via") else 1, "rank": -1}, *sorted(out, key=order)]
 
 
@@ -240,6 +244,32 @@ def test(node, every, first=False):
     return rows, next((r["key"] for w in todo for r in rows if r["key"] == w["key"] and r["ok"]), None)
 
 
+def held(last, at=None):
+    """Did this way come and go too often? Gives the seconds until it counts as steady, or 0."""
+    count = radios.faded(last.get("worn", 0), (at or time.time()) - last.get("at", 0))
+    return max(1, round(radios.HALF * math.log2(count / radios.STEADY))) if last.get("held") and count >= radios.STEADY else 0
+
+
+def note(mine, result):
+    """Keep the result of a test. From working to not working is what counts; a way that stays dead is not restless."""
+    old = mine["tests"].get(result["key"], {})
+    count = radios.faded(old.get("worn", 0), result["at"] - old.get("at", 0))
+    was = bool(held(old, result["at"]))
+    if old.get("ok") and not result["ok"] and not result.get("away"):
+        count = min(radios.MOST, count + radios.DROP)
+    new = {k: result[k] for k in ("ok", "ms", "why", "at", "away") if k in result}
+    if count >= 1:
+        new.update(worn=round(count), held=was or count >= radios.UNSTABLE)
+    mine["tests"][result["key"]] = new
+
+
+def steady(node, shaky):
+    """Which network cards of the node drop out again and again, from what it said itself."""
+    if sorted(shaky) != entry(node).get("restless", []) and entry(node):
+        with changing(node) as mine:
+            mine["restless"] = sorted(shaky)
+
+
 def recover(node, every, told=None, patient=True):
     """The node does not answer. Find a way that works and use it from now on. Gives a sentence about what changed, or ""."""
     if patient and time.time() - entry(node).get("searched", 0) < REST:
@@ -256,7 +286,7 @@ def settle(node, rows, best, before=None, told=None):
         if told:
             told(rows)
         for r in rows:
-            mine["tests"][r["key"]] = {k: r[k] for k in ("ok", "ms", "why", "at", "away") if k in r}
+            note(mine, r)
         before = mine["now"] if before is None else before
         failed = next((r for r in rows if r["key"] == before), {"ok": False, "why": "it failed"})
         if best is None or best == before or mine["now"] != before or failed["ok"]:
@@ -266,14 +296,15 @@ def settle(node, rows, best, before=None, told=None):
 
 
 def back(node, every, told=None):
-    """While another way is used: is the usual address well again? Only after several good tests in a row is it used again."""
+    """While another way is used: is the usual address well again? Only after several good tests in a row is it used again,
+    and not as long as it counts as one that comes and goes."""
     result = {"key": "", "at": int(time.time()), **prove(node, every, "")}
     if told:
         told([result])
     with changing(node) as mine:
-        mine["tests"][""] = {k: v for k, v in result.items() if k != "key"}
+        note(mine, result)
         mine["good"] = mine["good"] + 1 if result["ok"] else 0
-        if not mine["now"] or mine["good"] < BACK:
+        if not mine["now"] or mine["good"] < BACK or held(mine["tests"][""]):
             return ""
         mine.update(now="", since=time.time(), good=0)
     return said(node, "", f"its usual address answered {BACK} times in a row")
@@ -296,7 +327,7 @@ def view(node, every):
         return None
     tests = mine.get("tests", {})
     return {"now": mine.get("now", ""), "since": mine.get("since", 0),
-            "rows": [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {})} for w in ways(node, every)]}
+            "rows": [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {}), "held": held(tests.get(w["key"], {}))} for w in ways(node, every)]}
 
 
 def show(node, every, addresses=True):

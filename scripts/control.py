@@ -168,6 +168,7 @@ class Far:
     def __init__(self, news):
         self.news, self.rows, self.procs, self.next, self.asked = news, {}, {}, {}, -1000.0
         self.list, self.read, self.lists = [], None, {}
+        self.shaky = {}  # node: its cards that keep dropping out
         self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
         self.store, self.mine, self.keep = None, {"cards": [], "why": ""}, lambda: False
         self.pulse = pulse.Pulse(self.targets, lambda name: paths.now(self.by_name(name)), self.suspect, lambda rows: self.store and self.store.ways(rows))
@@ -197,22 +198,30 @@ class Far:
 
     def own(self):
         """The network cards of this computer: when they fail, no node can be reached."""
-        n = 0
+        looks = radios.watching()
         while True:
             if time.monotonic() - self.asked < 60 or self.keep():
                 try:
-                    found = radios.look()
-                    if found.get("asleep") or any(c["state"] not in ("healthy", "direct") for c in found["cards"]):
-                        found["causes"] = radios.causes([c["card"] for c in found["cards"]]) if n % 5 == 0 else self.mine.get("causes", [])
-                        n += 1
+                    found = next(looks)
+                    self.unrest("here", found)
                     self.mine = found
                     if self.store:
                         self.store.cards("here", found["cards"])
                     self.news.tell()
                 except (OSError, ValueError, KeyError) as exc:
                     print(f"the network cards here could not be read: {exc!r}", flush=True)
+                    looks = radios.watching()  # one that failed cannot go on
                 time.sleep(58)
             time.sleep(2)
+
+    def unrest(self, name, found):
+        """A card starts or stops to drop out again and again: that is worth one line in the history, also when the node connects anew."""
+        old = self.shaky.get(name, set())
+        self.shaky[name] = {c["card"] for c in found["cards"] if c.get("restless")}
+        for c in found["cards"]:
+            if bool(c.get("restless")) != (c["card"] in old):
+                text = f"{c['card']} is unstable: it dropped out {c['restless']['drops']} times in the last hour" if c.get("restless") else f"{c['card']} is steady again"
+                self.tell(name, time.time(), "card", "connections", 0, text, 4 if c.get("restless") else 5)
 
     def suspect(self, name):
         """The used way to this node does not answer pings any more: find out now, not when ssh gives up."""
@@ -313,8 +322,9 @@ class Far:
                 if news.get("radios") and self.store:
                     self.store.cards(name, news["radios"]["cards"])
                 old = self.rows.get(name, {})
-                if news.get("radios") and "causes" not in news["radios"]:  # looked for only now and then
-                    news["radios"]["causes"] = old.get("radios", {}).get("causes", [])
+                if news.get("radios"):
+                    self.unrest(name, news["radios"])
+                    paths.steady(node, [c["card"] for c in news["radios"]["cards"] if c.get("restless")])
                 row = {**(old if old.get("state") == "ok" else {}), "state": "ok", "why": "", **news}
                 if row != old:
                     self.rows[name] = row

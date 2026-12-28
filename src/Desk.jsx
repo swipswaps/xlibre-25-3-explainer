@@ -4,11 +4,14 @@ import { sure } from './sure.js';
 import Screen from './Screen.jsx';
 import Sound from './Sound.jsx';
 import Tasks from './Tasks.jsx';
-import Ways from './Ways.jsx';
 import Network from './Network.jsx';
+import { attention } from './attention.js';
 
-// The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
-// the open screens with their windows.
+// The control desk at the top of the page. From above: which computer, what needs you, one box to find or run anything with
+// pinned items on the number keys, and then one view at a time: programs and windows, the desktop of the node, the task
+// manager or the network. What a view needs is loaded only while it is shown. What needs you is on top in each of them.
+// Ref: https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
+//      https://www.nngroup.com/videos/tabs-vs-accordions/ (tabs for few long sections)
 // The buttons work through scripts/control.py, a helper that you start yourself. Without it, or on the public
 // site, which the helper refuses, each button copies the command that does the same.
 // Its ideas come from amiwm's manual: a stack of screens, windows to front, back, hide and zoom, icons for what is
@@ -19,6 +22,8 @@ const LINK = 'xlibre_25_3_control';
 const PINS = 'xlibre_25_3_pins';
 const PLACE = 'xlibre_25_3_place';
 const NODE = 'xlibre_25_3_node';
+const VIEW = 'xlibre_25_3_view';
+const HIDDEN = 'xlibre_25_3_hidden';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
 // On the public site, or shown inside it by Own.jsx.
 const SITE = !LOCAL || window.top !== window.self;
@@ -44,7 +49,7 @@ async function ask(link, path, body, stop) {
 
 const Picture = ({ icon, name }) => (icon ? <img src={icon} alt="" width="24" height="24" /> : <span className="letter" aria-hidden="true">{(name || '?')[0].toUpperCase()}</span>);
 
-export default function Desk({ probe }) {
+export default function Desk({ probe, onLive }) {
   const [link, setLink] = useState(null);
   const [state, setState] = useState(null);
   const [menus, setMenus] = useState(null);
@@ -60,10 +65,10 @@ export default function Desk({ probe }) {
   const { name, size } = place;
   const [chosenNode, setChosenNode] = useState(() => saved(NODE, ''));
   const [adding, setAdding] = useState(false);
-  const [seen, setSeen] = useState(''); // the node whose desktop is shown
+  const [wanted, setWanted] = useState(() => saved(VIEW, 'programs')); // the view; a desktop is not shown by itself after a visit
+  const [focus, setFocus] = useState(''); // the node that the network view opens
+  const [hidden, setHidden] = useState(() => saved(HIDDEN, {})); // what needs you, but not today: key and until when
   const [heard, setHeard] = useState(''); // the node whose sound is played
-  const [tasks, setTasks] = useState(false); // the task manager is open
-  const [net, setNet] = useState(false); // the picture of the network is open
   const [soundSaid, setSoundSaid] = useState('');
   const [files, setFiles] = useState(null); // the form that copies
   const [draft, setDraft] = useState({ name: '', address: '' });
@@ -121,7 +126,7 @@ export default function Desk({ probe }) {
   const far = nodes.find((n) => n.name === chosenNode && n.state !== 'here'); // nothing when it is this computer
   const node = far?.name || '';
   const stamp = node ? far.state === 'ok' && far.menus : state?.menus;
-  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
+  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; if (heard) setHeard(view === 'desktop' && n.desktop && next ? next : ''); setFocus(next || 'here'); setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
   useEffect(() => {
     if (!link || !stamp) return undefined;
     const stop = new AbortController();
@@ -130,6 +135,25 @@ export default function Desk({ probe }) {
   }, [link, stamp, node]);
 
   const live = Boolean(link && state);
+  useEffect(() => { onLive?.(live); }, [live, onLive]);
+  const views = { programs: 'Programs and windows', ...(far?.desktop && far.state === 'ok' && { desktop: `Desktop of ${node}` }), tasks: 'Task manager', network: 'Network' };
+  const view = live && views[wanted] ? wanted : 'programs';
+  const show = (next) => {
+    if (next === view) return;
+    if (next === 'desktop') setHeard(node); else if (view === 'desktop') setHeard('');
+    setWanted(next); keep(VIEW, next === 'desktop' ? 'programs' : next);
+  };
+  const tabKeys = (e) => { // the arrows go from tab to tab, Enter or Space opens one: a desktop would start to be sent at once
+    const all = [...e.currentTarget.querySelectorAll('[role=tab]')];
+    const i = all.indexOf(e.target);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (i >= 0 && next !== undefined) { e.preventDefault(); all[(next + all.length) % all.length].focus(); }
+  };
+  const quiet = Object.keys(hidden).filter((k) => hidden[k] > Date.now());
+  const needs = live ? attention(state?.nodes || [], state?.radios) : [];
+  const loud = needs.filter((n) => !quiet.includes(n.key));
+  const first = loud[0];
+  const hide = (key) => { const now = { ...Object.fromEntries(quiet.map((k) => [k, hidden[k]])), [key]: Date.now() + 86400000 }; setHidden(now); keep(HIDDEN, now); };
   const screens = state?.screens || [];
   const jobs = state?.jobs || [];
   // FROM is the chosen node, TO is where the window opens: "desktop" is the desktop of this computer, "@name" that of
@@ -210,8 +234,9 @@ export default function Desk({ probe }) {
       <button type="button" className="star" aria-pressed={on} aria-label={`${on ? 'Unpin' : 'Pin'} ${item.label}`} title={on ? 'Unpin' : 'Pin to the top'} onClick={() => pin(item)}>{on ? '★' : '☆'}</button></div>;
   };
 
+  const removal = <button type="button" className="small" onClick={async () => { if (await sure(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button>;
   return (
-    <section className="desk" aria-label="Control desk" data-testid="desk">
+    <section className={`desk${live ? ' live' : ''}`} aria-label="Control desk" data-testid="desk">
       <div className="row bar"><h2>Run and manage your programs</h2>
         <span className={live ? 'ok' : 'warn'} data-testid="desk-status">{live ? 'Buttons work directly' : 'Buttons copy commands'}</span></div>
       {!live && <p data-testid="desk-start">{LOCAL ? 'To make the buttons work directly, run this in a terminal:' : 'A public website may not start programs on your computer. This command shows your own copy inside this site, where the buttons work directly:'}
@@ -220,10 +245,7 @@ export default function Desk({ probe }) {
       {live && <div className="row nodes" role="group" aria-label="Runs on" data-testid="desk-nodes"><strong>Runs on</strong>
         {(nodes.length ? nodes : [{ name: 'This computer', state: 'here' }]).map((n) => <button key={n.name} type="button" aria-pressed={n.state === 'here' ? !node : n.name === node} title={n.why || n.address} onClick={() => pickNode(n)}>
           <span className={`dot ${L.NODE[n.state]?.[0] || 'bad'}`} aria-hidden="true" />{n.name}<small>{n.state === 'ok' ? `load ${n.health?.load ?? '…'}` : L.NODE[n.state]?.[1] || n.state}</small></button>)}
-        <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button>
-        <button type="button" className={tasks ? 'small' : 'small primary'} aria-expanded={tasks} title="See and control the processes of any node" onClick={() => setTasks(!tasks)}>Task manager</button>
-        <button type="button" className="small" aria-expanded={net} title="Every way to every node, and their network cards" onClick={() => setNet(!net)}>Network</button></div>}
-      {live && net && <Network link={link} ask={ask} nodes={nodes} mine={state.radios} />}
+        <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button></div>}
       {live && adding && <form onSubmit={(e) => { e.preventDefault(); act({ do: 'addnode', spec: `${draft.name.trim()}=${draft.address.trim()}` }).then((ok) => { if (ok) { setAdding(false); setDraft({ name: '', address: '' }); } }); }}>
         <input aria-label="Name of the node" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} spellCheck="false" />
         <input aria-label="Address of the node" placeholder="Address, or me@address:22,via=gateway" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} spellCheck="false" /><button>Add</button></form>}
@@ -234,46 +256,56 @@ export default function Desk({ probe }) {
         <span className="tools">
           {['new', 'key'].includes(far.state) && <button type="button" className="primary" onClick={() => act({ do: 'signin', node })}>Set up sign-in</button>}
           {far.state !== 'ok' && far.state !== 'checking' && <button type="button" onClick={() => act({ do: 'retry', node })}>Try again</button>}
-          {far.state === 'ok' && <>{far.desktop && <button type="button" className="small primary" aria-expanded={seen === node} onClick={() => { setSeen(seen === node ? '' : node); setHeard(seen === node ? '' : node); }}>See its desktop</button>}
-            <button type="button" className="small" aria-pressed={heard === node} title="What its speakers play, never its microphone" onClick={() => setHeard(heard === node ? '' : node)}>{heard === node ? 'Stop its sound' : 'Hear its sound'}</button>
+          {far.state === 'ok' && <><button type="button" className="small" aria-pressed={heard === node} title="What its speakers play, never its microphone" onClick={() => setHeard(heard === node ? '' : node)}>{heard === node ? 'Stop its sound' : 'Hear its sound'}</button>
             <button type="button" className="small" aria-expanded={Boolean(files)} onClick={() => setFiles(files ? null : { from: home, path: '', to: node, folder: '' })}>Copy files</button>
             <button type="button" className="small" onClick={() => act({ do: 'terminal', node })}>Terminal there</button>
-            <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={async () => { if (await sure(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button></>}
-          <button type="button" className="small" onClick={async () => { if (await sure(`Remove ${node} from your list? Nothing changes on ${node} itself.`)) act({ do: 'removenode', node }); }}>Remove</button></span></div>}
-      {far && (far.ways || far.network?.watchdog) && <Ways key={node} node={far} act={act} />}
+            <details className="menu"><summary>More</summary><span>
+            <button type="button" className="small" title="Then you can manage all nodes from that one too" onClick={async () => { if (await sure(`Put this project on ${node}? It downloads the project there and starts its page with Docker.`)) act({ do: 'setup', node }); }}>Put this desk there</button>
+            {removal}</span></details></>}
+          {far.state !== 'ok' && removal}</span></div>}
+      {live && nodes.length > 0 && view !== 'network' && <div className="needs" role="status" data-testid="desk-attention">{first
+        ? <><span className={first.kind}>{first.kind === 'bad' ? '✖' : '⚠'} {first.text}</span>
+          <span className="tools">{view !== first.where && <button type="button" className="small" onClick={() => { setFocus(first.node); show(first.where); }}>Show it</button>}
+            <button type="button" className="small" title="It is still listed under Network" onClick={() => hide(first.key)}>Hide for a day</button>
+            {loud.length > 1 && <small>and {loud.length - 1} more</small>}</span></>
+        : <span className="dim">✔ {needs.length ? `Nothing new needs you. ${needs.length} hidden, listed under Network.` : 'Nothing needs you.'}</span>}</div>}
       {far && files && <form className="copy" data-testid="desk-copy" onSubmit={(e) => { e.preventDefault(); const end = (n) => (n === home ? 'here' : n); act({ do: 'copy', from: `${end(files.from)}:${files.path.trim()}`, to: `${end(files.to)}:${files.folder.trim()}` }); }}>
         {[['from', 'path', 'Copy from', 'File or folder', 'Documents/notes.txt'], ['to', 'folder', 'to', 'Into this folder', 'empty: the home folder']].map(([end, what, label, title, hint]) => <React.Fragment key={end}>
           <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>
           <label>{title}<input value={files[what]} placeholder={hint} required={what === 'path'} spellCheck="false" onChange={(e) => setFiles({ ...files, [what]: e.target.value })} /></label></React.Fragment>)}
         <button>Copy</button><small>Nothing is replaced: if it is there already, it is not copied.</small></form>}
-      {live && seen && nodes.some((n) => n.name === seen) && <Screen key={seen} link={link} node={seen} ask={ask} heard={heard === seen} onHear={() => setHeard(heard === seen ? '' : seen)} onClose={() => { setSeen(''); setHeard(''); }} />}
-      {live && heard && <><Sound key={heard} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
+      {live && heard && <><Sound key={`sound ${heard}`} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
 
-      {live && tasks && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} onClose={() => setTasks(false)} />}
+      <form className="find" onSubmit={(e) => { e.preventDefault(); if (found[picked]) { start(found[picked]); setQuery(''); setAt(0); } }}>
+        <input ref={box} role="combobox" aria-expanded={found.length > 0} aria-controls="desk-found" aria-activedescendant={found.length ? `desk-found-${picked}` : undefined} aria-label="Find or run anything" autoComplete="off" spellCheck="false"
+          placeholder="Press / and type: a program, setting, tool, open window, file or command" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={typing} />
+        {found.length > 0 && <ul id="desk-found" role="listbox" aria-label="Found">{found.map((f, i) => (
+          <li key={f.kind + f.more + f.label} id={`desk-found-${i}`} role="option" aria-selected={i === picked} onMouseEnter={() => setAt(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => { start(f); setQuery(''); setAt(0); }}>
+            <Picture icon={f.icon} name={f.label} /><span>{f.label} <small>{f.kind === 'command' || f.kind === 'file' ? '' : f.more}</small></span><small>{KIND[f.kind]}</small></li>))}</ul>}
+      </form>
+      <p role="status" className="said" data-testid="desk-said">{said}</p>
+      {pinned.length > 0 && <div className="row pins" role="group" aria-label="Pinned" data-testid="desk-pins">{pinned.map((p, i) => (
+        <button key={JSON.stringify(p.want)} type="button" title={`${p.more} (key ${i + 1})`} onClick={() => start(p)}><kbd>{i + 1}</kbd> <Picture icon={p.icon} name={p.label} /> {p.label}</button>))}</div>}
 
+      {live && <div className="row viewtabs" role="tablist" aria-label="View" data-testid="desk-views" onKeyDown={tabKeys}>{Object.entries(views).map(([k, label]) => (
+        <button key={k} type="button" role="tab" id={`view-${k}`} aria-selected={view === k} aria-controls="desk-view" tabIndex={view === k ? 0 : -1} onClick={() => show(k)}>{label}</button>))}</div>}
+      <div id="desk-view" {...(live && { role: 'tabpanel', 'aria-labelledby': `view-${view}` })}>
+      {view === 'desktop' && <Screen key={`screen ${node}`} link={link} node={node} ask={ask} heard={heard === node} onHear={() => setHeard(heard === node ? '' : node)} onClose={() => show('programs')} />}
+      {view === 'tasks' && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} onClose={() => show('programs')} />}
+      {view === 'network' && <Network link={link} ask={ask} nodes={nodes} mine={state.radios} focus={focus} hidden={quiet} />}
+      {view !== 'programs' && jobs[0] && <p className="dim" data-testid="desk-job">Last button: {jobs[0].label}, {{ done: 'done', failed: 'failed', stopped: 'stopped' }[jobs[0].state] || 'running'}</p>}
+      {view === 'programs' && <>
       <div className="row nodes" role="group" aria-label="Window opens on" data-testid="desk-places"><strong>Window opens on</strong>
         {places.map((p) => <button key={p.to} type="button" aria-pressed={p.to === where || (p.to === 'new' && onScreen)} disabled={Boolean(p.why)} title={p.why} onClick={() => goTo(p.to)}>
           {p.dot && <span className={`dot ${p.dot}`} aria-hidden="true" />}{p.label}</button>)}</div>
       <p className="dim" data-testid="desk-route">Programs run on {node || home}{where === 'text' ? '. What they print appears here.' : ` and open on ${seenOn}.`}{across && ' They can see what is typed on that whole desktop, as every program there can. For one that you do not trust, use a 25.3.0 screen.'}</p>
 
-      <form className="find" onSubmit={(e) => { e.preventDefault(); if (found[picked]) { start(found[picked]); setQuery(''); setAt(0); } }}>
-        <input ref={box} role="combobox" aria-expanded={found.length > 0} aria-controls="desk-found" aria-activedescendant={found.length ? `desk-found-${picked}` : undefined} aria-label="Find or run anything" autoComplete="off" spellCheck="false"
-          placeholder="Find or run anything: a program, setting, tool, open window, file or command" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={typing} />
-        {found.length > 0 && <ul id="desk-found" role="listbox" aria-label="Found">{found.map((f, i) => (
-          <li key={f.kind + f.more + f.label} id={`desk-found-${i}`} role="option" aria-selected={i === picked} onMouseEnter={() => setAt(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => { start(f); setQuery(''); setAt(0); }}>
-            <Picture icon={f.icon} name={f.label} /><span>{f.label} <small>{f.kind === 'command' || f.kind === 'file' ? '' : f.more}</small></span><small>{KIND[f.kind]}</small></li>))}</ul>}
-      </form>
-      <div className="row place">
+      {onScreen && <div className="row place">
         {onScreen && screens.length > 0 && <label>Screen<select value={where} onChange={(e) => goTo(e.target.value)}>
           <option value="new">By name</option>{screens.map((s) => <option key={s.name}>{s.name}</option>)}</select></label>}
         {where === 'new' && <><label>Name<input value={name} placeholder="try" maxLength={40} spellCheck="false" onChange={(e) => choose({ name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '') })} /></label>
           <label>Size, if new<select value={size} onChange={(e) => choose({ size: e.target.value })}>{SIZES.map((s) => <option key={s}>{s}</option>)}</select></label></>}
-        <span className="dim">Keys: <kbd>/</kbd> goes to the box, <kbd>1</kbd> to <kbd>9</kbd> start what is pinned.</span>
-      </div>
-      <p role="status" className="said" data-testid="desk-said">{said}</p>
-      {pinned.length > 0 && <div className="row pins" role="group" aria-label="Pinned" data-testid="desk-pins">{pinned.map((p, i) => (
-        <button key={JSON.stringify(p.want)} type="button" title={`${p.more} (key ${i + 1})`} onClick={() => start(p)}><kbd>{i + 1}</kbd> <Picture icon={p.icon} name={p.label} /> {p.label}</button>))}</div>}
-
+      </div>}
       <div className="two">
         <div>
           <div className="row tabs" role="group" aria-label="What to start">{Object.entries(TABS).filter(([k]) => !node || k !== 'tools').map(([k, label]) => {
@@ -312,6 +344,8 @@ export default function Desk({ probe }) {
             <ul className="jobs" data-testid="desk-jobs">{jobs.slice(0, 5).map((j) => <li key={j.id}><strong className={{ done: 'ok', failed: 'bad' }[j.state] || 'warn'}>{{ done: 'Done', failed: 'Failed', stopped: 'Stopped' }[j.state] || 'Running'}</strong> {j.label}{j.out ? <pre className="wrap">{j.out}</pre> : <small>{j.text}</small>}
               {j.stoppable && j.state === 'running' && <button type="button" className="small" onClick={() => act({ do: 'stopjob', id: j.id })}>Stop it</button>}</li>)}</ul></>}
         </div>
+      </div>
+      </>}
       </div>
     </section>
   );

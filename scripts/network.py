@@ -61,13 +61,18 @@ def folder():
     return os.path.dirname(max(found)[1]) if found else ""
 
 
+def short(text, most=600):
+    """Not longer than that, and cut between two words."""
+    return text if len(text) <= most else text[:most].rpartition(" ")[0] + " …"
+
+
 def watchdog():
     """What node-net-watchdog.py found last. Its reasons are passed on word for word."""
     try:
         path = folder() + "/" + STATE
         with open(path, encoding="utf-8", errors="replace") as f:
             said = json.load(f)
-        return {"overall": str(said.get("overall", "")), "card": str(said.get("primary_if") or ""), "why": [str(w)[:300] for w in (said.get("why") or [])[:4]],
+        return {"overall": str(said.get("overall", "")), "card": str(said.get("primary_if") or ""), "why": [short(str(w)) for w in (said.get("why") or [])[:4]],
                 "radios": {str(k)[:20]: str((v or {}).get("state", ""))[:30] for k, v in list((said.get("radios") or {}).items())[:8]}, "at": int(os.path.getmtime(path))}
     except (OSError, ValueError, AttributeError, TypeError):
         return None

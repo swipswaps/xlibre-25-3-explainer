@@ -64,8 +64,11 @@ class Desk:
     def list(self):
         active = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
         hidden, tall, wide = (self.atom("_NET_WM_STATE_" + n) for n in ("HIDDEN", "MAXIMIZED_VERT", "MAXIMIZED_HORZ"))
+        parts = {self.atom("_NET_WM_WINDOW_TYPE_" + n) for n in ("DOCK", "DESKTOP")}  # a panel and the background are no windows to manage
         rows = []
         for w in reversed(self.prop(self.root, "_NET_CLIENT_LIST_STACKING")):
+            if parts & set(self.prop(w, "_NET_WM_WINDOW_TYPE") or ()):
+                continue
             state = self.prop(w, "_NET_WM_STATE")
             title = self.prop(w, "_NET_WM_NAME") or self.prop(w, "WM_NAME") or b""
             # Its process, unless it runs on another computer: there the number would mean something else.

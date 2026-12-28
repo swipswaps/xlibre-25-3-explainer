@@ -232,8 +232,8 @@ test('local: the control desk asks its helper, and copies commands without one',
       nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }],
         ways: { now: '198.51.100.2', since: Date.now() / 1000 - 300, rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: Date.now() / 1000 - 60 },
           { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 210, why: '', at: Date.now() / 1000 - 60 }] },
-        radios: { why: '', asleep: [{ uuid: '1', network: 'spare', card: 'wlp2s0' }], causes: [{ card: 'wlp2s0', what: 'the network was not found', times: 3, at: 1, line: 'wlp2s0: <i>ssid-not-found</i>' }],
-          cards: [{ card: 'wlp1s0', kind: 'Wi-Fi', usb: false, network: 'home', step: 5, state: 'healthy', why: '', order: 1, signal: -58, again: 11, router: 2.3 }, { card: 'wlp2s0', kind: 'Wi-Fi', usb: true, network: '', step: 1, state: 'down', why: 'connecting failed: The Wi-Fi network could not be found', order: 0 }] },
+        radios: { why: '', asleep: [{ uuid: '1', network: 'spare', card: 'wlp2s0' }, { uuid: '2', network: 'old', card: 'wlp9s9', gone: true }], causes: [{ card: 'wlp2s0', what: 'the network was not found', times: 3, at: 1, line: 'wlp2s0: <i>ssid-not-found</i>' }],
+          cards: [{ card: 'wlp1s0', kind: 'Wi-Fi', usb: false, network: 'home', step: 5, state: 'healthy', why: '', order: 1, signal: -58, again: 11, router: 2.3, drops: [Date.now() / 1000 - 4000, Date.now() / 1000 - 600, Date.now() / 1000 - 300], restless: { drops: 3, calm: 1463 } }, { card: 'wlp2s0', kind: 'Wi-Fi', usb: true, network: '', step: 1, state: 'down', why: 'connecting failed: The Wi-Fi network could not be found', order: 0 }] },
         network: { watchdog: { overall: 'degraded', card: 'wlp1s0', why: ['no <i>lease</i>'], radios: { wlp1s0: 'healthy' }, at: Date.now() / 1000 } } },
         { name: 'shed', address: '192.0.2.3', state: 'key', why: 'it does not know a key of yours yet. Set up sign-in' }] });
   });
@@ -271,26 +271,42 @@ test('local: the control desk asks its helper, and copies commands without one',
   await nodes.getByRole('button', { name: /^attic/ }).click();
   await expect(page.getByTestId('desk-far')).toContainText('memory 40 %');
   // Its usual address fails, so another way is used. What a node says is shown as it is, never as a part of the page.
-  const ways = page.getByTestId('desk-ways');
-  await expect(ways).toContainText('Reached by another way: 198.51.100.2 (Wi-Fi), for 5 minutes. 1 of 2 ways work, so there is no reserve.');
-  await expect(page.getByTestId('desk-dog')).toContainText('degraded · wlp1s0 healthy (first)no <i>lease</i>');
-  await ways.getByRole('button', { name: 'Show the ways' }).click();
-  await expect(ways.locator('tbody tr').first()).toContainText('<b>no answer</b>');
-  await ways.getByRole('button', { name: 'Test all now' }).click();
+  // One line says what needs you, the worst first. You can put one aside for a day; then the next one is told.
+  const needs = page.getByTestId('desk-attention');
+  await expect(needs).toContainText('shed cannot be reached');
+  await expect(needs).toContainText('and 4 more');
+  await needs.getByRole('button', { name: 'Hide for a day' }).click();
+  await expect(needs).toContainText('attic is reached by another way since');
+  // One view at a time. The arrow keys go from tab to tab, and only Enter opens one.
+  const tab = (name: string | RegExp) => page.getByRole('tab', { name });
+  await expect(page.getByRole('tab')).toHaveText(['Programs and windows', 'Desktop of attic', 'Task manager', 'Network']);
+  await tab('Programs and windows').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(tab('Network')).toBeFocused();
+  await expect(tab('Network')).toHaveAttribute('aria-selected', 'false');
+  // The network in one picture: the verdict first, then every way in time, then the first step of a card that fails.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('desk-items')).toHaveCount(0);
+  const ways = page.getByTestId('net-ways');
+  await expect(page.getByTestId('net-dog')).toContainText('degraded · wlp1s0 healthy (first)no <i>lease</i>');
+  await ways.getByRole('button', { name: 'Test all ways now' }).click();
   await expect.poll(() => asked.at(-1)).toEqual({ do: 'ways', node: 'attic' });
   asked.pop();
-  await ways.getByRole('button', { name: 'Hide the ways' }).click();
-  // The network in one picture: the verdict first, then every way in time, then the first step of a card that fails.
-  await nodes.getByRole('button', { name: 'Network' }).click();
   const net = page.getByTestId('desk-network');
   const verdict = net.getByTestId('net-verdict').getByRole('listitem');
-  await expect(verdict).toHaveCount(5);
+  await expect(verdict).toHaveCount(6);
   await expect(verdict.first()).toContainText('shed cannot be reached'); // the worst first
   await expect(net.getByTestId('net-verdict')).toContainText('20 % of the pings to attic were lost');
   await expect(net.getByTestId('net-verdict')).toContainText('so there is no reserve');
   const attic = net.getByTestId('net-node').filter({ hasText: 'the usual address' });
   await expect(attic).toContainText('38 % answered, 9.5 ms, longest gap 2 minutes; 1 of 1 sign-ins failed');
   await expect(attic).toContainText('1 more of its addresses is in networks that this computer is not in now');
+  await expect(attic).toContainText('1 of 2 ways work · 0 of 2 cards steady');
+  await expect(attic).toContainText('<b>no answer</b>');
+  // A card that works now but keeps dropping out is not called fine; when it did is on the same time line.
+  const shaky = net.getByTestId('net-card').filter({ hasText: 'wlp1s0' });
+  await expect(shaky).toContainText('Unstable: it dropped out 3 times in the last hour. Without more trouble it counts as steady in 24 minutes.');
+  await expect(attic.locator('.drop')).toHaveCount(2); // the third was before this time
   const lane = attic.getByRole('img').first();
   expect(await lane.locator('rect[fill="#dc3c3d"]').evaluateAll((all) => all.map((r) => Number(r.getAttribute('height'))))).toEqual([13, 26, 26]); // half lost, then all
   await lane.evaluate((e) => e.scrollIntoView({ block: 'center' }));
@@ -308,10 +324,14 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(net.getByRole('status')).toHaveText('wlp2s0 works again: spare');
   await spare.getByRole('button', { name: 'Let it connect by itself' }).click();
   await expect.poll(() => asked.at(-1)).toEqual({ do: 'radio', node: 'attic', action: 'auto', card: 'wlp2s0' });
-  asked.splice(-2);
-  await nodes.getByRole('button', { name: 'Network' }).click();
+  await expect(spare).toContainText('belongs to wlp9s9, and attic has no such card now');
+  await spare.getByRole('button', { name: 'Let this card use it' }).click();
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'radio', node: 'attic', action: 'adopt', card: 'wlp2s0' });
+  asked.splice(-3);
   // Its desktop: nothing is sent there before you say so. Then mouse, keys and a modifier.
-  await page.getByRole('button', { name: 'See its desktop' }).click();
+  await tab('Desktop of attic').click();
+  await expect(page.getByTestId('desk-network')).toHaveCount(0);
   const view = page.getByTestId('desk-screen');
   const canvas = view.locator('canvas');
   await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])).toEqual([1000, 255, 0, 0, 255]);
@@ -333,6 +353,16 @@ test('local: the control desk asks its helper, and copies commands without one',
   expect(all.find(([kind]) => kind === 'move')).toEqual(['move', 500, 250]);
   await view.getByRole('button', { name: 'Stop using it' }).click();
   await view.getByRole('button', { name: 'Close the view' }).click();
+  // Again and again, while the state changes each half second: never two of the same. Until 28 Dec 2026 copies were left over.
+  for (let i = 0; i < 3; i += 1) {
+    await tab('Desktop of attic').click();
+    await expect(view.locator('canvas')).toHaveCount(1);
+    await page.waitForTimeout(700);
+    await tab('Programs and windows').click();
+    await expect(needs).toHaveCount(1);
+    await expect(page.getByRole('tabpanel')).toHaveCount(1);
+    await expect(view).toHaveCount(0);
+  }
   await page.getByRole('button', { name: 'Copy files' }).click();
   await page.getByLabel('File or folder').fill('a b');
   await page.getByRole('button', { name: 'Copy', exact: true }).click();
@@ -361,7 +391,7 @@ test('local: the control desk asks its helper, and copies commands without one',
     { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }, { do: 'window', node: 'attic', action: 'close', id: '0x9' },
     { do: 'run', command: 'kate -b', where: '@attic' }, { do: 'run', node: 'attic', command: 'farp', where: 'try', size: '1100x700' }]);
   // The task manager: programs of all nodes, what changed, and ending one after a question.
-  await page.getByRole('button', { name: 'Task manager' }).click();
+  await tab('Task manager').click();
   const manager = page.getByTestId('desk-tasks');
   await manager.getByRole('button', { name: 'All nodes' }).click();
   await expect(manager.locator('tbody tr')).toHaveCount(3); // the third one on attic has ended

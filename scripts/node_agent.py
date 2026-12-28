@@ -104,14 +104,9 @@ def watch():
     child, display = None, None
 
     def cards():
-        """Each minute. A ping may take seconds, so it does not hold up the rest. Causes are only looked for when something is wrong."""
-        n = 0
-        while True:
-            found = radios.look()
-            if n % 5 == 0 and (found.get("asleep") or any(c["state"] not in ("healthy", "direct") for c in found["cards"])):
-                found["causes"] = radios.causes([c["card"] for c in found["cards"]])
+        """Each minute. A ping may take seconds, so it does not hold up the rest."""
+        for found in radios.watching():
             tell(radios=found)
-            n += 1
             time.sleep(60)
     threading.Thread(target=cards, daemon=True).start()
     while True:
