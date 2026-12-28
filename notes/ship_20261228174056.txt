@@ -1,0 +1,255 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md scripts/control.py scripts/history.py scripts/network.py scripts/node_agent.py scripts/nodes.py scripts/paths.py scripts/pulse.py scripts/radios.py scripts/test_nodes.py src/App.jsx src/Desk.jsx src/Network.jsx src/Ways.jsx tests/xnamespace.spec.ts
+before
+[PASS] 2026-12-28T17:40:57Z preflight: exit 0, 1 s
+
+--- backup
+[PASS] 2026-12-28T17:40:58Z backup: exit 0, 1 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-28T17:40:58Z patch: exit 0, 0 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-28T17:40:58Z dependencies: exit 0, 0 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 8.639028
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.682729
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 129.953066
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 24.90204
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 3.436185
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 14.011874
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 217.397377
+ok 1 - dnfdragora: the reason is not the last line
+ok 2 - mpv: its own settings are not a reason
+ok 3 - a Python error is a reason
+ok 4 - a crash is named
+ok 5 - being stopped is not a crash
+ok 6 - a crash trace, first thread only
+ok 7 - idle bus helpers are not the program
+ok 8 - the program itself is found
+ok 9 - mpv never looks for a graphics card here
+ok 10 - kate gets no options
+ok 11 - keys: a menu opens
+ok 12 - keys: a blinking cursor is not an answer
+ok 13 - keys: a clock tells nothing
+ok 14 - keys: and nothing is pressed then
+ok 15 - keys: nothing that an editor would write down
+ok 16 - typing: good
+ok 17 - typing: layout
+ok 18 - typing: deaf
+ok 19 - typing: never into another file
+ok 20 - typing: kate is an editor
+ok 21 - typing: LibreOffice needs --writer
+ok 22 - typing: LibreOffice marks up the text
+ok 23 - typing: not when you name a file
+ok 24 - htop needs a terminal
+ok 25 - kate does not
+ok 26 - a program is found by its mark
+ok 27 - and is gone when it has ended
+ok 28 - a sign-in link is logged without its secret
+ok 29 - compare: works there, failed twice here
+ok 30 - compare: one failure can be chance
+ok 31 - compare: works only with normal settings
+ok 32 - compare: chance with normal settings
+ok 33 - compare: works nowhere
+ok 34 - compare: open on the desktop already
+ok 35 - compare: no password
+ok 36 - control: obeys only your page
+ok 37 - nodes: ssh gets words, never options or commands
+1..37
+[PASS] 2026-12-28T17:41:12Z unit tests: exit 0, 14 s
+
+--- syntax
+[PASS] 2026-12-28T17:41:15Z syntax: exit 0, 3 s
+
+--- build
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> xlibre-25-3-explainer@1.0.0 build
+> vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 76 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                         1.01 kB │ gzip:   0.64 kB
+dist/assets/Buffers3D-D9KXQGc1.js       1.75 kB │ gzip:   1.04 kB
+dist/assets/City-BSpKwyOL.js           35.49 kB │ gzip:  11.41 kB
+dist/assets/index-CYnNDTmM.js         408.03 kB │ gzip: 134.52 kB
+dist/assets/three.module-Ck4MsmO0.js  484.79 kB │ gzip: 122.66 kB
+✓ built in 6.20s
+[PASS] 2026-12-28T17:41:23Z build: exit 0, 8 s
+
+--- host probe
+[PASS] 2026-12-28T17:41:25Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+frontend image: not changed, so not built
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-frontend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+local page: assets/index-CYnNDTmM.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[PASS] 2026-12-28T17:41:26Z docker stack: exit 0, 1 s
+
+--- notes API
+save 1030 ms, search 6 ms, mode fts5, found 1, after delete 0
+[PASS] 2026-12-28T17:41:28Z notes API: exit 0, 2 s
+
+--- test browser
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+[PASS] 2026-12-28T17:41:32Z test browser: exit 0, 4 s
+
+--- e2e local
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 6 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:60:1 › local: full tour, notes and self-check against the backend (4.8s)
+  ✓  2 tests/xnamespace.spec.ts:83:1 › local: the page leads you through every task (8.2s)
+  ✓  3 tests/xnamespace.spec.ts:159:1 › local: the control desk asks its helper, and copies commands without one (9.6s)
+  ✓  4 tests/xnamespace.spec.ts:457:1 › local: an outdated copy of the page fetches the new one (288ms)
+  ✓  5 tests/xnamespace.spec.ts:466:1 › local: notes written offline reach the backend later (1.7s)
+  ✓  6 tests/xnamespace.spec.ts:482:1 › local: one failed request does not leave the page offline (2.6s)
+
+  6 passed (30.0s)
+[PASS] 2026-12-28T17:42:05Z e2e local: exit 0, 33 s
+
+--- commit
+staged files: 15 (at most 15 expected)
+ README.md                |  76 +++++++++++-
+ scripts/control.py       | 122 ++++++++++++++++---
+ scripts/history.py       |  36 +++++-
+ scripts/network.py       |   2 +-
+ scripts/node_agent.py    |  15 +++
+ scripts/nodes.py         |  44 ++++++-
+ scripts/paths.py         | 112 +++++++++++-------
+ scripts/pulse.py         | 151 ++++++++++++++++++++++++
+ scripts/radios.py        | 297 +++++++++++++++++++++++++++++++++++++++++++++++
+ scripts/test_nodes.py    | 101 +++++++++++++++-
+ src/App.jsx              |   1 +
+ src/Desk.jsx             |   6 +-
+ src/Network.jsx          | 140 ++++++++++++++++++++++
+ src/Ways.jsx             |   4 +-
+ tests/xnamespace.spec.ts |  38 +++++-
+ 15 files changed, 1070 insertions(+), 75 deletions(-)
+[main c8a5139] feat: the network in one picture, each way in time and each card step by step; connect a card again, after node-net-watchdog of opencode-deepseek-jev; a dead way is noticed after three lost pings
+ 15 files changed, 1070 insertions(+), 75 deletions(-)
+ create mode 100644 scripts/pulse.py
+ create mode 100644 scripts/radios.py
+ create mode 100644 src/Network.jsx
+[PASS] 2026-12-28T17:42:06Z commit: exit 0, 1 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   0ead931..c8a5139  main -> main
+[PASS] 2026-12-28T17:42:08Z push: exit 0, 2 s
+
+--- deploy
+run 52350112815: queued -
+run 52350112815: in_progress -
+run 52350112815: in_progress -
+run 52350112815: in_progress -
+run 52350112815: in_progress -
+run 52350112815: in_progress -
+run 52350112815: queued -
+run 52350112815: in_progress -
+run 52350112815: in_progress -
+run 52350112815: completed success
+[PASS] 2026-12-28T17:43:05Z deploy: exit 0, 57 s
+
+--- live site
+live: https://swipswaps.github.io/xlibre-25-3-explainer/assets/index-CYnNDTmM.js
+[PASS] 2026-12-28T17:43:06Z live site: exit 0, 1 s
+
+Local copy, never needs permission: http://127.0.0.1:8081/
+
+--- e2e live
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 5 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:491:1 › GitHub Pages: a slow answer to the permission prompt still connects (11.6s)
+  ✓  2 tests/xnamespace.spec.ts:502:1 › GitHub Pages: when blocked, says why and offers the other address (493ms)
+  ✓  3 tests/xnamespace.spec.ts:511:1 › GitHub Pages: connects to the real backend once allowed (511ms)
+  ✓  4 tests/xnamespace.spec.ts:518:1 › GitHub Pages: shows your own copy inside itself, with working buttons (1.3s)
+  ✓  5 tests/xnamespace.spec.ts:544:1 › GitHub Pages: tour works without a backend (997ms)
+
+  5 passed (17.5s)
+[PASS] 2026-12-28T17:43:28Z e2e live: exit 0, 22 s
+
+Total time: 152 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 1 s
+  rule 21  backup: PASS exit 0, 1 s
+  rule 9   patch: PASS exit 0, 0 s
+  rule 28  dependencies: PASS exit 0, 0 s
+  rule 3   unit tests: PASS exit 0, 14 s
+  rule 20  syntax: PASS exit 0, 3 s
+  rule 4   build: PASS exit 0, 8 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 1 s
+  rule 29  notes API: PASS exit 0, 2 s
+  rule 48  test browser: PASS exit 0, 4 s
+  rule 29  e2e local: PASS exit 0, 33 s
+  rule 43  commit: PASS exit 0, 1 s
+  rule 47  push: PASS exit 0, 2 s
+  rule 33  deploy: PASS exit 0, 57 s
+  rule 55  live site: PASS exit 0, 1 s
+  rule 29  e2e live: PASS exit 0, 22 s
+DONE. Every required gate passed.
