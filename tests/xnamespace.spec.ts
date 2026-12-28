@@ -306,6 +306,14 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(attic).toContainText('1 more of its addresses is in networks that this computer, or the node in between, is not in now');
   await expect(attic).toContainText('1 of 2 ways work · 0 of 2 cards steady');
   await expect(attic).toContainText('<b>no answer</b>');
+  // What is closed stays closed after coming back, and its line still says how it is.
+  await net.getByRole('button', { name: 'Close all' }).click();
+  await expect(net.getByTestId('net-card')).toHaveCount(0);
+  await tab('Task manager').click();
+  await tab('Network').click();
+  await expect(net.getByTestId('net-node').filter({ hasText: '1 of 2 ways work · 0 of 2 cards steady' })).toHaveCount(1);
+  await expect(net.getByTestId('net-card')).toHaveCount(0);
+  await net.getByRole('button', { name: 'Open all' }).click();
   // A card that works now but keeps dropping out is not called fine; when it did is on the same time line.
   const shaky = net.getByTestId('net-card').filter({ hasText: 'wlp1s0' });
   await expect(shaky).toContainText('Unstable: it dropped out 3 times in the last hour. Without more trouble it counts as steady in 24 minutes.');
@@ -425,6 +433,14 @@ test('local: the control desk asks its helper, and copies commands without one',
   await page.getByTestId('task-picks').getByRole('button', { name: 'Pause' }).click();
   await expect(page.getByTestId('task-said')).toContainText('attic: done');
   expect(asked.slice(-2)).toEqual(expect.arrayContaining([{ do: 'task', node: 'attic', action: 'pause', program: 'kate', items: ['7:70', '8:70'] }, { do: 'task', node: 'here', action: 'pause', program: 'gone soon', items: ['9:90'] }]));
+  await expect(manager.getByRole('button', { name: 'Compare from now' })).toBeHidden(); // it waits in the menu
+  await manager.getByText('Options', { exact: true }).click();
+  await manager.getByRole('button', { name: 'Only mine' }).click();
+  await expect(manager.locator('summary').first()).toHaveText('Options (1 on)'); // nothing hidden changes the table unseen
+  await manager.getByRole('button', { name: 'Only mine' }).click();
+  await page.keyboard.press('Escape');
+  await expect(manager.getByRole('button', { name: 'Only mine' })).toBeHidden();
+  await manager.getByText('Options', { exact: true }).click();
   await manager.getByRole('button', { name: 'Compare from now' }).click();
   await expect(page.getByTestId('task-compared')).toContainText('0 new programs, 0 ended, 0 changed');
   await manager.getByRole('button', { name: 'Stop comparing' }).click();
@@ -483,7 +499,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await manager.getByRole('button', { name: 'History and messages' }).click();
   await manager.getByRole('button', { name: 'Record all the time' }).click();
   await expect.poll(() => asked.at(-1)).toEqual({ do: 'record', on: true });
-  await manager.getByRole('button', { name: 'Close it' }).click();
+  await tab('Programs and windows').click();
   // Another tab gets a newer key, as after an update: this one takes it over, and goes on when the old one is refused.
   const second = await page.context().newPage();
   await second.goto(LOCAL_URL);

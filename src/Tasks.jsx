@@ -37,7 +37,7 @@ function Line({ values, label }) {
   return <svg viewBox="0 0 120 30" width="120" height="30" role="img" aria-label={label}><polyline points={at} fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>;
 }
 
-export default function Tasks({ link, ask, node, nodes, screens, windows, recording, onClose }) {
+export default function Tasks({ link, ask, node, nodes, screens, windows, recording }) {
   const [every, setEvery] = useState(false); // all nodes, not only the chosen one
   const [parts, setParts] = useState(false); // each process, not each program
   const [sort, setSort] = useState('cpu');
@@ -270,15 +270,17 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
   </>;
 
   return <div className="manager" data-testid="desk-tasks" onKeyDown={key}>
-    <div className="row bar"><strong>Task manager</strong><span className="tools">
-      <button type="button" className="small" aria-pressed={!every} onClick={() => setEvery(false)}>{called(node || 'here')}</button>
-      {reached.length > 1 && <button type="button" className="small" aria-pressed={every} onClick={() => setEvery(true)}>All nodes</button>}
-      <span className="views" role="group" aria-label="Show as">{[['table', 'Table'], ['city', '3D'], ['links', 'Connections'], ['history', 'History and messages']].map(([k, label]) => <button key={k} type="button" className="small" aria-pressed={view === k} onClick={() => { setView(k); if (k !== 'table') setParts(false); }}>{label}</button>)}</span>
+    <div className="row bar"><span className="tools" role="group" aria-label="Of which node"><button type="button" className="small" aria-pressed={!every} onClick={() => setEvery(false)}>{called(node || 'here')}</button>
+      {reached.length > 1 && <button type="button" className="small" aria-pressed={every} onClick={() => setEvery(true)}>All nodes</button>}</span>
+      <span className="tools" role="group" aria-label="Show as">{[['table', 'Table'], ['city', '3D'], ['links', 'Connections'], ['history', 'History and messages']].map(([k, label]) => <button key={k} type="button" className="small" aria-pressed={view === k} onClick={() => { setView(k); if (k !== 'table') setParts(false); }}>{label}</button>)}</span>
+      <span className="tools">{view === 'table' && mark && <button type="button" className="small" aria-pressed="true" onClick={() => { setMark(null); setSort('cpu'); }}>Stop comparing</button>}
+      {still && <button type="button" className="small" aria-pressed="true" title="Key p" onClick={() => setStill(false)}>Go on</button>}
+      {/* What is seldom changed waits in a menu. Its name says how much of it is on, so that nothing hidden changes the table unseen. */}
+      <details className="menu"><summary>Options{[view === 'table' && parts, view === 'table' && own].filter(Boolean).length > 0 && ` (${[parts, own].filter(Boolean).length} on)`}</summary><span>
       {view === 'table' && <><button type="button" className="small" aria-pressed={parts} title="Not each program as one row, but each of its processes" onClick={() => setParts(!parts)}>Every process</button>
       <button type="button" className="small" aria-pressed={own} title="Only what runs as you, which is what you can control" onClick={() => setOwn(!own)}>Only mine</button>
-      <button type="button" className="small" aria-pressed={Boolean(mark)} title="Which programs take more or less memory, start or end from now on? For example before and after you open something" onClick={() => { if (mark) { setMark(null); setSort('cpu'); } else compare(); }}>{mark ? 'Stop comparing' : 'Compare from now'}</button></>}
-      <button type="button" className="small" aria-pressed={still} title="Key p" onClick={() => setStill(!still)}>{still ? 'Go on' : 'Hold still'}</button>
-      <button type="button" className="small" onClick={onClose}>Close it</button></span></div>
+      <button type="button" className="small" disabled={Boolean(mark)} title="Which programs take more or less memory, start or end from now on? For example before and after you open something" onClick={(e) => { e.currentTarget.closest('details').open = false; compare(); }}>Compare from now</button></>}
+      <button type="button" className="small" aria-pressed={still} title="Key p" onClick={(e) => { e.currentTarget.closest('details').open = false; setStill(!still); }}>{still ? 'Go on' : 'Hold still'}</button></span></details></span></div>
     <div className="whole">{names.map((n) => {
       const { all: now, line = [], end } = seen.current[n] || {};
       const card = now?.gpu;

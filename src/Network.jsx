@@ -77,10 +77,13 @@ function happened(marks) {
       try { const said = JSON.parse(m.text); short = [said.type, said.overall || said.attempt?.after_overall, said.reason || said.attempt?.reason].filter((s) => typeof s === 'string').join(', '); } catch { short = m.text.slice(0, 80); }
     }
     const last = out.at(-1);
-    if (short && last?.node === m.node && last.short === short) { last.times += 1; last.first = m.at; } else out.push({ ...m, short, times: 1 });
+    if (last?.node === m.node && last.who === m.who && last.short === short && (short || last.text === m.text)) { last.times += 1; last.first = m.at; } else out.push({ ...m, short, times: 1 });
   });
   return out;
 }
+
+const KEEP = 'xlab.network.open';
+const saved = () => { try { return JSON.parse(window.localStorage.getItem(KEEP)) || {}; } catch { return {}; } };
 
 export default function Network({ link, ask, nodes, mine, focus, hidden }) {
   const [span, setSpan] = useState(900);
@@ -89,7 +92,9 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
   const [at, setAt] = useState(null); // the part of the time under the pointer
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
-  const [opened, setOpened] = useState({}); // which nodes you opened or closed yourself
+  const [opened, setOpened] = useState(saved); // which nodes you opened or closed yourself; stays so until you change it
+  useEffect(() => { if (focus) setOpened((o) => ({ ...o, [focus]: true })); }, [focus]); // you asked for this one
+  const fold = (some) => { const now = { ...opened, ...some }; setOpened(now); try { window.localStorage.setItem(KEEP, JSON.stringify(now)); } catch { /* private window: until it is closed */ } };
   const [every, setEvery] = useState({}); // the nodes of which all ways are shown
   const others = nodes.filter((n) => n.state !== 'here');
   const names = others.map((n) => n.name).join();
@@ -118,6 +123,7 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
     const used = got.nodes[n.name]?.now?.rows.find((r) => r.key === got.nodes[n.name].now.now);
     return used?.loss >= 10 ? [{ rank: 1, kind: 'warn', key: `${n.name} loss`, node: n.name, text: `${used.loss} % of the pings to ${n.name} were lost in the last 2 minutes` }] : [];
   });
+  const openNow = (name) => opened[name] ?? verdict.some((v) => v.node === name && !hidden.includes(v.key));
   const verdict = [...attention(nodes, mine).filter((v) => v.where === 'network'), ...lossy].sort((a, b) => a.rank - b.rank);
   const marks = happened(got.marks);
   const from = (i) => got.start + i * got.step;
@@ -127,7 +133,8 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
     <div data-testid="net-verdict">{verdict.length ? <ul>{verdict.map((v) => <li key={v.key} className={v.kind}>{v.kind === 'bad' ? '✖' : '⚠'} {v.text}</li>)}</ul> : <p className="ok">✔ Everything answers, each node has a reserve, and all cards are steady.</p>}</div>
     <div className="row"><label>Last <select value={span} onChange={(e) => { setSpan(Number(e.target.value)); setAt(null); }}>{SPANS.map(([s, t]) => <option key={s} value={s}>{t}</option>)}</select></label>
       <label>Show <select value={by} onChange={(e) => setBy(e.target.value)}><option value="answers">what was answered</option><option value="time">time there and back</option></select></label>
-      <span className="legend">{by === 'time' ? <span><i style={{ background: TIME }} />higher is slower</span> : <span><i style={{ background: GOOD }} />answered</span>}<span><i style={{ background: LOST }} />lost</span><span><i className="line" />used then</span><span><i style={{ background: DROP, width: '.2rem' }} />card dropped out</span><span>narrow: one sign-in, not pings</span></span></div>
+      <span className="legend">{by === 'time' ? <span><i style={{ background: TIME }} />higher is slower</span> : <span><i style={{ background: GOOD }} />answered</span>}<span><i style={{ background: LOST }} />lost</span><span><i className="line" />used then</span><span><i style={{ background: DROP, width: '.2rem' }} />card dropped out</span><span>narrow: one sign-in, not pings</span></span>
+      <span className="tools">{[['Open all', true], ['Close all', false]].map(([label, to]) => <button key={label} type="button" className="small" disabled={computers.every((c) => openNow(c.name) === to)} onClick={() => fold(Object.fromEntries(computers.map((c) => [c.name, to])))}>{label}</button>)}</span></div>
     {got.why && <p className="warn">Nothing can be measured between the sign-ins: {got.why}.</p>}
     {said && <p role="status" className="said">{said}</p>}
     {computers.map(({ name, called, cards, node }) => {
@@ -140,16 +147,17 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
       const well = tried.filter((r) => r.ok).length;
       const list = cards?.cards || [];
       const steady = list.filter((c) => fine(c) && !c.restless).length;
-      const trouble = verdict.some((v) => v.node === name && !hidden.includes(v.key));
-      const open = opened[name] ?? (trouble || focus === name);
+      const open = openNow(name);
       const used = rows.find((r) => r.key === view.now);
       // Ways that work and are not used are the reserve: they are counted, and shown when you ask.
-      const reserve = every[name] ? [] : rows.filter((r) => r.ok && r.key !== view.now && !(r.loss >= 10) && !r.held);
+      const reserve = every[name] ? [] : rows.filter((r) => r.ok && r.key !== view.now && !(r.loss >= 10) && !r.held && !r.slowest);
+      // The same for cards that are steady, where another one is not. A node without trouble shows all of them.
+      const calm = every[name] || steady === list.length ? [] : list.filter((c) => fine(c) && !c.restless && !c.risk);
       const strip = (r) => <Strip parts={past[r.key] || []} count={count} by={by} top={top} at={open ? at : null} label={`${r.address}, last ${SPANS.find(([v]) => v === span)[1]}: ${all(r)}`} />;
       const all = (r) => { const s = sums(past[r.key] || [], got.step);
         return s.sent ? `${percent(s.got, s.sent)} answered${s.ms ? `, ${s.ms.toFixed(s.ms < 10 ? 1 : 0)} ms` : ''}${s.gap ? `, longest gap ${L.duration(s.gap)}` : ''}${s.well < s.proofs ? `; ${s.proofs - s.well} of ${s.proofs} sign-ins failed` : ''}` : s.proofs ? `${s.well} of ${s.proofs} sign-ins worked` : 'not measured yet'; };
       return <div key={name} className="netnode" data-testid="net-node">
-        <div className="lanes head"><h4><button type="button" className="fold" aria-expanded={open} onClick={() => setOpened({ ...opened, [name]: !open })}><span aria-hidden="true">{open ? '▾' : '▸'}</span> {called}</button></h4>
+        <div className="lanes head" onClick={() => fold({ [name]: !open })}><h4><button type="button" className="fold" aria-expanded={open} onClick={(e) => { e.stopPropagation(); fold({ [name]: !open }); }}><span aria-hidden="true">{open ? '▾' : '▸'}</span> {called}</button></h4>
           {!open && used ? strip(used) : <span />}
           <span className="dim">{[node && (node.state === 'ok' || tried.length ? `${well} of ${tried.length} ways work` : L.NODE[node.state]?.[1]), list.length > 0 && `${steady} of ${list.length} cards steady`, name === 'here' && 'this computer'].filter(Boolean).join(' · ')}</span></div>
         {open && <>
@@ -159,8 +167,7 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
             return <React.Fragment key={r.key}><div className="way"><strong>{r.kind}{r.card && `, ${r.card}`}</strong><br /><code>{r.address}</code>{r.key === view.now && <span className="ok"> used now</span>}</div>
               {strip(r)}
               <div className="num">{at === null ? all(r) : then}{r.at && !r.ok && <span className="bad"><br />{r.why}</span>}{r.slowest && <span className="warn"><br />signing in takes {(r.ms / 1000).toFixed(1)} s, {(r.slowest[1] / 1000).toFixed(1)} s of it for {r.slowest[0]}</span>}{r.held > 0 && <span className="warn"><br />comes and goes, so it is avoided for {L.duration(Math.max(60, r.held))}</span>}</div></React.Fragment>; })}
-            {reserve.length > 0 && <p className="rest dim">{reserve.length} more {reserve.length === 1 ? 'way works' : 'ways work'} and {reserve.length === 1 ? 'is' : 'are'} the reserve. <button type="button" className="small" onClick={() => setEvery({ ...every, [name]: true })}>Show all ways</button></p>}
-            {list.map((c) => {
+            {list.filter((c) => !calm.includes(c)).map((c) => {
               const steps = got.nodes[name]?.cards?.[c.card] || [];
               const full = fine(c) ? c.step : 5;
               const here = at === null ? null : steps.find((p) => p[0] === at);
@@ -169,6 +176,7 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
               return <React.Fragment key={c.card}><div className="way"><strong>{c.card}</strong><br /><span className="dim">{c.kind}{c.usb && ', USB'}{c.network && `, ${c.network}`}{c.order === 1 && ', used first'}</span></div>
                 <Strip parts={steps.map(([i, least]) => [i, full, Math.min(full, least), null, 0, null])} count={count} by="answers" top={1} at={at} drops={drops} label={`${c.card}: how far it came, last ${SPANS.find(([v]) => v === span)[1]}. It dropped out ${(c.drops || []).length} times in the last hour`} />
                 <div className="num">{at !== null ? (here ? `${Math.min(full, here[1])} of ${full} steps worked` : 'nothing measured') : <><span className={!fine(c) || c.restless ? 'warn' : 'ok'}>{!fine(c) ? 'does not work' : c.restless ? 'unstable' : 'steady'}</span>{c.drops?.length > 0 && !c.restless && `, dropped out ${c.drops.length === 1 ? 'once' : `${c.drops.length} times`} in an hour`}<br /><span className="dim">{facts}</span></>}</div></React.Fragment>; })}
+            {(reserve.length > 0 || calm.length > 0) && <p className="rest dim">{[reserve.length > 0 && `${reserve.length} more ${reserve.length === 1 ? 'way works' : 'ways work'} and ${reserve.length === 1 ? 'is' : 'are'} the reserve`, calm.length > 0 && `${calm.map((c) => c.card).join(', ')} ${calm.length === 1 ? 'is' : 'are'} steady`].filter(Boolean).join('; ')}. <button type="button" className="small" onClick={() => setEvery({ ...every, [name]: true })}>Show all</button></p>}
             <span /><div className="axis"><span>{clock(got.start, span > 43200)}</span><strong>{at === null ? '' : `${clock(from(at), span > 43200)} to ${clock(from(at + 1), span > 43200)}`}</strong><span>now</span></div><span /></div>}
           {view?.slow && <p className="warn" data-testid="net-slow">{view.slow}</p>}
           {away > 0 && <p className="dim">{away} more of its addresses {away === 1 ? 'is' : 'are'} in networks that this computer, or the node in between, is not in now, so {away === 1 ? 'it says' : 'they say'} nothing about {called}.</p>}
@@ -177,8 +185,9 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
           {cards?.causes?.length > 0 && <details><summary>What its journal said about its cards in the last hour</summary><ul>{cards.causes.map((c) => <li key={c.card + c.what}>{c.card || 'Not said which card'}: {c.what}, {c.times} times<pre className="wrap">{c.line}</pre></li>)}</ul></details>}
           {node && <Ways node={node} busy={busy} onTest={() => test(name)} />}</>}</div>;
     })}
+    <details><summary>How a way is chosen</summary><p className="dim">When the used way to a node fails, the helper takes the next one that proves to be that node: ssh compares its key, so another computer at the same address is refused. The usual address is used again after three good tests in a row, and one that comes and goes is left alone until it has been steady for a while.</p></details>
     {got.marks.length > 0 && <details open={marks.length < 6}><summary>What happened: {got.marks.length === 200 ? 'the last 200 changes' : `${got.marks.length} ${got.marks.length === 1 ? 'change' : 'changes'}`}</summary><ul data-testid="net-marks">{marks.map((m) => <li key={`${m.node}${m.at}${m.text}`} onMouseEnter={() => setAt(Math.floor((m.at - got.start) / got.step))} onMouseLeave={() => setAt(null)}>
-      <span className="dim">{clock(m.at, span > 43200)}</span> <strong>{m.node === 'here' ? home : m.node}</strong> {m.who === 'connections' ? <span className={m.level <= 3 ? 'bad' : m.level === 4 ? 'warn' : ''}>{m.text.replace(new RegExp(`^${m.node} (?=is now)`), '')}</span>
+      <span className="dim">{clock(m.at, span > 43200)}</span> <strong>{m.node === 'here' ? home : m.node}</strong> {m.who === 'connections' ? <span className={m.level <= 3 ? 'bad' : m.level === 4 ? 'warn' : ''}>{m.text.replace(new RegExp(`^${m.node} (?=is now)`), '')}{m.times > 1 && ` (${m.times} times since ${clock(m.first, span > 43200)})`}</span>
         : <details className="said-by"><summary className={m.level <= 3 ? 'bad' : m.level === 4 ? 'warn' : ''}>Wi-Fi watchdog: {m.short}{m.times > 1 && `, ${m.times} times since ${clock(m.first, span > 43200)}`}</summary><code>{m.text}</code></details>}</li>)}</ul></details>}
   </section>;
 }

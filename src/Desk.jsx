@@ -126,7 +126,7 @@ export default function Desk({ probe, onLive }) {
   const far = nodes.find((n) => n.name === chosenNode && n.state !== 'here'); // nothing when it is this computer
   const node = far?.name || '';
   const stamp = node ? far.state === 'ok' && far.menus : state?.menus;
-  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; if (heard) setHeard(view === 'desktop' && n.desktop && next ? next : ''); setFocus(next || 'here'); setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
+  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; if (heard) setHeard(view === 'desktop' && n.desktop && next ? next : ''); setFocus(view === 'network' ? next || 'here' : ''); setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
   useEffect(() => {
     if (!link || !stamp) return undefined;
     const stop = new AbortController();
@@ -225,6 +225,13 @@ export default function Desk({ probe, onLive }) {
     if (e.key === 'Escape') { setQuery(''); setAt(0); }
   };
 
+  // An open menu closes with a click elsewhere or with Escape, as menus do.
+  useEffect(() => {
+    const shut = (e) => { if (e.type === 'keydown' && e.key !== 'Escape') return; document.querySelectorAll('details.menu[open]').forEach((m) => { if (e.type === 'keydown' || !m.contains(e.target)) m.open = false; }); };
+    document.addEventListener('pointerdown', shut); document.addEventListener('keydown', shut);
+    return () => { document.removeEventListener('pointerdown', shut); document.removeEventListener('keydown', shut); };
+  }, []);
+
   const chosen = programs.some((p) => p.want.command === subject) ? subject : programs[0]?.want.command || '';
   const list = { programs, settings, tools: [] }[tab];
   const health = far?.health;
@@ -291,7 +298,7 @@ export default function Desk({ probe, onLive }) {
         <button key={k} type="button" role="tab" id={`view-${k}`} aria-selected={view === k} aria-controls="desk-view" tabIndex={view === k ? 0 : -1} onClick={() => show(k)}>{label}</button>))}</div>}
       <div id="desk-view" {...(live && { role: 'tabpanel', 'aria-labelledby': `view-${view}` })}>
       {view === 'desktop' && <Screen key={`screen ${node}`} link={link} node={node} ask={ask} heard={heard === node} onHear={() => setHeard(heard === node ? '' : node)} onClose={() => show('programs')} />}
-      {view === 'tasks' && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} onClose={() => show('programs')} />}
+      {view === 'tasks' && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} />}
       {view === 'network' && <Network link={link} ask={ask} nodes={nodes} mine={state.radios} focus={focus} hidden={quiet} />}
       {view !== 'programs' && jobs[0] && <p className="dim" data-testid="desk-job">Last button: {jobs[0].label}, {{ done: 'done', failed: 'failed', stopped: 'stopped' }[jobs[0].state] || 'running'}</p>}
       {view === 'programs' && <>

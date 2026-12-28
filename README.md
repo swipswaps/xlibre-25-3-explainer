@@ -268,7 +268,7 @@ Addresses are kept in `~/.config/xlab/ways.json` for a week, on your computer on
 
 #### The network in one picture
 
-The view "Network" shows this computer and every node. A node without trouble is one line; click its name to open it. Ways that work and are not used are only counted, until you ask for all of them. It answers three questions in this order:
+The view "Network" shows this computer and every node. A node without trouble is one line; click it to open it, and it stays as you left it. Ways that are only the reserve, and steady cards beside one in trouble, share one line until you press "Show all". It answers three questions in this order:
 
 1. **Does anything need me?** The first lines say it, the worst first: a node that cannot be reached, one without a reserve, a card that fails. If nothing does, it is one green line.
 2. **Since when?** Each way to a node is a row on the same time line, from 15 minutes to 7 days. Green from below is what was answered, red from above what was lost, a blue line below is the way
@@ -322,6 +322,30 @@ The names of the states, the rules that find causes in the journal, the reading 
 These numbers say that there is less to look past, not that it is easier to use.
 The last row of the first table is a count of steps, not a study with people: nobody but its owner has used it. A mistake in its use was found by its own test: the numbers beside a line changed under the pointer,
 the line moved, and the pointer was outside.
+
+#### What is folded away, and why
+
+Looked up on 28 December 2026 before changing anything. The rule that follows from it: fold away what is well, never what needs you.
+
+| What tests with people say | What was done here |
+| --- | --- |
+| Much on a screen and bad order both cost time and cause errors, and bad order makes much worse ([Moacdieh and Sarter, 2017][s-clutter], eye tracking) | the buttons of the task manager are in three groups: which node, which view, options |
+| Do not fold away what everybody needs ([GOV.UK][s-accordion]) | every trouble is written out at the top; a closed node still says how many ways work and cards are steady |
+| What was opened or closed stays so, and several can be open at once ([Nielsen Norman Group][s-fold]) | the page remembers it for each node, in your browser; "Open all" and "Close all" |
+| Titles and short texts are read early, long paragraphs often skipped ([Tableau, 2026][s-read], 16 readers) | the explanation of how a way is chosen stood below every node; now it is there once, folded |
+| Tabs or folding? 14 of 27 people chose tabs, 13 folding ([Ohio State University][s-tabfold]) | no reason to change: tabs for the views, folding inside one |
+
+Measured in a browser window of 1280 × 900 with the same three containers, two of them with a card in trouble and one without:
+
+| | Before | Now |
+| --- | --- | --- |
+| Where a view begins, from the top of the page | 463 dots | 373 dots |
+| Height of the page with "Network" | 2,079 dots, 503 words in the desk | 1,489 dots, 403 words |
+| The same on a telephone (390 dots wide) | 4,152 dots | 3,196 dots |
+| Height of the page with the task manager | 1,320 dots | 1,229 dots |
+| Buttons above its table | 11 | 6, and a menu with 4 |
+
+What it costs: "Every process", "Only mine", "Compare from now" and "Hold still" need one click more. The menu says how many of the first two are on. Nobody but its owner has used this page, so the table says that there is less to look past, not that it is easier to use.
 
 #### Two projects, one network: an audit
 
@@ -452,6 +476,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | "no connection to the next node: …" | the node in between was reached, but the last one does not answer it | look at that one; the end of the message says why |
 | "… gets no connection to that address: …" | the node in between answers, but that address does not answer *it*. In brackets: the network card that it used | "a router behind" means that it is not in that network itself; a firewall on the last node is another reason. "where no computer answers for that address": it is in that network, but the other node is not there now, or the router keeps its Wi-Fi clients apart |
 | "… is not in that tunnel" | the address exists only inside a tunnel, and the node in between sent it to its router | nothing: it is not counted as a failure |
+| "reaching it over the network" takes about 1, 3 or 7 s | the first packets were lost. A computer asks again after 1 s, then after 2 more, then 4 ([RFC 6298][s-rto]). It fits a tunnel that has to be set up first | nothing, if it happens once. If it happens each time, compare it with the other ways to that node |
 | "It stopped at …" | the sign-in ended in that step | "waiting for its ssh server": the server is busy or the way is slow; "opening the session": see the next row |
 | a sign-in takes seconds, most of them for "opening the session" | on that node, the login service or a start file of the shell takes long | there: `time bash -ic exit` shows what the start files cost; `journalctl -b -u systemd-logind` what the login service says |
 | the same for "waiting for its ssh server" or "checking your key" | the node is busy, or its ssh server looks something up first | the task manager shows what keeps it busy |
@@ -542,6 +567,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 20:00 (UTC) | Copy and paste with a node's desktop; Detour's ideas tested | Copying from the shown desktop did not fail, it had never been built: only typing your own text there was. The test in a terminal then showed two more faults: Shift was let go too early, so Ctrl+Shift+C interrupted the program there; and Ctrl went up before a slow paste, which left a plain "v". The way through another node had the same cause as the windows: it needed the forwarding of the ssh server. And the version before this one broke `node list` and the last step of "Set up sign-in": a new function had the name of an old one. A test looks for that in every script now |
 | 28 Dec, after 21:00 (UTC) | Why a way fails, and why a sign-in is slow | Three ways through another node still failed on the real nodes, with the words "no answer through Darkhouse" and no reason. Forbidden forwarding was not their cause, as assumed before. The reason was lost here: ssh gave up after 4 s, before the node in between could say it. The same log showed sign-ins to ws24 of 4.6 to 7.1 s over five networks, and 1.2 to 1.9 s to Darkhouse, without saying where the time goes |
 | 28 Dec, after 21:47 (UTC) | A slow time that had passed | 46 minutes later the same five ways to ws24 took 1.0 to 1.5 s. So its cause was a passing one, and is not known: ws24 or lighthouse, which had just run all tests, may have been busy. A test by hand comes too late for that, so slow times are written down when they happen. The first real use also showed a wrong label: the sign-in to Darkhouse on the way was called "waiting for its ssh server" of ws24 |
+| 28 Dec, after 22:45 (UTC) | Less to look past | Copy and paste with a node's desktop works in real use. The page was still long: each node in trouble also showed all that was well, and the same explanation stood below each of them. What tests with people say was looked up first, see [What is folded away, and why](#what-is-folded-away-and-why). The same log showed one sign-in to Darkhouse through the mesh of 3.9 s, 3.1 s of it for reaching it, while its Wi-Fi took 0.9 s |
 
 Five rules came out of the mistakes on the way:
 
@@ -566,7 +592,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | The network in one picture, and connecting a card again | new on 28 December | the picture between containers; what `nmcli` 1.54 prints and how it refuses, with the real NetworkManager; connecting a card again only with a stand-in, because containers have no Wi-Fi. On the real nodes, 28 December 17:43 (UTC): both cards of each node were seen, and 7 of 9 ways to ws24 worked |
 | One view at a time, and cards that keep dropping out | new on 28 December | the page in a browser at three window heights; the count with made-up times and a made-up journal between containers. Not yet on the real nodes |
 | Windows between nodes without the forwarding of ssh | new on 28 December | between three containers in all six directions, with forwarding allowed and with all of it forbidden; about 300 starts of a program. Two of them ended with an error of the X server that did not come again and is not explained; the message names it now. On the real nodes, 28 December 19:48 (UTC): all six directions work, and both ssh servers did not pass windows on by themselves, which confirms the cause |
-| Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Not yet on the real nodes |
+| Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Confirmed by its owner in real use on 28 December |
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
 | Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
@@ -729,6 +755,9 @@ What this project relies on, in the words of those who made it. Each quote was c
 | windows do not need the forwarding of ssh | [sshd_config manual][s-penalty], X11Forwarding | "disabling X11 forwarding does not prevent users from forwarding X11 traffic" |
 | a dead path is noticed by missed packets | [RFC 5880][s-bfd], Bidirectional Forwarding Detection, section 6.8.4 | "the number of packets that have to be missed in a row" |
 | a way that comes and goes | [RFC 2439][s-flap], BGP Route Flap Damping, section 4.2 | "the value below which a suppressed route will now be used again" |
+| what must not be folded away | [Accordion][s-accordion], GOV.UK Design System | "Do not use an accordion for content that all users need to see." |
+| folded parts stay as you left them | [Accordions for complex content][s-fold], Nielsen Norman Group | "should remain in that state until the user changes it" |
+| what is read first | [How do people read dashboards?][s-read], Tableau, 2026 | "Titles, text headers and BANs were consistently visited early" (BAN: a big number) |
 | views, and what stays outside them | [Progressive Disclosure][s-disclose], J. Nielsen, 2006 | "Initially, show users only a few of the most important options." |
 | tabs with the keyboard. Here Enter opens one, because a desktop would start to be sent at once | [Tabs pattern][s-tabs], W3C ARIA Authoring Practices | "It is recommended that tabs activate automatically when they receive focus" |
 | nodes first, details on demand | [The Eyes Have It][s-eyes], B. Shneiderman, 1996 (ISBN 0-8186-7508-X) | "Overview first, zoom and filter, then details-on-demand" |
@@ -805,6 +834,12 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-bfd]: https://www.rfc-editor.org/rfc/rfc5880#section-6.8.4
 [s-selinux]: https://bugzilla.redhat.com/show_bug.cgi?id=2540774
 [s-flap]: https://www.rfc-editor.org/rfc/rfc2439#section-4.2
+[s-clutter]: https://scholarworks.aub.edu.lb/items/55099c15-c986-4d34-b3ac-c2e5b46ee9da/full
+[s-accordion]: https://design-system.service.gov.uk/components/accordion
+[s-fold]: https://www.nngroup.com/articles/accordions-complex-content/
+[s-read]: https://www.tableau.com/blog/research-how-do-people-read-dashboards
+[s-tabfold]: https://bux.osu.edu/blog/accordions-vs-tabs
+[s-rto]: https://www.rfc-editor.org/rfc/rfc6298
 [s-disclose]: https://www.nngroup.com/articles/progressive-disclosure/
 [s-tabs]: https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
 [s-eyes]: https://doi.org/10.1109/VL.1996.545307
