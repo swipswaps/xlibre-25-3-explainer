@@ -358,6 +358,88 @@ def way_tests(nodes, work):
     (work / "fails").unlink()
 
 
+def relay_tests(work):
+    """Two ends of the relay in one process, between programs and an X server that are played by the test."""
+    import socket
+    import threading
+    import relay
+    given, real = b"g" * 16, b"r" * 16
+    (a, b), (c, d) = os.pipe(), os.pipe()
+    heard, servers = [], []
+
+    def dial():
+        mine, theirs = socket.socketpair()
+        servers.append(theirs)
+        return mine
+    number, listener = relay.listen()
+    ends = relay.Relay(a, d, listener=listener), relay.Relay(c, b, dial=dial, keys=(given, real))
+    threads = [threading.Thread(target=e.run, daemon=True) for e in ends]
+    for t in threads:
+        t.start()
+
+    def program(key):
+        s = socket.create_connection(("127.0.0.1", 6000 + number), 5)
+        s.settimeout(10)
+        hello = relay.greeting(key)
+        s.sendall(hello[:5])  # cut in two on the way
+        time.sleep(0.05)
+        s.sendall(hello[5:] + b"more")
+        return s
+
+    def got(s, size):
+        s.settimeout(10)
+        return relay.whole(s, size)
+
+    def server(count):
+        until = time.monotonic() + 5
+        while len(servers) < count and time.monotonic() < until:
+            time.sleep(0.01)
+        return servers[count - 1]
+    one = program(given.hex())
+    size = len(relay.greeting(real.hex())) + 4
+    server(1)
+    same("the real key is put in place on the way", got(servers[0], size), relay.greeting(real.hex()) + b"more")
+    try:
+        answer = program(b"x".hex() * 16).recv(1)
+    except ConnectionResetError:  # it may end before it has read everything
+        answer = b""
+    same("nobody comes in with another key", (answer, got(server(2), 1)), (b"", b""))
+    two = program(given.hex())
+    got(server(3), size)
+    # The first X server takes nothing any more, although its program sends much. The second one is not held up by that.
+    one.settimeout(1)
+    try:
+        for _ in range(1000):
+            one.send(bytes(65536))
+    except TimeoutError:
+        heard.append("the first waits")
+    much = os.urandom(3000000)
+    threading.Thread(target=lambda: heard.append(got(servers[-1], len(much)) == much), daemon=True).start()
+    two.sendall(much)
+    until = time.monotonic() + 10
+    while len(heard) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+    same("one that hangs holds up nobody else", heard, ["the first waits", True])
+    threading.Thread(target=servers[-1].sendall, args=(much,), daemon=True).start()
+    same("and back, byte for byte", got(two, len(much)) == much, True)
+    same("and little is kept for it", len(ends[0].waiting) + sum(len(s.out) for s in ends[1].streams.values()) < 3 * relay.CREDIT, True)
+    servers[-1].close()
+    same("an end is passed on", two.recv(1), b"")
+    ends[0].stop()
+    threads[0].join(5)
+    os.close(d)
+    threads[1].join(5)
+    same("it ends with the other side", [t.is_alive() for t in threads], [False, False])
+    file = str(work / "relay.key")
+    relay.key_file(file, 7, real.hex())
+    same("a key file", (relay.key_for({"DISPLAY": "localhost:7.0", "XAUTHORITY": file}), relay.key_of(file, "8"), oct(os.stat(file).st_mode)[-3:]), (real.hex(), "", "600"))
+    same("a display that is not there says why", relay.knock({"DISPLAY": "localhost:99", "XAUTHORITY": file}), "Connection refused")
+    (r, w) = os.pipe()
+    os.write(w, b"Welcome!\n")
+    relay.say_hello(w, "ab")
+    same("a greeting of the shell does not disturb", relay.hear_hello(r, 5), "ab")
+
+
 def radio_tests(nodes, work):
     """Network cards from words as nmcli 1.54 and iw say them, and pings from a clock and answers that are made up."""
     import pulse
@@ -504,14 +586,15 @@ def main(folder):
     same("a copy is open already", node_agent.plan(["true"])["words"][1], f"--user-data-dir={work}/.local/share/xlab/far-true")
     key = work / "key"
     key.write_bytes(b"".join(len(p).to_bytes(2, "big") * (i > 0) + p for i, p in enumerate([b"\xff\xff", b"", b"5", b"MIT-MAGIC-COOKIE-1", b"\x01\xab"])))
-    same("the key of a display", [node_agent.key_of(key, n) for n in ("5", "6")], ["01ab", ""])
+    import relay
+    same("the key of a display", [relay.key_of(key, n) for n in ("5", "6")], ["01ab", ""])
     same("both ends here", "both are this computer" in refused(nodes.open_window, "me", "here", every, ["true"]), True)
     same("here is taken", "always means this computer" in refused(nodes.parse, "here=192.0.2.9"), True)
     words = ["printf", "%s|", "a b", "$(touch bad)", ";", "touch bad", "'"]
     out = subprocess.run(["bash", "-c", nodes.there(words)], stdout=subprocess.PIPE, cwd=work, text=True, check=True).stdout
     same("words stay words", (out, (work / "bad").exists()), ("a b|$(touch bad)|;|touch bad|'|", False))
-    here = nodes.show_here(far, every, "try", ["kate", "a b;id"])
-    same("a window from there", (here[1:3], "-Y" in here, "ControlPath=none" in here, shlex.split(here[-1])[:2]), (["run", "try"], True, True, ["sh", "-c"]))
+    here = nodes.show_here(far, "try", ["kate", "a b;id"])
+    same("a window from there", (here[1:3], here[-4:]), (["run", "try"], ["lend", "WS24", "kate", "a b;id"]))
 
     for text, state in {"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.": "changed", "No ED25519 host key is known for x and you have requested strict checking.\nHost key verification failed.": "new",
                         "me@x: Permission denied (publickey,password).": "key", "ssh: connect to host x port 22: No route to host": "off", "bash: line 1: python3: command not found": "python", "": "off", "something else": "failed"}.items():
@@ -613,6 +696,7 @@ def main(folder):
     (work / "fails").unlink()
     way_tests(nodes, work)
     radio_tests(nodes, work)
+    relay_tests(work)
     print("fine" if not BAD else "; ".join(BAD))
 
 

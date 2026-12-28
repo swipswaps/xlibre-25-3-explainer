@@ -9,6 +9,7 @@
   node run NAME COMMAND ...                   start it on that node's own desktop
   node open FROM TO COMMAND ...               run it on FROM, open its window on the desktop of TO. "here" is this computer
   node show NAME SCREEN COMMAND ...           run it there, show it here in a 25.3.0 screen
+  node check                                  can a window go from each node to each other one? Opens none
   node text NAME COMMAND ...                  run it there, print here what it says
   node window NAME front|back|hide|zoom|close ID
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
@@ -40,10 +41,10 @@ import shlex
 import shutil
 import signal
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -52,7 +53,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "messages", "links", "tasks", "units", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -276,11 +277,60 @@ def with_window(words):
     return f"if command -v dbus-run-session >/dev/null; then exec dbus-run-session -- {run}; else exec {run}; fi"
 
 
-def show_here(node, nodes, screen, words):
-    """The program runs there and draws on a 25.3.0 screen here, through ssh. Trusted forwarding (-Y) lets it see that
-    whole screen: a screen of its own, not your desktop. Ref: https://man.openbsd.org/ssh#Y"""
-    # The display's key goes with it, so this connection is not shared.
-    return [XLAB, "run", screen, *ssh(node, nodes, "-Y", "-C", "-o", "ExitOnForwardFailure=yes", share=False), there(["sh", "-c", with_window(words)])]
+def show_here(node, screen, words):
+    """The program runs there and draws on a 25.3.0 screen here: a screen of its own, not your desktop."""
+    return [XLAB, "run", screen, sys.executable, str(HERE / "nodes.py"), "lend", node["name"], *words]
+
+
+@contextlib.contextmanager
+def channel(node, nodes, op, *rest, **side):
+    """The ssh command that carries windows (relay.py), and the key that its other side made up. SIDE is what this side does."""
+    import relay
+    text = bundle()
+    argv = ssh(node, nodes, "-T", "-C", share=False, patience=6) + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])]
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=RUN) as log:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=quiet_env(), bufsize=0)
+
+        def said(most=4000):
+            size = os.fstat(log.fileno()).st_size
+            return os.pread(log.fileno(), most, max(0, size - most)).decode(errors="replace").strip()
+        proc.said, pipe = said, None
+        try:
+            try:
+                proc.stdin.write(text)
+                key = relay.hear_hello(proc.stdout.fileno(), 40)
+            except OSError:
+                key = None
+            if key is None:
+                try:
+                    code = proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    raise Problem(f"{node['name']}: no answer in 40 s") from None
+                raise Problem(f"{node['name']}: " + (why(said())[1] if code == 255 or "python3" in said() else " ".join(said().split())[-250:] or f"it ended with code {code}"))
+            side = side["make"](key)
+            pipe = relay.Relay(proc.stdout.fileno(), proc.stdin.fileno(), **side)
+            thread = threading.Thread(target=pipe.run, daemon=True)
+            thread.start()
+            yield proc
+        finally:
+            if pipe:
+                pipe.stop()
+                thread.join(5)
+            proc.stdin.close()  # so the other side ends by itself, and tidies up
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait()
+            proc.stdout.close()
+
+
+def lending(source, nodes, line, env):
+    """Run LINE on SOURCE. Its windows open on the display that ENV names here."""
+    import relay
+    real = bytes.fromhex(relay.key_for(env))
+    return channel(find(source, nodes), nodes, "lend", *([line] if line else []), make=lambda key: {"dial": lambda: relay.connect(env["DISPLAY"]), "keys": (bytes.fromhex(key), real)})
 
 
 def is_local(name, nodes):
@@ -296,59 +346,90 @@ def plan(name, nodes, words):
         except SystemExit as exc:
             raise Problem(str(exc).replace("installed there", "installed here")) from None
     out = json.loads(ask(find(name, nodes), nodes, "plan", *words))
-    if not out["xauth"]:
-        raise Problem(f"{name} needs xauth to send its windows: sudo dnf install xauth")
     return out
 
 
 @contextlib.contextmanager
 def desktop_of(name, nodes):
-    """The environment for a window on the desktop of TO. For another node, its X socket is brought here through ssh and
-    looks like a display on this computer. So FROM and TO need no keys for each other: everything goes through here.
-    It arrives as a network display, as with ssh -X, because programs then do not try to share memory or a graphics card.
-    Ref: https://man.openbsd.org/ssh#L"""
+    """The environment for a window on the desktop of TO. That of another node looks like a display on this computer: what
+    listens here passes everything on through ssh. So FROM and TO need no keys for each other."""
     import node_agent
+    import relay
     if is_local(name, nodes):
         env = {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY") if os.environ.get(k)} if os.environ.get("DISPLAY") else node_agent.desktop()
         if not env:
             raise Problem("you are not logged in at the screen of this computer, so no window can open on it")
         yield {k: env[k] for k in ("DISPLAY", "XAUTHORITY") if k in env}
         return
-    node = find(name, nodes)
-    screen = json.loads(ask(node, nodes, "screen"))
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="to-", dir=RUN) as folder:
-        for number in range(100, 200):
-            with socket.socket() as s:
-                try:
-                    s.bind(("127.0.0.1", 6000 + number))
-                    break
-                except OSError:
-                    continue
-        else:
-            raise Problem("too many windows are open on other nodes")
-        key, note = pathlib.Path(folder, "key"), pathlib.Path(folder, "note")
+        file, shown = folder + "/key", []
 
-        def field(b):
-            return struct.pack(">H", len(b)) + b
-        rows = [struct.pack(">H", family) + field(host) + field(str(number).encode()) + field(b"MIT-MAGIC-COOKIE-1") + field(bytes.fromhex(screen["key"]))
-                for family, host in ((256, socket.gethostname().encode()), (0xFFFF, b""))]  # this computer by name, and any
-        with os.fdopen(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
-            f.write(b"".join(rows))
-        argv = ssh(node, nodes, "-N", "-T", "-C", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{6000 + number}:/tmp/.X11-unix/X{screen['number']}", share=False, patience=6)
-        with open(note, "wb") as err:
-            tunnel = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stderr=err, env=quiet_env())
+        def make(key):
+            number, listener = relay.listen()
+            relay.key_file(file, number, key)
+            shown.append(number)
+            return {"listener": listener}
+        with channel(find(name, nodes), nodes, "accept", make=make):
+            env = {"DISPLAY": f"localhost:{shown[0]}", "XAUTHORITY": file}
+            if reason := relay.knock(env):
+                raise Problem(f"the desktop of {name} does not accept windows: {reason}")
+            yield env
+
+
+def check(nodes):
+    """Can a window go from each node to each other one? It greets each desktop from each node and opens nothing there."""
+    import relay
+    names, bad = ["here", *(n["name"] for n in nodes if not is_here(n))], 0
+    called = {n: "this computer" if n == "here" else n for n in names}
+    for to in names:
         try:
-            for _ in range(100):
-                with socket.socket() as s:
-                    if s.connect_ex(("127.0.0.1", 6000 + number)) == 0:
-                        break
-                if tunnel.poll() is not None:
-                    raise Problem(f"{name}: {why(note.read_text(errors='replace'))[1]}")
-                time.sleep(0.1)
-            yield {"DISPLAY": f"localhost:{number}", "XAUTHORITY": str(key)}
-        finally:
-            tunnel.terminate()
-            tunnel.wait()
+            with desktop_of(to, nodes) as env:
+                for source in names:
+                    if source == to:
+                        continue
+                    begun = time.monotonic()
+                    try:
+                        if source == "here":
+                            reason = relay.knock(env)
+                        else:
+                            with lending(source, nodes, "", env) as proc:
+                                reason = proc.said() if proc.wait(timeout=60) else ""
+                    except (Problem, subprocess.TimeoutExpired) as exc:
+                        reason = str(exc)
+                    bad += bool(reason)
+                    print(f"  {'no   ' if reason else 'works'}  {called[source]} -> {called[to]}" + (f": {reason}" if reason else f", {time.monotonic() - begun:.1f} s"), flush=True)
+                if to != "here":
+                    print(f"         {to}: {own_forwarding(find(to, nodes), nodes)}", flush=True)
+        except Problem as exc:  # not reached, or nobody is logged in at its screen
+            bad += 1
+            print(f"  no     to {called[to]}: {exc}", flush=True)
+    return bad
+
+
+def own_forwarding(node, nodes):
+    """Would the ssh server pass windows on by itself? Not needed any more; it only says why it once failed."""
+    number = ask(node, nodes, "screen").strip().lstrip(":")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=RUN) as log:
+        proc = subprocess.Popen(ssh(node, nodes, "-T", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{port}:/tmp/.X11-unix/X{number}", share=False) + ["sleep 4"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=quiet_env())
+        answer = b"-"
+        while proc.poll() is None:
+            with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1) as s:
+                s.settimeout(2)
+                try:
+                    answer = s.recv(1)
+                except TimeoutError:
+                    answer = b"-"  # an open connection: the X server waits for the first words
+                break
+            time.sleep(0.2)
+        proc.wait()
+        log.seek(0)
+        text = " ".join(log.read().decode(errors="replace").split())
+    return "its ssh server would pass windows on by itself too" if answer and "open failed" not in text else f"its ssh server does not pass windows on by itself ({text[-160:] or 'it closed the connection'}), which is not needed"
 
 
 def on_screen(env):
@@ -356,6 +437,20 @@ def on_screen(env):
     if done.returncode:
         raise Problem("the desktop did not accept a window: " + done.stdout.decode(errors="replace").strip()[-200:])
     return json.loads(done.stdout)
+
+
+@contextlib.contextmanager
+def starting(line, env):
+    """The same as lending(), for a program on this computer."""
+    with tempfile.TemporaryFile(dir=RUN) as log:
+        proc = subprocess.Popen(["sh", "-c", line], env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        proc.said = lambda: os.pread(log.fileno(), 4000, max(0, os.fstat(log.fileno()).st_size - 4000)).decode(errors="replace").strip()
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
 
 
 def open_window(source, to, nodes, words, limit=90):
@@ -367,17 +462,11 @@ def open_window(source, to, nodes, words, limit=90):
     if how["note"]:
         print(f"[INFO] {how['note']}", flush=True)
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with desktop_of(to, nodes) as env, tempfile.TemporaryFile(dir=RUN) as log:
+    with desktop_of(to, nodes) as env:
         before = {w["id"] for w in on_screen(env)}
         line = with_window(how["words"])
-        argv = ["sh", "-c", line] if is_local(source, nodes) else ssh(find(source, nodes), nodes, "-Y", "-C", "-o", "ExitOnForwardFailure=yes", share=False, patience=6) + [there(["sh", "-c", line])]
-        proc = subprocess.Popen(argv, env={**quiet_env(), **env}, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-
-        def said():
-            size = log.seek(0, 2)
-            log.seek(max(0, size - 4000))
-            return log.read().decode(errors="replace").strip()
-        try:
+        with starting(line, env) if is_local(source, nodes) else lending(source, nodes, line, env) as proc:
+            said = proc.said
             begun, shown = time.monotonic(), None
             while not shown and proc.poll() is None:
                 if time.monotonic() - begun > limit:
@@ -392,18 +481,13 @@ def open_window(source, to, nodes, words, limit=90):
                 raise Problem(f"{source}: {why(said())[1]}")
             if not shown:
                 text = said()
-                if "X11 forwarding request failed" in text:
-                    text = f"the ssh server on {source} does not allow windows. Set X11Forwarding yes in /etc/ssh/sshd_config there"
-                raise Problem(f"{label} ended with code {code} and opened no window. {' '.join(text.split())[-250:] or ('' if code else 'It may have handed over to a copy that is open already; close that one first')}".rstrip())
+                told = re.search(r"The error was '([^']+)'[^(]*\(Details: ([^)]+)\)", text)  # GTK's advice for programmers after it says nothing to you
+                raise Problem(f"{label} ended with code {code} and opened no window. {f'The X server refused something: {told[1]}, {told[2]}' if told else ' '.join(text.split())[-250:] or ('' if code else 'It may have handed over to a copy that is open already; close that one first')}".rstrip())
             try:
                 on_screen(env)
             except Problem:
                 raise Problem(f"the connection to {place} ended, so the window of {label} closed") from None
             print(f"[INFO] {label} was closed", flush=True)
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait()
     return 0
 
 
@@ -533,6 +617,14 @@ def main(args):
             return main(["run", rest[0], *rest[2:]])
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the key and the connections are tidied up
         return open_window(rest[0], rest[1], nodes, rest[2:])
+    elif op == "check" and not rest:
+        return 1 if check(load()) else 0
+    elif op == "lend" and len(rest) > 1:  # started by "show" inside a 25.3.0 screen, whose display is in the environment
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        with lending(rest[0], load(), with_window(rest[1:]), dict(os.environ)) as proc:
+            code = proc.wait()
+            print(proc.said(), file=sys.stderr)
+        return code
     elif op == "speed" and len(rest) < 2:
         nodes, bad = load(), 0
         for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
@@ -605,7 +697,7 @@ def main(args):
             if how["note"]:
                 print(f"[INFO] {how['note']}", flush=True)
             os.environ.update(SSH_ASKPASS_REQUIRE="never", XLAB_LABEL=f"{os.path.basename(rest[1])} from {node['name']}")
-            os.execv(XLAB, show_here(node, nodes, rest[0], how["words"]))
+            os.execv(XLAB, show_here(node, rest[0], how["words"]))
         elif op == "text":
             os.environ.update(SSH_ASKPASS_REQUIRE="never")
             os.execvp("ssh", ssh(node, nodes, "-tt" if not sys.stdin.isatty() else "-t", "-o", "LogLevel=ERROR") + [there(rest)])

@@ -6,7 +6,9 @@ Operations, chosen by nodes.py:
   menus                  programs and settings, with pictures
   start COMMAND...       on the desktop of the person who is logged in there, which must be you
   plan COMMAND...        how to start it so that its window can open on another node
-  screen                 the display of that desktop and its key, so that a window from another node can open on it
+  screen                 which display that desktop has
+  accept                 let windows from another node open on that desktop: relay.py
+  lend LINE              start a program whose window opens on another node: relay.py. Without LINE it only tries
   view                   show that desktop to the page, and pass its mouse and keyboard on: screen.py
   speed                  how quickly that desktop can be read, packed and sent: screen.py
   listen                 send what its speakers play: screen.py
@@ -16,6 +18,7 @@ Operations, chosen by nodes.py:
   setup URL NODES        put the project there and start its page
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
+import contextlib
 import glob
 import json
 import os
@@ -26,6 +29,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -35,6 +39,7 @@ import messages
 import units
 import network
 import radios
+import relay
 import tasks
 import windows
 
@@ -158,27 +163,7 @@ def plan(words):
                 raise SystemExit(f"{base} needs a terminal, and none that this project knows is installed there")
             words = [*around, *words]
             break
-    return {"words": words, "note": note, "xauth": bool(shutil.which("xauth")), "host": socket.gethostname()}
-
-
-def key_of(file, number):
-    """The key of a display from an Xauthority file. Ref: https://www.x.org/releases/current/doc/man/man3/Xau.3.xhtml"""
-    try:
-        with open(file, "rb") as f:
-            data = f.read()
-    except OSError:
-        return ""
-    found, at = "", 0
-    while at + 2 <= len(data):
-        family, at, parts = int.from_bytes(data[at:at + 2], "big"), at + 2, []
-        for _ in range(4):
-            size = int.from_bytes(data[at:at + 2], "big")
-            parts.append(data[at + 2:at + 2 + size])
-            at += 2 + size
-        address, shown, kind, key = parts
-        if kind == b"MIT-MAGIC-COOKIE-1" and shown in (b"", number.encode()) and (family == 0xFFFF or family == 256 and address == socket.gethostname().encode()):
-            found = key.hex()
-    return found
+    return {"words": words, "note": note, "host": socket.gethostname()}
 
 
 def screen():
@@ -188,10 +173,48 @@ def screen():
     number = re.search(r":(\d+)(\.\d+)?$", env["DISPLAY"])
     if not number or not os.path.exists(f"/tmp/.X11-unix/X{number[1]}"):
         raise SystemExit(f"its display {env['DISPLAY']} has no socket in /tmp/.X11-unix there")
-    key = key_of(env.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority"), number[1])
+    key = relay.key_for(env)
     if not key:  # without one, every user of the computer that you control this from could reach that desktop
         raise SystemExit("its display has no key, so opening windows from other nodes on it would not be safe")
-    return {"number": number[1], "key": key}
+    return {"DISPLAY": ":" + number[1]}, key
+
+
+def accept():
+    """Until the other side is gone, its programs may open windows on this desktop. The real key stays here."""
+    env, key = screen()
+    given = os.urandom(16)
+    relay.say_hello(1, given.hex())
+    relay.Relay(0, 1, dial=lambda: relay.connect(env["DISPLAY"]), keys=(given, bytes.fromhex(key))).run()
+
+
+def lend(line):
+    """Start a program here whose window opens elsewhere. What it prints goes to stderr, because the rest is for the windows."""
+    out = os.dup(1)
+    os.dup2(2, 1)
+    number, listener = relay.listen()
+    with tempfile.TemporaryDirectory(prefix="xlab-") as folder:
+        key = os.urandom(16).hex()
+        relay.key_file(folder + "/key", number, key)
+        env = {**os.environ, "DISPLAY": f"localhost:{number}", "XAUTHORITY": folder + "/key"}
+        relay.say_hello(out, key)
+        pipe = relay.Relay(0, out, listener=listener)
+        child = None
+
+        def carry():
+            pipe.run()
+            if child and child.poll() is None:  # the other side is gone, and with it the window
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+        thread = threading.Thread(target=carry, daemon=True)
+        thread.start()
+        if not line:
+            why = relay.knock(env)
+            print(why, file=sys.stderr)
+            return 1 if why else 0
+        child = subprocess.Popen(["sh", "-c", line], env=env, stdin=subprocess.DEVNULL, stdout=2, stderr=2, start_new_session=True)
+        if not thread.is_alive():
+            os.killpg(child.pid, signal.SIGTERM)
+        return child.wait()
 
 
 def start(words):
@@ -293,7 +316,12 @@ def main(op, rest):
         os.environ["XDG_RUNTIME_DIR"] = env.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         screens.listen()
     elif op == "screen" and not rest:
-        print(json.dumps(screen()))
+        print(screen()[0]["DISPLAY"])
+    elif op == "accept" and not rest:
+        accept()
+    elif op == "lend" and len(rest) < 2:
+        code = lend(rest[0] if rest else "")
+        raise SystemExit(code if code >= 0 else 128 - code)
     elif op == "window" and len(rest) == 2 and rest[0] in windows.ACTIONS:
         env = desktop()
         if not env:

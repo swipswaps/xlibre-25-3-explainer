@@ -61,6 +61,8 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node messages [NAME] [COUNT]     its errors and warnings
   scripts/xlab.sh node task NAME end PID           or force, pause, continue,
                                                    slower, normal
+  scripts/xlab.sh node check                       can a window go from each
+                                                   node to each other one?
   scripts/xlab.sh node speed [NAME]                what limits the live picture
   scripts/xlab.sh node terminal NAME               a shell there; with tmux it
                                                    survives a dropped connection
@@ -68,7 +70,7 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node help                        everything else
 
 An address can be USER@ADDRESS:PORT,via=NAME. "via" goes through another node.
-On the node: sudo dnf install openssh-server xauth
+On the node: sudo dnf install openssh-server
              sudo systemctl enable --now sshd
 "Its server key has changed": if you installed that computer again yourself,
 run  ssh-keygen -R ADDRESS  and set up sign-in again. If not, find out why.

@@ -126,6 +126,7 @@ Everything also works from a terminal:
 | carry copied text in or out | `scripts/xlab.sh copy-in` / `copy-out` |
 | run a program inside a terminal, also over ssh | `scripts/xlab.sh sixel kate` |
 | see what happened, and why something failed | `scripts/xlab.sh log` |
+| know whether a window can go from each node to each other one | `scripts/xlab.sh node check` |
 | test every way to my other computers | `scripts/xlab.sh node ways` |
 | see which step of a network card fails, on any of them | `scripts/xlab.sh node radios` |
 | connect a card again | `scripts/xlab.sh node radio attic connect wlp1s0` |
@@ -201,7 +202,9 @@ In a terminal: `scripts/xlab.sh node messages` for the newest errors and warning
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
 - "Set up sign-in" opens a terminal in which ssh itself asks you. No password passes through the page.
 - An unknown server key is never accepted silently. If the key of a node changes, nothing is sent and the desk says so.
-- A node needs an ssh server and Python 3. To show its windows here it also needs `xauth`. Your list is in `~/.config/xlab/nodes.json`, not in this repository.
+- A node needs an ssh server and Python 3. Your list is in `~/.config/xlab/nodes.json`, not in this repository.
+- **Windows travel inside one ordinary ssh command** (`scripts/relay.py`), not through the forwarding of the ssh server. So `X11Forwarding no`, which `ssh-harden.py` of opencode-deepseek-jev sets, may stay.
+  The key of a desktop never leaves its computer: the other side gets one that is made up for this one window. `scripts/xlab.sh node check` tries every direction and opens nothing.
 - Between two other nodes, everything goes through the computer that you sit at, so they need no keys for each other.
 - A window needs its connection. It closes when the network drops for a minute or a computer in between sleeps, so save first.
 - A window that is open already cannot move to another node, because X11 has no way to do that. Use it in the view "Desktop of …".
@@ -327,6 +330,7 @@ Found in opencode-deepseek-jev by reading its source, not by a failure seen on t
 | --- | --- | --- |
 | `peer-health.py`, `probe` | a node counts as well only if it answers a ping *and* port 21120 (RustDesk) | with RustDesk closed on all others, a healthy mesh is restarted, up to every 10 minutes. The ping alone should decide |
 | `node-net-watchdog.py`, `quiesce_secondary` | it switches `connection.autoconnect` off for the profiles of the second radio, and nothing in that file switches it on again | the reserve may be missing after the next start |
+| `ssh-harden.py` | it sets `X11Forwarding no` | no fault, but windows through `ssh -Y` end. This project no longer needs that |
 | the same, `path_ok` | only the gateway is asked | "healthy" says nothing about the Internet or the mesh |
 | its Nebula settings | no [relay][nebularelay] is set up in the repository | two nodes that cannot reach each other directly have no way through a third that both can reach |
 
@@ -410,7 +414,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 
 | What you see | Why | What to do |
 | --- | --- | --- |
-| **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
+| **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server`, then `sudo systemctl enable --now sshd` |
 | "Reached by another way" | its usual address does not answer, another one does | nothing: it goes back by itself. "Network" says what failed |
 | "this computer is not in that network now" | the address belongs to a network that this computer has no card in | nothing, or join that network with a second card |
 | "this login may not ping" | `net.ipv4.ping_group_range` leaves you out | nothing: ways are still tested, only less often. Fedora allows it to all |
@@ -420,6 +424,8 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | "belongs to …, and … has no such card now" | a USB card has another name in another port | "Let this card use it" |
 | "comes and goes, so it is avoided" | that way failed several times in a short time | nothing: it is used again when it has been steady for a while |
 | "another computer answers there" | an address that the node had belongs to another computer now. Nothing was sent | nothing |
+| "the desktop did not accept a window: cannot open this display" | until 28 December: the ssh server of that node did not pass windows on. Its settings may forbid it, or [SELinux][s-selinux] on newer Fedora releases | update this project: `git pull`, then `scripts/xlab.sh control` |
+| "does not accept windows: …" | the X server of that node refused; its own words follow | `scripts/xlab.sh node check` shows which directions work |
 | **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
 | **key changed** | the node was installed again, or something else answers at its address. Nothing was sent ([ssh_config][s-ssh]) | only if you installed it again: `ssh-keygen -R ADDRESS`, then "Set up sign-in" |
 | "nobody is logged in at that node's screen as you" | a desktop, its windows and its sound exist only after a login at its screen, by the same user | log in there, or open its programs here |
@@ -494,8 +500,9 @@ Step by step, with what each one taught:
 | 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
 | 28 Dec, 15:00 (UTC) | The first costs from real nodes; this README | The audit had measured 1,067 sleeping test processes. The real nodes have about 160, and a look costs two to three times as much there. A test showed what counts: the files that *busy* programs hold open, not the number of processes. And a new installation, with each usual fault caused on purpose, showed three faults: the manual quoted an old message for a taken port, it did not mention port 8000, and the control desk did not follow the page to another port. All three are mended |
 | 28 Dec, after 16:00 (UTC) | Several ways to each node | The nodes repair their own mesh, but the desk knew only the mesh. Its first version had a fault that no unit test showed: the way through another node and the direct one shared one connection, so the desk believed itself back on the direct way and was not. Cutting the real connection between two containers showed it: nothing happened |
-| 28 Dec, evening (UTC) | One view at a time; cards that keep dropping out | The log of the real nodes said that the USB card of ws24 "works". Below it stood that its router had given it no address 203 times in the last hour. Looking only at this moment is not enough, so the last hour counts now. A picture from the real page showed the block about ways three times, and a page so long that nothing stood out |
 | 28 Dec, after 17:00 (UTC) | The network in one picture | The first real test said "6 of 10 ways work" for ws24 and "6 of 11" for Darkhouse. Most of the others were no fault of the nodes: lighthouse was not in those networks. A count that mixes the two misleads, so they are apart now. And knowing that a way fails is not knowing why; the cards, step by step, say it |
+| 28 Dec, after 18:00 (UTC) | One view at a time; cards that keep dropping out | The log of the real nodes said that the USB card of ws24 "works". Below it stood that its router had given it no address 203 times in the last hour. Looking only at this moment is not enough, so the last hour counts now. A picture from the real page showed the block about ways three times, and a page so long that nothing stood out |
+| 28 Dec, after 19:00 (UTC) | Windows between nodes again | The first pictures of the new page showed "cannot open this display" four times in a row: no window could open on another node any more. It had worked the day before, and nothing here had changed it. The way through the ssh server's own forwarding depends on settings and SELinux rules of each node, and the message did not say so. Now the windows travel inside an ordinary command, and `node check` tries every direction |
 
 Five rules came out of the mistakes on the way:
 
@@ -519,6 +526,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Several ways to each node | new on 28 December | between containers with two networks: address cut off, another computer at the address, only another node left, and back. On the real nodes, 28 December 16:46 (UTC): both have 6 ways that work, see below. Link-local IPv6 found no network there |
 | The network in one picture, and connecting a card again | new on 28 December | the picture between containers; what `nmcli` 1.54 prints and how it refuses, with the real NetworkManager; connecting a card again only with a stand-in, because containers have no Wi-Fi. On the real nodes, 28 December 17:43 (UTC): both cards of each node were seen, and 7 of 9 ways to ws24 worked |
 | One view at a time, and cards that keep dropping out | new on 28 December | the page in a browser at three window heights; the count with made-up times and a made-up journal between containers. Not yet on the real nodes |
+| Windows between nodes without the forwarding of ssh | new on 28 December | between three containers in all six directions, with forwarding allowed and with all of it forbidden; about 300 starts of a program. Two of them ended with an error of the X server that did not come again and is not explained; the message names it now. The fault on the real nodes gave the same message as forbidden forwarding here; that this is its cause there is likely, not proven |
 | Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
@@ -568,6 +576,7 @@ So each has at least two reserves that need no other node.
   | 25 Mbit/s, 8 ms each way | 15 to 28 pictures/s, 13 Mbit/s | 25 to 34 pictures/s, 5 to 9 Mbit/s |
 
   What stood still was exact, dot by dot, after 9 s at 6 Mbit/s. The same speed was not yet seen on real nodes: `scripts/xlab.sh node speed` prints yours.
+- A window from another node: 17 to 18 MB/s and 0.4 to 0.5 ms for a question and its answer, with data that cannot be packed. Through the forwarding of ssh it was 19 MB/s and 0.1 to 0.3 ms. So it is a little slower, but it does not depend on the ssh server's settings. Between containers on one computer.
 - The task manager costs little while it is open, and nothing after, unless "Record all the time" is on. Measured on the real nodes on 28 Dec at 15:00 (UTC) by `scripts/xlab.sh node cost`:
 
   | Real node | Processes | One look, every 2 s | Of one processor |
@@ -673,6 +682,7 @@ What this project relies on, in the words of those who made it. Each quote was c
 | a node is not its address | [Reticulum manual][rnsmanual] | "destinations are allowed to move around the network at will" |
 | the same key at another address | [ssh_config manual][s-ssh], OpenSSH | "Specifies an alias that should be used instead of the real host name" |
 | attempts one after another | [RFC 8305][s-eyeballs], Happy Eyeballs, section 5 | "One recommended value for a default delay is 250 milliseconds." |
+| windows do not need the forwarding of ssh | [sshd_config manual][s-penalty], X11Forwarding | "disabling X11 forwarding does not prevent users from forwarding X11 traffic" |
 | a dead path is noticed by missed packets | [RFC 5880][s-bfd], Bidirectional Forwarding Detection, section 6.8.4 | "the number of packets that have to be missed in a row" |
 | a way that comes and goes | [RFC 2439][s-flap], BGP Route Flap Damping, section 4.2 | "the value below which a suppressed route will now be used again" |
 | views, and what stays outside them | [Progressive Disclosure][s-disclose], J. Nielsen, 2006 | "Initially, show users only a few of the most important options." |
@@ -749,6 +759,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [nebula]: https://github.com/slackhq/nebula
 [nebularelay]: https://nebula.defined.net/docs/config/relay/
 [s-bfd]: https://www.rfc-editor.org/rfc/rfc5880#section-6.8.4
+[s-selinux]: https://bugzilla.redhat.com/show_bug.cgi?id=2540774
 [s-flap]: https://www.rfc-editor.org/rfc/rfc2439#section-4.2
 [s-disclose]: https://www.nngroup.com/articles/progressive-disclosure/
 [s-tabs]: https://www.w3.org/WAI/ARIA/apg/patterns/tabs/

@@ -11,6 +11,7 @@
   control.py site cost        the same, after measuring what the task manager costs each node
   control.py site ways        the same, after testing every way to each node; prints no addresses
   control.py site radios      the same, after looking at the network cards of each node, step by step
+  control.py site check       the same, after trying whether a window can go from each node to each other one
   control.py site messages    the same, after showing the newest errors and warnings of each node, word for word
   control.py url         print an address for the page that works once, within 2 minutes
 
@@ -1228,7 +1229,7 @@ def start(public=""):
             if not tell(info, "/code", {"waiting": url.rsplit(".", 1)[1]})["waiting"]:
                 print("[SUCCESS] that page is connected, so its buttons work")
                 return
-        print("[INFO] no page has connected in 40 s. Allow the site to reach this device, or run again: scripts/xlab.sh control" + (" site" if public else ""))
+        print("[INFO] the page has not connected yet. " + ("Choose Allow there. " if public else "") + "Its address works for another 80 s; after that, run again: scripts/xlab.sh control" + (" site" if public else ""))
     else:
         print("no desktop here. The page's address: scripts/xlab.sh control url")
 
@@ -1258,7 +1259,7 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"], ["site", "radios"]):
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"], ["site", "radios"], ["site", "check"]):
         if todo != "site":
             nodes.main([sys.argv[2]])
         start(site())
