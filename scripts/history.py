@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS sample(node TEXT, at INTEGER, program INTEGER, cpu RE
 CREATE TABLE IF NOT EXISTS message(id INTEGER PRIMARY KEY, node TEXT, key TEXT, at REAL, last REAL, times INTEGER, level INTEGER, guess INTEGER, source TEXT, who TEXT, unit TEXT, pid INTEGER, program TEXT, run TEXT, text TEXT, alike TEXT, UNIQUE(node, key));
 CREATE TABLE IF NOT EXISTS link(at INTEGER, node TEXT, name TEXT, run TEXT, other TEXT, oname TEXT, orun TEXT, port INTEGER, up REAL, down REAL, rtt REAL, again INTEGER, n INTEGER, PRIMARY KEY(at, node, run, name, other, orun, oname, port)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS hour(node TEXT, at INTEGER, program INTEGER, cpu REAL, peak REAL, mem INTEGER, PRIMARY KEY(node, at, program)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS way(node TEXT, key TEXT, at INTEGER, sent INTEGER, got INTEGER, ms REAL, used INTEGER, proof INTEGER, PRIMARY KEY(node, key, at)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS card(node TEXT, card TEXT, at INTEGER, step INTEGER, state TEXT, signal INTEGER, again INTEGER, PRIMARY KEY(node, card, at)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_time ON message(last);
 """
 
@@ -159,6 +161,36 @@ class History:
         with contextlib.suppress(sqlite3.Error), self.lock, self.db:
             self.note(*words, **more)
 
+    def ways(self, rows, at=None):
+        """What the pings of a minute said: (node, way, sent, got, ms, used)."""
+        self.many("INSERT OR REPLACE INTO way VALUES (?,?,?,?,?,?,?,NULL)", [(node, key, int(at or time.time()), sent, got, ms, used) for node, key, sent, got, ms, used in rows])
+
+    def proofs(self, node, rows, used):
+        """What real sign-ins said. A way that this computer has no road to says nothing about the node."""
+        self.many("INSERT INTO way VALUES (?,?,?,0,0,?,?,?) ON CONFLICT DO UPDATE SET proof = excluded.proof", [(node, r["key"], r["at"], r.get("ms"), r["key"] == used, r["ok"]) for r in rows if not r.get("away")])
+
+    def cards(self, node, cards, at=None):
+        self.many("INSERT OR REPLACE INTO card VALUES (?,?,?,?,?,?,?)", [(node, c["card"], int(at or time.time()), c["step"], c["state"], c.get("signal"), c.get("again")) for c in cards])
+
+    def many(self, text, rows):
+        with contextlib.suppress(sqlite3.Error), self.lock, self.db:
+            self.db.executemany(text, rows)
+
+    def net(self, names, start, end, parts=90):
+        """For each node, way and card: how much was answered, how fast, and how far a card came, in equal parts of the time.
+        And what happened then: another way was taken, or the Wi-Fi watchdog of the node said something."""
+        step = max(60, (end - start) / parts)
+        marks = ",".join("?" * len(names))
+        out = {n: {"ways": {}, "cards": {}} for n in names}
+        for r in self.ask(f"SELECT node, key, CAST((at - ?) / ? AS INTEGER) AS part, sum(sent) AS sent, sum(got) AS got, avg(CASE WHEN sent > 0 THEN ms END) AS ms, max(used) AS used, min(proof) AS proof FROM way WHERE node IN ({marks}) AND at BETWEEN ? AND ? GROUP BY node, key, part ORDER BY part",
+                          start, step, *names, start, end):
+            out[r["node"]]["ways"].setdefault(r["key"], []).append([r["part"], r["sent"], r["got"], None if r["ms"] is None else round(r["ms"], 1), r["used"], r["proof"]])
+        for r in self.ask(f"SELECT node, card, CAST((at - ?) / ? AS INTEGER) AS part, min(step) AS step, max(step) AS best, avg(signal) AS signal FROM card WHERE node IN ({marks}) AND at BETWEEN ? AND ? GROUP BY node, card, part ORDER BY part",
+                          start, step, *names, start, end):
+            out[r["node"]]["cards"].setdefault(r["card"], []).append([r["part"], r["step"], r["best"], None if r["signal"] is None else round(r["signal"])])
+        said = self.ask(f"SELECT node, last AS at, level, who, text FROM message WHERE node IN ({marks}) AND last BETWEEN ? AND ? AND (who = 'node-net-watchdog' OR source = 'task manager' AND who = 'connections') ORDER BY last DESC LIMIT 200", *names, start, end)
+        return {"start": start, "end": end, "step": step, "nodes": out, "marks": said}
+
     def size(self):
         return sum(p.stat().st_size for p in (self.file, pathlib.Path(f"{self.file}-wal")) if p.exists())
 
@@ -167,7 +199,7 @@ class History:
         if self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0] - self.db.execute("PRAGMA freelist_count").fetchone()[0] * 4096 > LARGEST:
             first = self.db.execute("SELECT min(at) FROM health").fetchone()[0] or until
             until = max(until, first + (now - first) / 4)  # the oldest quarter; freed pages are used again
-        for table, column in (("health", "at"), ("sample", "at"), ("hour", "at"), ("link", "at"), ("message", "last")):
+        for table, column in (("health", "at"), ("sample", "at"), ("hour", "at"), ("link", "at"), ("way", "at"), ("card", "at"), ("message", "last")):
             self.db.execute(f"DELETE FROM {table} WHERE {column} < ?", (until,))
         self.sums(now)
         self.db.execute("DELETE FROM program WHERE id NOT IN (SELECT program FROM sample) AND id NOT IN (SELECT program FROM hour)")
@@ -199,7 +231,7 @@ class History:
     def forget(self):
         with self.lock:
             with self.db:
-                for table in ("health", "sample", "hour", "program", "link", "message"):
+                for table in ("health", "sample", "hour", "program", "link", "way", "card", "message"):
                     self.db.execute(f"DELETE FROM {table}")
                 self.db.execute("DELETE FROM setting WHERE name LIKE 'summed %'")
             self.db.execute("VACUUM")

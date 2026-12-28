@@ -89,6 +89,7 @@ What the page with its control desk offers:
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
 - **Task manager.** What runs on any node or on all of them, with buttons to end, pause or slow it; as a table, in 3D, and over time with every error word for word.
+- **Network.** Every way to every node in time, each network card step by step, and buttons to connect one again. See [below](#the-network-in-one-picture).
 - **Nodes.** Your other computers, behind the same buttons, with their desktops and sound. See [below](#your-other-computers).
 
 To open it from your desktop's menu, use the tool "Put this desk in my menu". On the public site the same buttons copy the
@@ -115,6 +116,9 @@ Everything also works from a terminal:
 | carry copied text in or out | `scripts/xlab.sh copy-in` / `copy-out` |
 | run a program inside a terminal, also over ssh | `scripts/xlab.sh sixel kate` |
 | see what happened, and why something failed | `scripts/xlab.sh log` |
+| test every way to my other computers | `scripts/xlab.sh node ways` |
+| see which step of a network card fails, on any of them | `scripts/xlab.sh node radios` |
+| connect a card again | `scripts/xlab.sh node radio attic connect wlp1s0` |
 | close the windows; programs may ask to save | `scripts/xlab.sh stop` |
 
 Step 1 of the page builds these commands for you, shows what is running, and keeps a picture of every tested program.
@@ -220,10 +224,54 @@ a node when the mesh failed, although the node was still in reach. Now each node
 - **The usual address comes back** after three good tests in a row, one each minute.
 - A change is a message like others, in "History and messages". What is open over the old way, such as a window or a copy, ends with it.
 - If [opencode-deepseek-jev][jev] runs on a node, the desk shows what its Wi-Fi watchdog says, and its events are among the messages.
-- It is quick only once it notices: a connection that goes silent is given up after 20 to 30 s. Between two containers the node was back after 36 s.
+- **It notices early.** While somebody looks, a small ping goes over each direct way every 5 s. Three lost in a row on the way that is used, and all ways are tested at once with real
+  sign-ins. Before, it waited until ssh gave up after 20 to 30 s. The rule, a number of packets that may be missed, is that of [BFD][s-bfd], with which routers notice a dead path.
+- A lost ping alone changes nothing: the way that is used gets twice its usual time to prove itself first.
+- An address in a network that this computer is not in now is shown as such. It says nothing about the node, so it is not counted as a failure.
 
-It changes no network: no radio, route or service, and it needs no administrator. That stays with opencode-deepseek-jev.
+By itself it changes no network: no radio, route or service. That stays with opencode-deepseek-jev.
 Addresses are kept in `~/.config/xlab/ways.json` for a week, on your computer only. `node ways` without a name prints none, so that its output can be published.
+
+#### The network in one picture
+
+"Network" beside "Task manager" shows this computer and every node. It answers three questions in this order:
+
+1. **Does anything need me?** The first lines say it, the worst first: a node that cannot be reached, one without a reserve, a card that fails. If nothing does, it is one green line.
+2. **Since when?** Each way to a node is a row on the same time line, from 15 minutes to 7 days. Green from below is what was answered, red from above what was lost, a blue line below is the way
+   that was used then. Move the pointer over it to read the same moment in all rows. "Time there and back" shows delays instead. What was not measured stays empty.
+3. **What is broken?** Each network card is a row of steps: on, joined, address, router, Internet. The first that fails is marked, with the reason in the words of NetworkManager.
+   Below it is what the journal said about the cards in the last hour, counted and word for word.
+
+**Restoring.** At a Wi-Fi card that fails there are buttons: connect it again, look for networks, or let its saved networks connect by themselves again. Then:
+
+- A card that works is left alone, and so is the one that this connection runs over, because the node would be cut off.
+- Over ssh, NetworkManager wants an administrator for this ([Fedora's policy][s-nmpolicy]). A terminal opens then, in which `sudo` on that node asks you. The page never sees the password.
+- It says "works again" only after the card has an address and its router or the Internet answers.
+- opencode-deepseek-jev repairs by itself. These buttons are for what it leaves open; this project repairs no card on its own, because two that repair the same one would work against each other.
+
+In a terminal: `scripts/xlab.sh node radios` for all, and `scripts/xlab.sh node radio attic connect wlp1s0`.
+
+The names of the states, the rules that find causes in the journal, the reading of `iw` and the way to connect again are taken from `node-net-watchdog.py` of opencode-deepseek-jev, whose owner is the same. Three things are different here:
+
+| | there | here |
+| --- | --- | --- |
+| a card works when | its router answers a ping | its router answers, or NetworkManager has [reached the Internet][s-nmconn] through it. Some routers ignore pings |
+| causes are looked for in | the last 2 minutes of the whole journal, at most 1200 lines, because it looks all the time | the last hour, but only the lines of the kernel, NetworkManager and wpa_supplicant |
+| a reserve that was switched off | stays off | is shown, with a button |
+
+**Does it do its work, and what does it cost?** Measured on 28 December 2026 between containers on two processors, not on the real nodes:
+
+| Question | Before | Now |
+| --- | --- | --- |
+| The used address is cut off. When does the node answer over another way? | 36 s | 12 to 13 s, three tries |
+| Pings to 20 addresses, one round | nothing was measured | 0.5 ms of a processor every 5 s |
+| Looking at the network cards of a node | nothing was seen | 17 ms of a processor a minute, with the real `nmcli` |
+| Lines that a test leaves in the journal of the node | a connection without a sign-in for each address | sign-ins only. sshd also [counts][s-penalty] the others against the computer they come from |
+| History, if all is recorded for 7 days: 12 ways, 9 cards | | 16 MB; a question about 7 days takes 0.15 s |
+| Which node, since when, which step: what it takes to find out | three commands on each node | one click; the first lines say it |
+
+The last row is a count of steps, not a study with people: nobody but its owner has used it. A mistake in its use was found by its own test: the numbers beside a line changed under the pointer,
+the line moved, and the pointer was outside.
 
 #### Two projects, one network: an audit
 
@@ -236,6 +284,7 @@ opencode-deepseek-jev repairs links: it watches radios, starts [Nebula][nebula] 
 | When does a link work? | after a proof from the other end | the gateway answers a ping | after a sign-in |
 | How many ways are known? | one for each destination | mesh, second radio, spare link | was one, now all that the node reports, and through other nodes |
 | When one fails | asks the network for another, at most once in 20 s | restarts, changes the radio; at most 4 actions in 15 minutes | takes the next that works, one search in 20 s |
+| How is that noticed? | a link that is silent for twice its interval, 5 to 360 s | a timer looks at the cards | three pings lost, about 8 s |
 | Without DHCP | link-local IPv6 | no, except on its spare link | link-local IPv6 |
 
 Taken, as ideas and written anew: the first, second, fourth and fifth line from Reticulum's [Transport.py][rnstransport] and [manual][rnsmanual]; from Haven's list of changes, that a second
@@ -334,6 +383,9 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | --- | --- | --- |
 | **no answer** at a node | it is off or asleep, or has no ssh server | on that node: `sudo dnf install openssh-server xauth`, then `sudo systemctl enable --now sshd` |
 | "Reached by another way" | its usual address does not answer, another one does | nothing: it goes back by itself. "Show the ways" says what failed |
+| "this computer is not in that network now" | the address belongs to a network that this computer has no card in | nothing, or join that network with a second card |
+| "this login may not ping" | `net.ipv4.ping_group_range` leaves you out | nothing: ways are still tested, only less often. Fedora allows it to all |
+| "First step that fails: …" at a network card | see the reason beside it | "Connect it again"; if it comes back, the lines of the journal below say what happens |
 | "so there is no reserve" | only one way to it works | see why the others fail in "Show the ways"; often a firewall there, or a second radio that is off |
 | "another computer answers there" | an address that the node had belongs to another computer now. Nothing was sent | nothing |
 | **sign-in needed** | it does not know your ssh key yet, or you do not know its key | press "Set up sign-in" |
@@ -410,6 +462,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 03:00 (UTC) | A test that missed its target | The audit did not ship at first. A new step of the browser test scrolled the page, and the time line it drags over next then lay outside the window, on a computer with slightly taller letters. Nothing was published. The test now brings its target into view first, and was tried with five window heights and letter sizes |
 | 28 Dec, 15:00 (UTC) | The first costs from real nodes; this README | The audit had measured 1,067 sleeping test processes. The real nodes have about 160, and a look costs two to three times as much there. A test showed what counts: the files that *busy* programs hold open, not the number of processes. And a new installation, with each usual fault caused on purpose, showed three faults: the manual quoted an old message for a taken port, it did not mention port 8000, and the control desk did not follow the page to another port. All three are mended |
 | 28 Dec, after 16:00 (UTC) | Several ways to each node | The nodes repair their own mesh, but the desk knew only the mesh. Its first version had a fault that no unit test showed: the way through another node and the direct one shared one connection, so the desk believed itself back on the direct way and was not. Cutting the real connection between two containers showed it: nothing happened |
+| 28 Dec, after 17:00 (UTC) | The network in one picture | The first real test said "6 of 10 ways work" for ws24 and "6 of 11" for Darkhouse. Most of the others were no fault of the nodes: lighthouse was not in those networks. A count that mixes the two misleads, so they are apart now. And knowing that a way fails is not knowing why; the cards, step by step, say it |
 
 Five rules came out of the mistakes on the way:
 
@@ -430,8 +483,18 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Other nodes: programs, windows, desktop, sound, files | in use on three real computers | between three Fedora 43 containers in every direction; its speed on the real ones is measured below |
 | Task manager, connections, history, messages | in use on three real computers | with made-up and real journals; graphics cards only by made-up files of the kernel and by use |
 | What comes again and again, with its service | new on 28 December | with a real systemd in a container; not yet confirmed by use on the real nodes |
-| Several ways to each node | new on 28 December | between containers with two networks: address cut off, another computer at the address, only another node left, and back. Link-local IPv6 only by unit tests; nothing of it yet on the real nodes |
+| Several ways to each node | new on 28 December | between containers with two networks: address cut off, another computer at the address, only another node left, and back. On the real nodes, 28 December 16:46 (UTC): both have 6 ways that work, see below. Link-local IPv6 found no network there |
+| The network in one picture, and connecting a card again | new on 28 December | the picture between containers; what `nmcli` 1.54 prints and how it refuses, with the real NetworkManager; connecting a card again only with a stand-in, because containers have no Wi-Fi. Not yet on the real nodes |
 | Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
+
+How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
+
+| To | Mesh, the usual address | Directly over Wi-Fi | Other tunnels | Through the other node |
+| --- | --- | --- | --- | --- |
+| ws24 | 1.1 s | 0.8 s | 1.3 s, twice | 5.6 s and 5.2 s |
+| Darkhouse | 1.6 s | 1.8 s and 1.6 s | none | 3.5 s, 3.8 s and 4.7 s |
+
+So each has at least two reserves that need no other node.
 
 **Works**
 - Programs run on the real 25.3.0 release, built from its tag, in resizable windows or inside a terminal.
@@ -576,6 +639,9 @@ What this project relies on, in the words of those who made it. Each quote was c
 | a node is not its address | [Reticulum manual][rnsmanual] | "destinations are allowed to move around the network at will" |
 | the same key at another address | [ssh_config manual][s-ssh], OpenSSH | "Specifies an alias that should be used instead of the real host name" |
 | attempts one after another | [RFC 8305][s-eyeballs], Happy Eyeballs, section 5 | "One recommended value for a default delay is 250 milliseconds." |
+| a dead path is noticed by missed packets | [RFC 5880][s-bfd], Bidirectional Forwarding Detection, section 6.8.4 | "the number of packets that have to be missed in a row" |
+| a card without the Internet comes last | [NetworkManager.conf][s-nmconn], connectivity | "get a penalty of +20000 to the route-metric" |
+| connections without a sign-in count against you | [sshd_config manual][s-penalty], PerSourcePenalties | "how long to refuse clients that disconnect without attempting authentication" |
 | terminals that survive | [tmux manual][s-tmux] | "may be detached from a screen and continue running in the background" |
 | Wayland asks the person first | [ScreenCast portal][s-portal] | "presenting a dialog letting the user do the selection" |
 | what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
@@ -642,6 +708,10 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [rnsmanual]: https://reticulum.network/manual/understanding.html
 [nebula]: https://github.com/slackhq/nebula
 [nebularelay]: https://nebula.defined.net/docs/config/relay/
+[s-bfd]: https://www.rfc-editor.org/rfc/rfc5880#section-6.8.4
+[s-nmconn]: https://networkmanager.dev/docs/api/latest/NetworkManager.conf.html
+[s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
+[s-penalty]: https://man.openbsd.org/sshd_config#PerSourcePenalties
 [s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
 [detour]: https://github.com/INotSleep/Detour
 [haven]: https://github.com/GlassHaven/Haven

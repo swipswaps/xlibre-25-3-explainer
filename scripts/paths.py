@@ -14,7 +14,8 @@ The logic follows Reticulum, a network that needs no fixed addresses. No code wa
   * Link-local IPv6 needs no router and no DHCP, like AutoInterface.
 Also: an address stays an addition to the usual one and never replaces it, and a way is used only once it has answered.
 Both are faults that Haven had with Reticulum and describes in its list of changes (issue 588).
-Attempts start 0.25 s apart, as in Happy Eyeballs.
+Attempts start 0.25 s apart, as in Happy Eyeballs. The way that is used now gets twice its usual time before another one
+that works is preferred, so that a false alarm changes nothing.
 
 Nothing here changes the network of any computer, needs root, or is installed on a node.
 Ref: https://reticulum.network/manual/understanding.html
@@ -38,6 +39,7 @@ import network
 import nodes
 
 REST, APART, PATIENCE, KEPT = 20, 0.25, 4, 7 * 86400  # seconds: between searches, between attempts, for one attempt, and until an address is forgotten
+LEAST = 2.5  # seconds that the used way gets at least
 BACK = 3  # so many good tests in a row until the usual address is used again, so that it does not go to and fro
 FILE = nodes.FILE.with_name("ways.json")
 PLAIN = re.compile(r"[0-9a-fA-F:.]+(%[\w.-]{1,15})?")  # an address that a node reported, nothing that ssh could take for more
@@ -115,13 +117,14 @@ def ways(node, every, known=None):
     """All ways worth a try, the best first. The usual address is always the first."""
     mine, known = entry(node), known or entry(node).get("known", [])
     own = own_addresses(time.monotonic() // 15)  # the page asks often
+    local = sorted({o["card"] for o in own if o["address"].startswith("fe80:")})  # other cards have no link-local address to speak from
     taken = {a["address"] for a in own} | {node["address"]}
     out = []
     for a in known:
         if a["address"] in taken:
             continue
         if a["address"].lower().startswith("fe80:"):  # such an address counts only together with the own card to use
-            out += [{"key": f"{a['address']}%{c}", "kind": a["kind"] + ", no router needed", "card": a["card"], "hops": 1, "rank": 2.5} for c in sorted({o["card"] for o in own if o["kind"] != "tunnel"})]
+            out += [{"key": f"{a['address']}%{c}", "kind": a["kind"] + ", no router needed", "card": a["card"], "hops": 1, "rank": 2.5} for c in local]
         else:
             out.append({"key": a["address"], "kind": a["kind"], "card": a["card"], "hops": 1, "rank": ORDER.get(a["kind"], 2)})
     for relay in every:
@@ -167,14 +170,16 @@ def through(jump, every):
     return ["-o", "ProxyCommand=" + line]
 
 
-def knock(address, port, wait=0.0, patience=PATIENCE):
-    """Does an ssh server answer there? Far cheaper than ssh, so it is asked first."""
-    time.sleep(wait)
+def away(address):
+    """Is there no road to it from here at all? The kernel knows without sending anything: this only chooses a route. Such a
+    way is no fault of the node; for example this computer has no card in that Wi-Fi now."""
     try:
-        with socket.create_connection((address, port), timeout=patience) as s:
-            return "" if s.recv(4).startswith(b"SSH") else "what answers there is no ssh server"
+        family, kind, _, _, where = socket.getaddrinfo(address, 9, type=socket.SOCK_DGRAM)[0]
+        with socket.socket(family, kind) as s:
+            s.connect(where)
+        return ""
     except OSError as exc:
-        return exc.strerror or str(exc) or "no answer"
+        return exc.strerror or str(exc)
 
 
 def prove(node, every, way):
@@ -194,47 +199,64 @@ def prove(node, every, way):
     return {"ok": False, "why": text}
 
 
+def attempt(node, every, way, wait):
+    time.sleep(wait)
+    if way["key"] and way["hops"] == 1 and (why := away(way["key"])):
+        return {**way, "ok": False, "why": why, "away": True, "at": int(time.time())}
+    return {**way, **prove(node, every, way["key"]), "at": int(time.time())}
+
+
 def test(node, every, first=False):
-    """Try the ways to this node. FIRST: stop as soon as one works. Gives (all that were tried, the best that works or None)."""
-    port, rows, best = int(node.get("port") or 22), [], None
-    todo = ways(node, every)
-    direct, relayed = [w for w in todo[1:] if w["hops"] == 1], [w for w in todo[1:] if w["hops"] > 1]
+    """Try the ways to this node. FIRST: stop as soon as one works. Gives (all that were tried, the best that works or None).
+    Real sign-ins from the start: a connection that ends without one is a line in the journal of the node, and its sshd
+    counts them against this computer. Ref: https://man.openbsd.org/sshd_config#PerSourcePenalties"""
+    todo, used, rows = ways(node, every), now(node), []
+    grace = max(LEAST, 2 * entry(node).get("tests", {}).get(used, {}).get("ms", 0) / 1000)
+    for group in ([w for w in todo if w["hops"] == 1 or not w["key"]], [w for w in todo if w["hops"] > 1 and w["key"]]):
+        if not group:
+            continue
+        pool, begun = concurrent.futures.ThreadPoolExecutor(min(6, len(group))), time.monotonic()
+        jobs = [pool.submit(attempt, node, every, w, i * APART) for i, w in enumerate(group)]
+        try:
+            if not first:
+                rows += [j.result() for j in jobs]
+                continue
+            mine = next((j for j, w in zip(jobs, group) if w["key"] == used), None)
+            while True:
+                done = [j.result() for j in jobs if j.done()]
+                fine = next((r for r in done if r["ok"]), None)
+                patient = mine and not mine.done() and time.monotonic() - begun < grace
+                if fine and not patient or len(done) == len(jobs):
+                    rows += done
+                    break
+                time.sleep(0.05)
+        finally:
+            pool.shutdown(wait=not first, cancel_futures=True)
+        if first and any(r["ok"] for r in rows):
+            break
+    # When only some were waited for, one that has not answered yet was too slow.
+    if first and used not in {r["key"] for r in rows}:
+        rows.append({"key": used, "ok": False, "why": f"no sign-in within {grace:.1f} s", "at": int(time.time())})
+    return rows, next((r["key"] for w in todo for r in rows if r["key"] == w["key"] and r["ok"]), None)
 
-    def note(way, result):
-        nonlocal best
-        rows.append({**way, **result, "at": int(time.time())})
-        if result["ok"] and best is None:
-            best = way["key"]
-    with concurrent.futures.ThreadPoolExecutor(len(direct) + 1) as pool:
-        usual = pool.submit(prove, node, every, "")  # the others are asked meanwhile, so a dead address costs no extra time
-        answers = pool.map(lambda p: knock(p[1]["key"], port, (p[0] + 1) * APART), enumerate(direct))
-        note(todo[0], usual.result())
-        for way, why in zip(direct, answers):
-            if first and best is not None:
-                break
-            note(way, {"ok": False, "why": why} if why else prove(node, every, way["key"]))
-    if relayed and not (first and best is not None):
-        with concurrent.futures.ThreadPoolExecutor(min(4, len(relayed))) as pool:
-            for way, result in zip(relayed, pool.map(lambda w: prove(node, every, w["key"]), relayed)):
-                note(way, result)
-    return rows, best
 
-
-def recover(node, every, patient=True):
+def recover(node, every, told=None, patient=True):
     """The node does not answer. Find a way that works and use it from now on. Gives a sentence about what changed, or ""."""
     if patient and time.time() - entry(node).get("searched", 0) < REST:
         return ""
     before = now(node)
     with changing(node) as mine:
         mine["searched"] = time.time()
-    return settle(node, *test(node, every, first=True), before)
+    return settle(node, *test(node, every, first=True), before, told)
 
 
-def settle(node, rows, best, before=None):
+def settle(node, rows, best, before=None, told=None):
     """Keep what a test found. If the way that is used now failed and another one works, use that one. Gives a sentence then."""
     with changing(node) as mine:
+        if told:
+            told(rows)
         for r in rows:
-            mine["tests"][r["key"]] = {k: r[k] for k in ("ok", "ms", "why", "at") if k in r}
+            mine["tests"][r["key"]] = {k: r[k] for k in ("ok", "ms", "why", "at", "away") if k in r}
         before = mine["now"] if before is None else before
         failed = next((r for r in rows if r["key"] == before), {"ok": False, "why": "it failed"})
         if best is None or best == before or mine["now"] != before or failed["ok"]:
@@ -243,11 +265,13 @@ def settle(node, rows, best, before=None):
     return said(node, best, f"{'its usual address' if before == '' else 'the way used until now'} does not answer: {failed['why']}")
 
 
-def back(node, every):
+def back(node, every, told=None):
     """While another way is used: is the usual address well again? Only after several good tests in a row is it used again."""
-    result = prove(node, every, "")
+    result = {"key": "", "at": int(time.time()), **prove(node, every, "")}
+    if told:
+        told([result])
     with changing(node) as mine:
-        mine["tests"][""] = {"at": int(time.time()), **result}
+        mine["tests"][""] = {k: v for k, v in result.items() if k != "key"}
         mine["good"] = mine["good"] + 1 if result["ok"] else 0
         if not mine["now"] or mine["good"] < BACK:
             return ""
@@ -283,12 +307,12 @@ def show(node, every, addresses=True):
         pass  # it does not answer; what is known from before is tested
     rows, best = test(node, every)
     settle(node, rows, best)
-    used = now(node)
+    used, far = now(node), sum(bool(r.get("away")) for r in rows)
     fine = sum(r["ok"] for r in rows)
-    print(f"[{'SUCCESS' if fine else 'FAILURE'}] {node['name']}: {fine} of {len(rows)} ways work" + ("" if fine else ". It may be off or asleep"), flush=True)
-    for r in rows:
+    print(f"[{'SUCCESS' if fine else 'FAILURE'}] {node['name']}: {fine} of {len(rows) - far} ways work" + (f"; {far} more {'is' if far == 1 else 'are'} in networks that this computer is not in now" if far else "") + ("" if fine else ". It may be off or asleep"), flush=True)
+    for r in sorted(rows, key=lambda r: bool(r.get("away"))):
         name = f"{r['key'] or node['address']} ({r['kind']}{', ' + r['card'] + ' there' if r['card'] else ''})" if addresses else r["kind"]
-        print(f"  {'works' if r['ok'] else 'no   '}  {name}" + (f", sign-in takes {r['ms']} ms" if r["ok"] else f": {r['why'] if addresses else PLACES.sub('(address)', r['why'])}") + ("  <- used" if r["key"] == used and fine else ""), flush=True)
+        print(f"  {'works' if r['ok'] else 'away ' if r.get('away') else 'no   '}  {name}" + (f", sign-in takes {r['ms']} ms" if r["ok"] else f": {r['why'] if addresses else PLACES.sub('(address)', r['why'])}") + ("  <- used" if r["key"] == used and fine else ""), flush=True)
     return fine > 0
 
 

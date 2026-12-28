@@ -9,7 +9,7 @@ export default function Ways({ node, act }) {
   const dog = node.network?.watchdog;
   const now = Date.now() / 1000;
   const rows = ways?.rows || [];
-  const tried = rows.filter((r) => r.at);
+  const tried = rows.filter((r) => r.at && !r.away); // what this computer has no road to says nothing about the node
   const fine = tried.filter((r) => r.ok).length;
   const used = rows.find((r) => r.key === ways.now);
   const old = dog && now - dog.at > 600;
@@ -25,7 +25,7 @@ export default function Ways({ node, act }) {
       <tbody>{rows.map((r) => <tr key={r.key} className={r.key === ways.now ? 'used' : ''}>
         <td><code>{r.address}</code>{r.key === ways.now && <strong> used now</strong>}</td>
         <td>{r.kind}{r.card && `, ${r.card} there`}</td>
-        <td>{r.at ? <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? `works, ${r.ms} ms` : r.why}</span> : <span className="dim">not tested</span>}</td>
+        <td>{r.at ? <span className={r.ok ? 'ok' : r.away ? 'dim' : 'bad'}>{r.ok ? `works, ${r.ms} ms` : r.away ? 'this computer is not in that network now' : r.why}</span> : <span className="dim">not tested</span>}</td>
         <td>{r.at ? `${L.duration(Math.max(1, now - r.at))} ago` : ''}</td></tr>)}</tbody></table>
       <p className="dim">When the used way fails, the helper takes the next one that proves to be {name}: ssh compares its key, so another computer at the same address is refused. The usual address is used again after three good tests in a row. <button type="button" className="small" disabled={testing} onClick={() => act({ do: 'ways', node: name })}>Test all now</button></p></div>}
     {dog && <p data-testid="desk-dog">Its Wi-Fi watchdog{old ? `, silent for ${L.duration(now - dog.at)},` : ''} says <strong className={dog.overall === 'healthy' ? 'ok' : dog.overall === 'offline' ? 'bad' : 'warn'}>{dog.overall}</strong>

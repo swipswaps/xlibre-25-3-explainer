@@ -79,7 +79,7 @@ def event(line, path):
         said = json.loads(line)
         what, now = str(said["type"]), str(said.get("overall") or (said.get("attempt") or {}).get("after_overall") or "")
         at = float(said.get("ts_ms") or 0) / 1000 or time.time()
-        bad = said.get("ok") is False or "fail" in json.dumps(said.get("attempt") or "")
+        bad = (said.get("attempt") or said).get("ok") is False
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     level = 3 if now == "offline" or what == "recovery" and bad else 5 if now in ("healthy", "") else 4

@@ -10,6 +10,7 @@
   control.py site tasks  the same, after showing the busiest programs of each node
   control.py site cost        the same, after measuring what the task manager costs each node
   control.py site ways        the same, after testing every way to each node; prints no addresses
+  control.py site radios      the same, after looking at the network cards of each node, step by step
   control.py site messages    the same, after showing the newest errors and warnings of each node, word for word
   control.py url         print an address for the page that works once, within 2 minutes
 
@@ -57,6 +58,8 @@ import menu_entry
 import menus
 import nodes
 import paths
+import pulse
+import radios
 import tasks
 import units
 import windows
@@ -81,7 +84,7 @@ class Refused(Exception):
 
 
 def version():
-    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "paths.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "paths.py", "pulse.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
 
 
 def page():
@@ -166,7 +169,60 @@ class Far:
         self.news, self.rows, self.procs, self.next, self.asked = news, {}, {}, {}, -1000.0
         self.list, self.read, self.lists = [], None, {}
         self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
+        self.store, self.mine, self.keep = None, {"cards": [], "why": ""}, lambda: False
+        self.pulse = pulse.Pulse(self.targets, lambda name: paths.now(self.by_name(name)), self.suspect, lambda rows: self.store and self.store.ways(rows))
         threading.Thread(target=self.look, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
+        threading.Thread(target=self.own, daemon=True).start()
+
+    def by_name(self, name):
+        return next((n for n in self.list if n["name"] == name), {"name": name, "address": ""})
+
+    def targets(self):
+        """Every direct way to every other node, and the address that a ping goes to."""
+        return {(n["name"], w["key"]): w["key"] or n["address"] for n in list(self.list) if not n["here"] for w in paths.ways(n, self.list) if w["hops"] == 1}
+
+    def watch(self):
+        while True:
+            if time.monotonic() - self.asked < 60 or self.keep():
+                try:
+                    self.pulse.once()
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                    print(f"the ways could not be measured: {exc!r}", flush=True)
+                    time.sleep(pulse.EVERY)
+                if self.pulse.why:
+                    return
+            else:
+                time.sleep(1)
+
+    def own(self):
+        """The network cards of this computer: when they fail, no node can be reached."""
+        n = 0
+        while True:
+            if time.monotonic() - self.asked < 60 or self.keep():
+                try:
+                    found = radios.look()
+                    if found.get("asleep") or any(c["state"] not in ("healthy", "direct") for c in found["cards"]):
+                        found["causes"] = radios.causes([c["card"] for c in found["cards"]]) if n % 5 == 0 else self.mine.get("causes", [])
+                        n += 1
+                    self.mine = found
+                    if self.store:
+                        self.store.cards("here", found["cards"])
+                    self.news.tell()
+                except (OSError, ValueError, KeyError) as exc:
+                    print(f"the network cards here could not be read: {exc!r}", flush=True)
+                time.sleep(58)
+            time.sleep(2)
+
+    def suspect(self, name):
+        """The used way to this node does not answer pings any more: find out now, not when ssh gives up."""
+        node = next((n for n in self.list if n["name"] == name), None)
+        if not node or name in self.testing or time.time() - paths.entry(node).get("searched", 0) < paths.REST:
+            return
+        self.work(node, lambda: paths.recover(node, self.list, self.found(node)))
+
+    def found(self, node):
+        return lambda rows: self.store and self.store.proofs(node["name"], rows, paths.now(node))
 
     def look(self):
         while True:
@@ -198,20 +254,18 @@ class Far:
     def test(self, node, back=False):
         """A way that was never tried is no reserve, so all are tested now and then. While another way is used, the usual
         address is tested each minute: it is used again after several good answers."""
-        name = node["name"]
-        if name in self.testing:
+        if node["name"] in self.testing:
             return
+        self.tested[node["name"]] = time.monotonic() + (60 if back else 600)
+        self.work(node, lambda: paths.back(node, self.list, self.found(node)) if back else paths.settle(node, *paths.test(node, self.list), told=self.found(node)))
+
+    def work(self, node, todo):
+        name = node["name"]
         self.testing.add(name)
-        self.tested[name] = time.monotonic() + (60 if back else 600)
 
         def work():
             try:
-                news = ""
-                if back:
-                    news = paths.back(node, self.list)
-                else:
-                    news = paths.settle(node, *paths.test(node, self.list))
-                self.changed(node, news)
+                self.changed(node, todo())
             except (nodes.Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
                 print(f"the ways to {name} could not be tested: {exc}", flush=True)
             finally:
@@ -224,7 +278,7 @@ class Far:
         """Another way is used from now on. The quiet connection moves to it at once; what else is open stays until its own ends."""
         if not news:
             return
-        print(news, flush=True)
+        print(time.strftime("%FT%TZ", time.gmtime()), news, flush=True)
         self.tell(node["name"], time.time(), "way", "connections", 0, news, 5 if not paths.now(node) else 4)
         self.next[node["name"]] = self.tested[node["name"]] = 0
         proc = self.procs.get(node["name"])
@@ -256,7 +310,11 @@ class Far:
                             self.tested[name] = 0
                     except (OSError, ValueError, KeyError, TypeError) as exc:  # the node answers; that comes first
                         print(f"the ways to {name} could not be kept in {paths.FILE}: {exc!r}", flush=True)
+                if news.get("radios") and self.store:
+                    self.store.cards(name, news["radios"]["cards"])
                 old = self.rows.get(name, {})
+                if news.get("radios") and "causes" not in news["radios"]:  # looked for only now and then
+                    news["radios"]["causes"] = old.get("radios", {}).get("causes", [])
                 row = {**(old if old.get("state") == "ok" else {}), "state": "ok", "why": "", **news}
                 if row != old:
                     self.rows[name] = row
@@ -273,7 +331,7 @@ class Far:
             if moved:
                 pass
             elif state == "off" or paths.now(node) and state in ("new", "changed", "failed"):
-                if news := paths.recover(node, self.list):
+                if news := paths.recover(node, self.list, self.found(node)):
                     self.changed(node, news)
                     self.moved.discard(name)  # there is nothing left to end
                     wait = 0
@@ -621,7 +679,7 @@ class Control:
         self.jobs, self.eyes = Jobs(self.news), Eyes(self.news)
         self.far = Far(self.news)
         self.feeds = Feeds(self.far)
-        self.far.tell = self.feeds.history.tell
+        self.far.tell, self.far.store, self.far.keep = self.feeds.history.tell, self.feeds.history, lambda: self.feeds.keep
         self.looks, self.opening = {}, threading.Lock()
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
@@ -660,7 +718,7 @@ class Control:
         if since:
             self.news.wait(since, 25)
         now = self.news.now()  # read first: a change during the next line is then sent again, not lost
-        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown(), "recording": self.feeds.keep}
+        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown(), "recording": self.feeds.keep, "radios": self.far.mine}
 
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
@@ -692,6 +750,12 @@ class Control:
             return store.repeats(names, start, end, {n["address"]: "here" if n["here"] else n["name"] for n in self.far.list})
         if ask == "recent":
             return {n: store.recent(n) for n in names}
+        if ask == "net":
+            out = store.net([*names, "here"], start, end)
+            for n in self.far.list:
+                if n["name"] in out["nodes"] and (view := paths.view(n, self.far.list)):
+                    out["nodes"][n["name"]]["now"] = {**view, "rows": [{**r, **self.far.pulse.shown(n["name"], r["key"])} for r in view["rows"]]}
+            return {**out, "why": self.far.pulse.why}
         if ask == "messages":
             return store.messages(names, start, end, int(number("level", 4)), words.get("find", "")[:200], words.get("program", ""), words.get("run", ""), words.get("group") != "no", int(min(500, number("most", 100))))
         raise Refused("unknown request")
@@ -750,6 +814,19 @@ class Control:
                     print(f"task manager: {what} {unit} on {name}: {told}"[:600], flush=True)
                     self.feeds.history.tell(name, time.time(), "you", unit, 0, f"you chose {what}: {told}", level=level)
             return told
+        if act == "radio":
+            name = str(want.get("node", "")) or "here"
+            told, level = "", 5
+            try:
+                told = self.radio(name if name == "here" else self.far.node(name)["name"], want)
+            except (Refused, nodes.Problem, ValueError) as exc:
+                told, level = str(exc), 4
+                raise Refused(told) from None
+            finally:
+                text = told if isinstance(told, str) else told["said"]
+                print(f"network: {want.get('action')} {want.get('card')} on {name}: {text}"[:600], flush=True)
+                self.feeds.history.tell(name, time.time(), "you", "connections", 0, f"you chose “{radios.WHAT.get(want.get('action'), 'something unknown')}” for {str(want.get('card'))[:20]}: {text}", level=level)
+            return told
         if act == "addnode":
             return nodes.add([str(want.get("spec", ""))])
         if act == "input":  # mouse and keyboard for a desktop that this page shows
@@ -796,6 +873,19 @@ class Control:
         if act == "screen" and want.get("action") in ("front", "back", "next"):
             return self.screen(want["action"], str(want.get("screen", "")))
         raise Refused("unknown request")
+
+    def radio(self, name, want):
+        """Connect a card again. Where an administrator has to allow it, a terminal opens in which sudo asks you."""
+        action, card = str(want.get("action", "")), str(want.get("card", ""))
+        if action not in radios.WHAT or not radios.CARD.fullmatch(card):
+            raise Refused("unknown action")
+        try:
+            return {"said": nodes.cards(self.far.list, name, "act", action, card).strip()}
+        except nodes.Problem as exc:
+            if "NEEDS-ADMIN" not in str(exc):
+                raise
+        self.jobs.start(f"{radios.WHAT[action].replace('it', card)} on {name if name != 'here' else 'this computer'}", [XLAB, "_terminal", XLAB, "node", "radio", name, action, card])
+        return {"said": "An administrator has to allow this. A terminal has opened, in which sudo asks for your password."}
 
     def there(self, act, name, want, size):
         """The same buttons for another node. All but the windows go through the command line, so you can do it too."""
@@ -999,7 +1089,7 @@ def handler(control, key, port, origins):
             except (Refused, nodes.Problem, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.reply(400, {"error": str(exc)})
                 return
-            self.reply(200, {"ok": True, **({"said": said} if want.get("do") in ("task", "unit") else {})})
+            self.reply(200, {"ok": True, **({"said": said} if want.get("do") in ("task", "unit", "radio") else {})})
 
         def log_message(self, *args):  # the page asks every few seconds; what it starts is logged in Jobs
             pass
@@ -1158,7 +1248,7 @@ if __name__ == "__main__":
         serve()
     elif todo == "start":
         start()
-    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"]):
+    elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"], ["site", "radios"]):
         if todo != "site":
             nodes.main([sys.argv[2]])
         start(site())

@@ -192,7 +192,7 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/do') {
       const want = r.request().postDataJSON();
       asked.push(want);
-      await answer({ ok: true, said: want.what === 'look' ? [{ scope: 'user', name: 'watch.service', goal: 'watch.timer', about: 'Watcher', state: 'inactive (dead)', result: 'exit-code', restarts: 0, enabled: 'enabled', file: '/x/watch.service', runs: '/x/watch', commands: {}, text: 'TriggeredBy: <watch.timer>' }] : 'done' });
+      await answer({ ok: true, said: want.what === 'look' ? [{ scope: 'user', name: 'watch.service', goal: 'watch.timer', about: 'Watcher', state: 'inactive (dead)', result: 'exit-code', restarts: 0, enabled: 'enabled', file: '/x/watch.service', runs: '/x/watch', commands: {}, text: 'TriggeredBy: <watch.timer>' }] : want.do === 'radio' ? { said: 'wlp2s0 works again: spare' } : 'done' });
       return;
     }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
@@ -210,6 +210,10 @@ test('local: the control desk asks its helper, and copies commands without one',
       const end = Number(url.searchParams.get('end')) || Date.now() / 1000;
       asks.push(Object.fromEntries(url.searchParams));
       await answer({
+        net: { start: end - 900, end, step: 60, why: '', marks: [{ node: 'attic', at: end - 300, level: 4, who: 'connections', text: 'attic is now reached by 198.51.100.2, because <b>x</b>' }],
+          nodes: { here: { ways: {}, cards: {} }, attic: { cards: {}, now: { now: '198.51.100.2', since: end - 300, rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: end - 60 },
+            { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 210, why: '', at: end - 60, ping: 12, loss: 20 }, { key: '203.0.113.9', address: '203.0.113.9', kind: 'Wi-Fi', card: 'wlp2s0', hops: 1, ok: false, away: true, why: 'Network is unreachable', at: end - 60 }] },
+          ways: { '': [[8, 12, 12, 9, 1, null], [9, 12, 6, 10, 1, null], [10, 12, 0, null, 0, 0], [11, 12, 0, null, 0, null]], '198.51.100.2': [[9, 12, 12, 11, 0, null], [10, 12, 12, 12, 1, 1]] } } } },
         repeats: { start: end - 3600, end, more: false, rows: [{ node: 'attic', who: 'watch', unit: 'watch.service', level: 3, n: 1200, kinds: 1, parts: [0, 3, 9], from: ['here'], callers: [], said: [{ n: 1200, at: end - 3600, last: end, level: 3, guess: 6, who: 'watch', text: 'Error: <i>locked</i>' }] }] },
         recent: { attic: [{ run: '7:70', bad: 4, odd: 0 }], here: [] },
         messages: { rows: [said], more: false },
@@ -228,6 +232,8 @@ test('local: the control desk asks its helper, and copies commands without one',
       nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }],
         ways: { now: '198.51.100.2', since: Date.now() / 1000 - 300, rows: [{ key: '', address: '192.0.2.2', kind: 'the usual address', card: '', hops: 1, ok: false, why: '<b>no answer</b>', at: Date.now() / 1000 - 60 },
           { key: '198.51.100.2', address: '198.51.100.2', kind: 'Wi-Fi', card: 'wlp1s0', hops: 1, ok: true, ms: 210, why: '', at: Date.now() / 1000 - 60 }] },
+        radios: { why: '', asleep: [{ uuid: '1', network: 'spare', card: 'wlp2s0' }], causes: [{ card: 'wlp2s0', what: 'the network was not found', times: 3, at: 1, line: 'wlp2s0: <i>ssid-not-found</i>' }],
+          cards: [{ card: 'wlp1s0', kind: 'Wi-Fi', usb: false, network: 'home', step: 5, state: 'healthy', why: '', order: 1, signal: -58, again: 11, router: 2.3 }, { card: 'wlp2s0', kind: 'Wi-Fi', usb: true, network: '', step: 1, state: 'down', why: 'connecting failed: The Wi-Fi network could not be found', order: 0 }] },
         network: { watchdog: { overall: 'degraded', card: 'wlp1s0', why: ['no <i>lease</i>'], radios: { wlp1s0: 'healthy' }, at: Date.now() / 1000 } } },
         { name: 'shed', address: '192.0.2.3', state: 'key', why: 'it does not know a key of yours yet. Set up sign-in' }] });
   });
@@ -274,6 +280,36 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => asked.at(-1)).toEqual({ do: 'ways', node: 'attic' });
   asked.pop();
   await ways.getByRole('button', { name: 'Hide the ways' }).click();
+  // The network in one picture: the verdict first, then every way in time, then the first step of a card that fails.
+  await nodes.getByRole('button', { name: 'Network' }).click();
+  const net = page.getByTestId('desk-network');
+  const verdict = net.getByTestId('net-verdict').getByRole('listitem');
+  await expect(verdict).toHaveCount(5);
+  await expect(verdict.first()).toContainText('shed cannot be reached'); // the worst first
+  await expect(net.getByTestId('net-verdict')).toContainText('20 % of the pings to attic were lost');
+  await expect(net.getByTestId('net-verdict')).toContainText('so there is no reserve');
+  const attic = net.getByTestId('net-node').filter({ hasText: 'the usual address' });
+  await expect(attic).toContainText('38 % answered, 9.5 ms, longest gap 2 minutes; 1 of 1 sign-ins failed');
+  await expect(attic).toContainText('1 more of its addresses is in networks that this computer is not in now');
+  const lane = attic.getByRole('img').first();
+  expect(await lane.locator('rect[fill="#dc3c3d"]').evaluateAll((all) => all.map((r) => Number(r.getAttribute('height'))))).toEqual([13, 26, 26]); // half lost, then all
+  await lane.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  const strip = (await lane.boundingBox())!;
+  await page.mouse.move(strip.x + (strip.width * 9.5) / 15, strip.y + strip.height / 2); // the same moment in all rows
+  await expect(attic).toContainText('6 of 12 answered, 10 ms');
+  await expect(attic).toContainText('12 of 12 answered, 11 ms');
+  await page.mouse.move(0, 0);
+  await expect(net.getByTestId('net-marks')).toContainText('is now reached by 198.51.100.2, because <b>x</b>');
+  const spare = net.getByTestId('net-card').filter({ hasText: 'wlp2s0' });
+  await expect(spare.getByRole('listitem')).toHaveText([/✔ On/, /✖ Joined/, /· Address/, /· Router/, /· Internet/]);
+  await spare.getByRole('button', { name: 'Connect it again' }).click();
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'radio', node: 'attic', action: 'connect', card: 'wlp2s0' });
+  await expect(net.getByRole('status')).toHaveText('wlp2s0 works again: spare');
+  await spare.getByRole('button', { name: 'Let it connect by itself' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'radio', node: 'attic', action: 'auto', card: 'wlp2s0' });
+  asked.splice(-2);
+  await nodes.getByRole('button', { name: 'Network' }).click();
   // Its desktop: nothing is sent there before you say so. Then mouse, keys and a modifier.
   await page.getByRole('button', { name: 'See its desktop' }).click();
   const view = page.getByTestId('desk-screen');

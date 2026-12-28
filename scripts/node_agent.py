@@ -34,6 +34,7 @@ import screen as screens
 import messages
 import units
 import network
+import radios
 import tasks
 import windows
 
@@ -101,6 +102,18 @@ def watch():
         os.setpgid(0, 0)
     threading.Thread(target=ended, daemon=True).start()
     child, display = None, None
+
+    def cards():
+        """Each minute. A ping may take seconds, so it does not hold up the rest. Causes are only looked for when something is wrong."""
+        n = 0
+        while True:
+            found = radios.look()
+            if n % 5 == 0 and (found.get("asleep") or any(c["state"] not in ("healthy", "direct") for c in found["cards"])):
+                found["causes"] = radios.causes([c["card"] for c in found["cards"]])
+            tell(radios=found)
+            n += 1
+            time.sleep(60)
+    threading.Thread(target=cards, daemon=True).start()
     while True:
         env = desktop()
         now = env and env["DISPLAY"]
@@ -256,6 +269,8 @@ def main(op, rest):
         windows.Desk().watch("")
     elif op == "network":
         print(json.dumps(network.report()))
+    elif op == "radios" and rest:
+        radios.main(rest)
     elif op == "menus":
         print(json.dumps(menus.plain(menus.read())))
     elif op == "start" and rest:

@@ -19,6 +19,8 @@
   node messages [NAME [COUNT]]                its newest errors and warnings, word for word
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
   node ways [NAME]                            test every way to it. When its usual address fails, another is used by itself
+  node radios [NAME]                          its network cards, step by step, and the first step that fails
+  node radio NAME connect|search|auto CARD    connect a card again, look for networks, or let saved networks connect by themselves
   node setup NAME                             put this project there too, so that you can manage all nodes from it
 
 Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on
@@ -49,7 +51,7 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "messages", "links", "tasks", "units", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "messages", "links", "tasks", "units", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -479,6 +481,37 @@ def speed(node, nodes):
           + ". If everything moves, at most " + " or ".join(f"{most:.0f} pictures/s as {name.split(' (')[0]}" for name, _, most in packs), flush=True)
 
 
+def cards(nodes, name, *words):
+    """radios.py on that node, or here."""
+    if not is_local(name, nodes):
+        return ask(find(name, nodes), nodes, "radios", *words, seconds=60)
+    done = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); import radios; radios.main(sys.argv[1:])", str(HERE), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+    if done.returncode:
+        raise Problem(done.stderr.strip()[-300:])
+    return done.stdout
+
+
+def radio(nodes, name, action, card):
+    """First with your own rights. If an administrator has to allow it, sudo asks you in this terminal; nothing is stored.
+    Over ssh that is the rule: NetworkManager lets only who sits at the computer change its connections without asking."""
+    try:
+        print("[SUCCESS] " + cards(nodes, name, "act", action, card).strip())
+        return
+    except Problem as problem:
+        if "NEEDS-ADMIN" not in str(problem):
+            raise
+    if not sys.stdin.isatty():
+        raise Problem(f"an administrator has to allow this. In a terminal: scripts/xlab.sh node radio {name} {action} {card}")
+    todo = json.loads(cards(nodes, name, "plan", action, card))
+    for argv in todo:
+        words = ["sudo", *argv]
+        print(f"On {'this computer' if is_local(name, nodes) else name}: {shlex.join(words)}", flush=True)
+        code = subprocess.call(words if is_local(name, nodes) else ssh(find(name, nodes), nodes, "-t", "-o", "LogLevel=ERROR") + [there(words)])
+        if code:
+            raise Problem(f"that ended with code {code}")
+    print("[SUCCESS] " + cards(nodes, name, "outcome", action, card, str(len(todo))).strip())
+
+
 def main(args):
     op, rest = args[0] if args else "", args[1:]
     if op in ("", "list") and not rest:
@@ -513,11 +546,16 @@ def main(args):
         nodes = load()
         fine = [paths.show(n, nodes, addresses=bool(rest)) for n in ([find(rest[0], nodes)] if rest else nodes) if not is_here(n)]
         return 0 if all(fine) else 1
-    elif op in ("tasks", "messages", "cost") and not rest:
+    elif op == "radio" and len(rest) == 3:
+        radio(load(), *rest)
+    elif op == "radios" and len(rest) == 1:
+        nodes = load()
+        print(cards(nodes, rest[0], "show").rstrip())
+    elif op in ("tasks", "messages", "cost", "radios") and not rest:
         for name in ["here", *(n["name"] for n in load() if not is_here(n))]:
             print("== " + ("this computer" if name == "here" else name), flush=True)
             try:
-                main([op, name, *(["6"] if op != "cost" else [])])
+                main([op, name, *(["6"] if op in ("tasks", "messages") else [])])
             except Problem as problem:
                 print(f"[FAILURE] {problem}", flush=True)
     elif op == "cost" and len(rest) == 1 or op == "tasks" and len(rest) < 3 or op == "task" and len(rest) > 2:

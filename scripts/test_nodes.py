@@ -285,7 +285,7 @@ def way_tests(nodes, work):
     every = [{"name": "gate", "address": "192.0.2.1"}, {"name": "far", "address": "192.0.2.7", "port": "2222", "user": "me"}]
     far = every[1]
     nodes.save(every)
-    paths.own_addresses = lambda _: [{"address": "198.51.100.1", "card": "wlan9", "kind": "Wi-Fi"}]
+    paths.own_addresses = lambda _: [{"address": "198.51.100.1", "card": "wlan8", "kind": "Wi-Fi"}, {"address": "fe80::1", "card": "wlan9", "kind": "Wi-Fi"}]
     same("it reports a new address", paths.learn(far, found), True)
     same("and no new one", paths.learn(far, found), False)
     keys = [w["key"] for w in paths.ways(far, every)]
@@ -301,13 +301,15 @@ def way_tests(nodes, work):
     sockets = {way: next(w for w in nodes.ssh(far, every, way=way) if w.startswith("ControlPath=")) for way in ("192.0.2.7 via gate", "")}
     same("a way through a node has a connection of its own", (len(set(sockets.values())), sockets[""].endswith("%C")), (2, True))
     alive, real = {"198.51.100.7 via gate"}, paths.prove
-    paths.knock = lambda address, *_: "" if address in alive | {"fe80::7%wlan9"} else "No route to host"
+    paths.away, paths.LEAST = lambda address: "" if address in alive | {"198.51.100.7"} else "Network is unreachable", 0.1
     paths.prove = lambda node, every, way: {"ok": way in alive, "ms": 9, "why": "" if way in alive else "refused"}
     same("the last resort", "now reached by 198.51.100.7 via gate" in paths.recover(far, every), True)
     alive.add("198.51.100.7")
     same("not more than one search in 20 s", (paths.recover(far, every), paths.now(far)), ("", "198.51.100.7 via gate"))
     same("fewer hops first", ("now reached by 198.51.100.7 (Wi-Fi" in paths.recover(far, every, patient=False), paths.now(far)), (True, "198.51.100.7"))
     same("ssh takes it by itself", "HostName=198.51.100.7" in nodes.ssh(far, every), True)
+    same("a card that is not in that network says nothing about the node", next(r for r in paths.test(far, every)[0] if r["key"].startswith("fe80")).get("away"), True)
+    same("a false alarm changes nothing", (paths.recover(far, every, patient=False), paths.now(far)), ("", "198.51.100.7"))
     same("the usual address is not well yet", paths.back(far, every), "")
     alive.add("")
     same("twice is not enough", [bool(paths.back(far, every)) for _ in range(2)], [False, False])
@@ -325,6 +327,100 @@ def way_tests(nodes, work):
     (work / "fails").write_text("REMOTE HOST IDENTIFICATION HAS CHANGED\nHost key verification failed.\n")
     same("somebody else has the address", "another computer answers there" in paths.prove(far, every, "198.51.100.7")["why"], True)
     (work / "fails").unlink()
+
+
+def radio_tests(nodes, work):
+    """Network cards from words as nmcli 1.54 and iw say them, and pings from a clock and answers that are made up."""
+    import pulse
+    import radios
+    text = "\n\n".join("\n".join(f"{k}:{v}" for k, v in {"GENERAL.DEVICE": name, "GENERAL.TYPE": "wifi", "GENERAL.STATE": state, "GENERAL.REASON": why, "GENERAL.IP4-CONNECTIVITY": net, "GENERAL.CONNECTION": "a\\:b", "IP4.ADDRESS[1]": address, "IP4.GATEWAY": router}.items())
+                       for name, state, why, net, address, router in (("w0", "100 (connected)", "0 (No reason given)", "4 (full)", "192.0.2.5/24", "192.0.2.1"), ("w1", "120 (connection failed)", "53 (The Wi-Fi network could not be found)", "0 (unknown)", "", "")))
+    one, two = radios.devices(text)
+    same("a block for each card", (one["GENERAL.DEVICE"], one["GENERAL.CONNECTION"], one["IP4.ADDRESS"], two["GENERAL.STATE"]), ("w0", "a:b", "192.0.2.5/24", "120 (connection failed)"))
+    same("the reason in the words of NetworkManager", radios.judge(two), (1, "down", "connecting failed: The Wi-Fi network could not be found"))
+
+    def state(answers, **more):
+        return radios.judge({**one, **{k.replace("_", "."): v for k, v in more.items()}}, answers=answers)[:2]
+    net = "GENERAL.IP4-CONNECTIVITY"
+    same("all steps", state(True), (5, "healthy"))
+    same("a router that ignores pings is no fault", state(False), (5, "healthy"))
+    same("no router", radios.judge({**one, net: "1 (none)"}, answers=False)[:2], (3, "attached_no_path"))
+    same("no Internet", radios.judge({**one, net: "3 (limited)"}, answers=True)[:2], (4, "no_internet"))
+    same("a page to sign in", radios.judge({**one, net: "2 (portal)"}, answers=True)[:2], (4, "portal"))
+    same("not tested is no fault", radios.judge({**one, net: "0 (unknown)"}, answers=True)[:2], (4, "healthy"))
+    same("no address", radios.judge({**one, "IP4.ADDRESS": ""})[:2], (2, "attached_no_ip"))
+    same("a direct link needs no router", radios.judge({**one, "IP4.GATEWAY": ""}, direct=True)[:2], (3, "direct"))
+    same("a line of nmcli", radios.fields("a\\:b:c"), ["a:b", "c"])
+    same("the air", radios.station("Station aa (on w0)\n\ttx packets:\t900\n\ttx retries:\t100\n\tsignal:  \t-71 [-72, -73] dBm\n\tsignal avg:\t-70 dBm"), {"signal": -71, "again": 10})
+    lines = "1700000000.5 h kernel: w1: deauthenticating from aa by local choice\n1700000001.5 h NetworkManager[1]: <info> device (w1): state change: config -> failed (reason 'ssid-not-found')\n1700000002.5 h NetworkManager[1]: device (w10): Activation: failed for connection 'x'\n1700000003.5 h kernel: usb 1-2: reset high-speed USB device"
+    found = radios.causes(["w0", "w1"], lines)
+    same("causes, never from a card with a similar name", sorted((r["card"], r["what"]) for r in found), [("", "connecting failed"), ("", "the USB card was reset or came anew"), ("w1", "it was disconnected"), ("w1", "the network was not found")])
+    cards = [{"card": "w0", "address": "192.0.2.5", "order": 1, "network": "one"}, {"card": "w1", "address": "", "order": 0, "network": ""}]
+    old = os.environ.pop("SSH_CONNECTION", None)
+    same("at its own keyboard nothing is cut", radios.carries("w0", cards), False)
+    os.environ["SSH_CONNECTION"] = "192.0.2.9 5 192.0.2.5 22"
+    same("never the card that this runs over", [radios.carries(c, cards) for c in ("w0", "w1")], [True, False])
+    os.environ["SSH_CONNECTION"] = "10.0.0.9 5 10.0.0.5 22"
+    same("nor the one below the mesh", [radios.carries(c, cards) for c in ("w0", "w1")], [True, False])
+    os.environ.pop("SSH_CONNECTION")
+    if old:
+        os.environ["SSH_CONNECTION"] = old
+    same("connect again", radios.commands("connect", "w0", cards), [["nmcli", "--wait", "20", "connection", "up", "id", "one", "ifname", "w0"]])
+    same("connect at all", radios.commands("connect", "w1", cards)[0][3:], ["device", "connect", "w1"])
+    same("only its own networks, or those of no card", [c[4] for c in radios.commands("auto", "w1", cards, [{"uuid": "1", "card": "w1"}, {"uuid": "2", "card": "w0"}, {"uuid": "3", "card": ""}])], ["1", "3"])
+    real, radios.look = radios.look, lambda why=False: {"why": "", "cards": [{**cards[0], "state": "healthy", "why": ""}, {**cards[1], "state": "down", "why": "it has joined no network"}]}
+
+    def said(*words):
+        try:
+            return radios.prepare(*words)
+        except SystemExit as exc:
+            return str(exc)
+    same("what works is left alone", "left alone" in said("connect", "w0"), True)
+    same("no such card", "no card w9" in said("connect", "w9"), True)
+    same("nothing that is no card", [said("connect", "a;b"), said("nuke", "w0")], ["unknown action"] * 2)
+    radios.look = real
+
+    alive, told, rows, sent = {"a", "b"}, [], [], []
+
+    class Quiet(pulse.Pulse):  # without a network: who is alive answers after 5 ms
+        def once(self):
+            for key in self.targets():
+                way = self.ways.setdefault(key, pulse.Way())
+                way.sent += 1
+                sent.append(key)
+                if self.targets()[key] in alive:
+                    way.got, way.lost, way.ever = way.got + 1, 0, True
+                    way.times.append(5.0)
+                    way.recent.append(5.0)
+                else:
+                    way.lost += 1
+                    way.recent.append(None)
+    beat = Quiet(lambda: {("n", ""): "a", ("n", "x"): "b", ("n", "y"): "c"}, lambda node: "", told.append, rows.append)
+    beat.once()
+    same("no hurry while all is well", beat.pause(), pulse.EVERY)
+    alive.discard("a")
+    beat.once()
+    same("quick when the used way is silent", beat.pause(), 1.0)
+    same("what never answered proves nothing", beat.shown("n", "y"), {})
+    same("lost and time", beat.shown("n", ""), {"ping": 5.0, "loss": 50})
+    beat.write()
+    same("one row for each way that ever answered", sorted(rows[0]), [("n", "", 2, 1, 5.0, True), ("n", "x", 2, 2, 5.0, False)])
+    import socket
+    data = pulse.packet(socket.AF_INET, 7)
+    same("a packet with a right checksum", (data[0], data[7], pulse.checksum(data)), (8, 7, 0))
+
+    import history
+    store = history.History(work / "net.db")
+    store.ways([("n", "", 60, 45, 12.0, True)], 1000)
+    store.proofs("n", [{"key": "", "ok": False, "at": 1000}, {"key": "z", "ok": False, "at": 1000, "away": True}], "")
+    store.cards("n", [{"card": "w0", "step": 3, "state": "attached_no_path", "signal": -70}], 1000)
+    store.tell("n", 1000.0, "way", "connections", 0, "n is now reached by x", 4)
+    past = store.net(["n"], 900, 1800)
+    same("the past of a way", past["nodes"]["n"]["ways"], {"": [[1, 60, 45, 12.0, 1, 0]]})
+    same("and of a card", past["nodes"]["n"]["cards"], {"w0": [[1, 3, 3, -70]]})
+    same("and what happened", [m["text"] for m in past["marks"]], ["n is now reached by x"])
+    store.forget()
+    same("it can be forgotten", store.net(["n"], 900, 1800)["nodes"]["n"]["ways"], {})
 
 
 def main(folder):
@@ -478,6 +574,7 @@ def main(folder):
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)
     (work / "fails").unlink()
     way_tests(nodes, work)
+    radio_tests(nodes, work)
     print("fine" if not BAD else "; ".join(BAD))
 
 

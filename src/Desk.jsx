@@ -5,6 +5,7 @@ import Screen from './Screen.jsx';
 import Sound from './Sound.jsx';
 import Tasks from './Tasks.jsx';
 import Ways from './Ways.jsx';
+import Network from './Network.jsx';
 
 // The control desk at the top of the page: one box to find or run anything, pinned items with number keys, and
 // the open screens with their windows.
@@ -62,6 +63,7 @@ export default function Desk({ probe }) {
   const [seen, setSeen] = useState(''); // the node whose desktop is shown
   const [heard, setHeard] = useState(''); // the node whose sound is played
   const [tasks, setTasks] = useState(false); // the task manager is open
+  const [net, setNet] = useState(false); // the picture of the network is open
   const [soundSaid, setSoundSaid] = useState('');
   const [files, setFiles] = useState(null); // the form that copies
   const [draft, setDraft] = useState({ name: '', address: '' });
@@ -219,7 +221,9 @@ export default function Desk({ probe }) {
         {(nodes.length ? nodes : [{ name: 'This computer', state: 'here' }]).map((n) => <button key={n.name} type="button" aria-pressed={n.state === 'here' ? !node : n.name === node} title={n.why || n.address} onClick={() => pickNode(n)}>
           <span className={`dot ${L.NODE[n.state]?.[0] || 'bad'}`} aria-hidden="true" />{n.name}<small>{n.state === 'ok' ? `load ${n.health?.load ?? '…'}` : L.NODE[n.state]?.[1] || n.state}</small></button>)}
         <button type="button" className="small" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a node</button>
-        <button type="button" className={tasks ? 'small' : 'small primary'} aria-expanded={tasks} title="See and control the processes of any node" onClick={() => setTasks(!tasks)}>Task manager</button></div>}
+        <button type="button" className={tasks ? 'small' : 'small primary'} aria-expanded={tasks} title="See and control the processes of any node" onClick={() => setTasks(!tasks)}>Task manager</button>
+        <button type="button" className="small" aria-expanded={net} title="Every way to every node, and their network cards" onClick={() => setNet(!net)}>Network</button></div>}
+      {live && net && <Network link={link} ask={ask} nodes={nodes} mine={state.radios} />}
       {live && adding && <form onSubmit={(e) => { e.preventDefault(); act({ do: 'addnode', spec: `${draft.name.trim()}=${draft.address.trim()}` }).then((ok) => { if (ok) { setAdding(false); setDraft({ name: '', address: '' }); } }); }}>
         <input aria-label="Name of the node" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} spellCheck="false" />
         <input aria-label="Address of the node" placeholder="Address, or me@address:22,via=gateway" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} spellCheck="false" /><button>Add</button></form>}
