@@ -31,13 +31,22 @@ log_result() { # name PASS|FAIL|SKIP detail
   printf '[%s] %s %s: %s\n' "$2" "$(date -u +%FT%TZ)" "$1" "$3" >&2
 }
 
+# What Python, its threads, Node.js and bash print about an error that nothing caught. A program can print this and still end
+# with 0: three runs passed that way before anybody saw it. So 0 alone is no proof. Tested in scripts/test_xlab.sh.
+# Ref: https://docs.python.org/3/library/threading.html#threading.excepthook
+UNCAUGHT='^Traceback \(most recent call last\)|^Exception (in thread|ignored)|UnhandledPromiseRejection|^[^ ]+: line [0-9]+: '
+
 gate() { # name command...
-  local name="$1"; shift
+  local name="$1" out="${BACKUP}/gate.txt" to copy rc bad=""; shift
   local began="$SECONDS" before; before="$(python3 scripts/build_times.py --before)"
   printf '\n--- %s\n' "$name"
-  "$@"; local rc=$?
+  exec {to}> >(tee "$out"); copy=$!  # not a pipe: what a gate finds out (the files, the port) has to stay in this shell
+  "$@" >&"$to" 2>&1; rc=$?
+  exec {to}>&-; wait "$copy"
   python3 scripts/build_times.py --since "$before"  # why it was slow, if it was
-  if [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0, $((SECONDS - began)) s"; else log_result "$name" FAIL "exit $rc, $((SECONDS - began)) s: $*"; fi
+  if [ "$rc" -eq 0 ] && bad="$(grep -aEm1 "$UNCAUGHT" "$out")"; then rc=1; log_result "$name" FAIL "exit 0, but nothing caught this error: ${bad}"
+  elif [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0, $((SECONDS - began)) s"
+  else log_result "$name" FAIL "exit $rc, $((SECONDS - began)) s: $*"; fi
   return "$rc"
 }
 

@@ -87,6 +87,24 @@ is "compare: chance with normal settings" "$(verdict 1 0 0)" varies
 is "compare: works nowhere" "$(verdict 1 1 "")" program
 is "compare: open on the desktop already" "$(verdict 1 3 "")" open
 is "compare: no password" "$(verdict 2 "" "")" password
+busctl() { [ "$SERVICE" = well ] || { echo "Call failed: $SERVICE"; return 1; }; }; journalctl() { echo "a line of its journal"; }
+ADMIN=""; WHY="ended by itself"; SERVICE=well
+yes "its service answers: a second try" ask_service /usr/bin/dnfdragora 2>> "$work/said"
+SERVICE="no such unit"
+no "its service is broken: no second try" ask_service dnfdragora 2>> "$work/said"
+is "but its reason" "$WHY" "ended by itself. Asked directly, its service dnf5daemon-server says: Call failed: no such unit"
+no "other programs have no such service" ask_service kate
+is "and only what matters is said" "$(grep -c "a line of its journal" "$work/said")" 1
+start_program() { tries=$((tries + 1)); ADMIN=""; WHY=""; [ "$tries" -eq 2 ]; }
+SERVICE=well; tries=0; yes "a second try, and it opens" run try dnfdragora 2>> "$work/said"
+SERVICE=gone; tries=0; run try dnfdragora 2>> "$work/said"; is "only one try without its service" "$?$tries" 11
+UNCAUGHT="$(awk -F"'" '/^UNCAUGHT=/ { print $2 }' "$HERE/scripts/ship.sh")"
+for i in "Traceback (most recent call last):" "Exception in thread Thread-73 (work):" "Exception ignored in: <function f>" "scripts/xlab.sh: line 7: foo: command not found"; do
+  yes "ship.sh: an error that nothing caught: ${i%% (*}" grep -qE "$UNCAUGHT" <<< "$i"
+done
+for i in "ok 3 - a Python error is a reason" "  ✓  1 tests/x.spec.ts:60:1 › local: a tour (4.3s)" "[INFO] this took 47 s" "Skipped exception: <[Errno 2]>"; do
+  no "ship.sh: not an error: ${i:0:24}" grep -qE "$UNCAUGHT" <<< "$i"
+done
 is "control: obeys only your page" "$(python3 "$HERE/scripts/test_control.py" "$(mktemp -d -p "$work")")" fine
 is "nodes: ssh gets words, never options or commands" "$(python3 "$HERE/scripts/test_nodes.py" "$(mktemp -d -p "$work")")" fine
 echo "1..$n"

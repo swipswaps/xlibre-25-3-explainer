@@ -1152,7 +1152,12 @@ def serve():
     try:
         server.serve_forever()
     finally:
+        server.server_close()  # the port first: the next helper may start as soon as the card is gone, and wants the same one
         CARD.unlink(missing_ok=True)
+    # Python would wait here for every sign-in that is still being tested, and complain about those that come next. No
+    # file needs that: each is written whole or not at all. Ref: https://docs.python.org/3/library/concurrent.futures.html
+    sys.stdout.flush()
+    os._exit(0)
 
 
 def card():

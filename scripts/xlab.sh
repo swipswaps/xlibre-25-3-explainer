@@ -406,7 +406,30 @@ run() { # name, program
   if [ -n "${2:-}" ]; then LOG="$DIR/$1-$(basename -- "$2").log"; fi
   start_program "$@"; rc=$?
   rm -f -- "${CODE:?}"
+  if [ "$rc" -eq 1 ] && [ -z "$ADMIN" ] && ask_service "${2:-}"; then
+    event INFO "so ${2##*/} gets a second try"
+    start_program "$@"; rc=$?
+    rm -f -- "${CODE:?}"
+  fi
   return "$rc"
+}
+
+# dnfdragora does its work through a service of this computer. It waits 25 s for it, and then says only that there was "an
+# error". Asked directly, with more patience, the service starts, or the message bus says why it cannot.
+# Ref: https://www.freedesktop.org/software/systemd/man/latest/busctl.html
+ask_service() { # program: 0 if its service answers. Otherwise WHY gets the reason
+  local unit said wrote began="$SECONDS"
+  case "${1##*/}" in dnfdragora) unit=dnf5daemon-server; set -- org.rpm.dnf.v0 /org/rpm/dnf/v0 org.rpm.dnf.v0.SessionManager open_session 'a{sv}' 0 ;; *) return 1 ;; esac
+  command -v busctl >/dev/null || { event INFO "its service $unit cannot be asked, because busctl is not installed"; return 1; }
+  event INFO "asking its service $unit directly, for up to 2 minutes"
+  if said="$(busctl --system --timeout=120 call "$@" 2>&1)"; then event SUCCESS "$unit answers, after $((SECONDS - began)) s"; return 0; fi
+  event FAILURE "$unit, after $((SECONDS - began)) s: $said"
+  WHY="$WHY. Asked directly, its service $unit says: $said"
+  if command -v journalctl >/dev/null; then
+    wrote="$(journalctl -q --no-pager -o cat -u "$unit" --since "-5min" -n 12 2>&1)"
+    say "The journal of $unit, last 5 minutes: ${wrote:-nothing that your login may read}"
+  fi
+  return 1
 }
 
 start_program() { # name, program

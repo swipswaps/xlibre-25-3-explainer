@@ -456,7 +456,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | step 5 of the page says "No card detected" | the page does not know your computer yet | `python3 scripts/host_probe.py` here, not in a container; then "Connect now" |
 | the first program takes minutes to open | the 25.3.0 servers are being built, once | wait, or do it beforehand with `scripts/xlab.sh build`, which shows the progress |
 | after an update the page looks as before | the image is the old one | `docker compose up -d --build` |
-| an update stopped with FAIL | a check failed. Before the commit, all files are put back | the reason is above the word FAIL; run the same command again after a network fault |
+| an update stopped with FAIL | a check failed, or it ended well but printed an error that nothing caught. Before the commit, all files are put back | the reason is above the word FAIL; run the same command again after a network fault |
 
 ### While using it
 
@@ -602,18 +602,20 @@ Step by step, with what each one taught:
 | 29 Dec, after 15:25 (UTC) | The installer on a real computer; programs by kind | It worked on lighthouse the first time, but took 98 s to find out that there was nothing to build, and 34 s of that were spent before the first step. Waiting for Docker Hub was the first guess. A test with Docker Hub cut off spoke against it: an image that is fixed by its number needs no answer from there, and it had taken as long as the others. So the disk is suspected, and a slow build now measures both. The same test showed that nothing could be started again without the Internet. The long list of programs has kinds now |
 | 29 Dec, after 16:00 (UTC) | What a slow step waits for | The next run took 48 s to look up the pinned image and 7 s for the two others. Was the disk to blame, or does Docker forget such a lookup and ask again? Its source names a limit of 5 minutes, so a fix was written: keep these images. Then Docker's own store was watched for 7 minutes and through a cleanup: the lookup stays as long as the build cache does, so that fix would have changed nothing, and was thrown away. Now every step that takes more than 20 s says how much of its time was spent waiting for the disk, for memory or for a processor, and a slow lookup is repeated once |
 | 29 Dec, after 17:35 (UTC) | Port 8000 no longer matters | The look at the nodes said that Darkhouse cannot have the desk: port 8000 was taken, and "a program of another user" was all it could say about it. It names the container or service now, without administrator's rights. The better question was why this port at all: only because the page asked for its storage there. Now the page asks at its own address and its web server passes it on. And why Docker is slow on lighthouse is settled as far as it can be: Docker Hub answered in 31 ms, while a step that reads 2 bytes from the own disk took up to 3.3 s |
+| 29 Dec, after 18:07 (UTC) | An error that no gate saw | Every gate had passed, but in the middle of the output stood an error of the control desk's helper. It had stood in two evidence files before. A step counted as passed if it ended with 0, and Python ends with 0 when only a side thread breaks. Behind it were three faults. The test of the helper left one setting in place, so on lighthouse it signed in to the real nodes. The helper waited for such sign-ins before it ended, 4 to 6 s in a test. And it kept its port for that long, so after an update the next one got another port and key, and open pages lost it: in a test, 3 times of 3. Now it ends at once, the test knows no real node, and a step that prints an error that nothing caught does not pass |
 
-Five rules came out of the mistakes on the way:
+Six rules came out of the mistakes on the way:
 
 1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
 2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
 3. **Show the reason, not the last lines.** The useful line is often not the last one.
 4. **Close programs the way a person does**, so that they can save and undo what they changed.
-5. **Test with things made for the test.** Never with your files, settings or profile.
+5. **Test with things made for the test.** Never with your files, settings or profile. One test broke this rule; see 29 December, after 18:07.
+6. **An exit code of 0 is no proof.** Read what the program printed as well.
 
 ## Where we are
 
-As of 2026-12-28. Everything described here is on `main` and on the [live site][live].
+As of 2026-12-29. Everything described here is on `main` and on the [live site][live].
 
 | Part | State | How it was checked |
 | --- | --- | --- |
@@ -709,7 +711,7 @@ So each has at least two reserves that need no other node.
 | Program | What happens | What to do |
 | --- | --- | --- |
 | mpv | crashes when it looks for a graphics card (`drm_egl_init`, then the Mesa library). `compare`: the settings of these windows are the cause, not 25.3.0 | nothing; `xlab.sh` starts it with `--vo=x11` |
-| dnfdragora | stops with a `DaemonError`, an error from its package service. `compare`: it does not start on the installed X server either | not a matter of XLibre. Fedora has [similar reports][dnfdragora] |
+| dnfdragora | stops with a `DaemonError`, which can mean anything that its package service answers, or that it did not answer within 25 s. `compare`: it does not start on the installed X server either. The same version opened in a test on another Fedora 43 | not a matter of XLibre. `xlab.sh` now asks that service itself, says its reason, and tries dnfdragora again once it answers. Fedora has [similar reports][dnfdragora] |
 | gparted | stops your disks from being mounted while it runs | close it normally; `scripts/xlab.sh leftovers` checks |
 
 ## What this project is for

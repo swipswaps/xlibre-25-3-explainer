@@ -121,7 +121,7 @@ def summary(results):
     for r in results:
         if r["status"] != "opened":
             cause = CAUSES.get(r.get("cause"), "")
-            out.append(f"  {r['program']}: {r['status']}, {r['text'] or 'without a message'}{f'. The cause: {cause}' if cause else ''} ({r['when'][:10]})")
+            out.append(f"  {r['program']}: {r['status']}, {r['text'].strip() or 'without a message'}{f'. The cause: {cause}' if cause else ''} ({r['when'][:10]})")
     return "\n".join(out)
 
 

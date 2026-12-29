@@ -115,6 +115,21 @@ said = lambda **after: b.verdict(b.shares({"at": 100, "io": 1, "memory": 0, "cpu
 assert said(io=71).endswith("for a processor in 0 %: mostly the disk"), said(io=71)
 assert said().endswith("or on purpose") and said(io=31).endswith("no single cause") and "does not count" in b.verdict({})
 assert b.reach("nothing.invalid").startswith("no (")
+work = pathlib.Path(sys.argv[2], "disk")
+blocks, parts, groups = work / "block", work / "devices/sda", work / "groups"
+for folder in (blocks / "dm-0/slaves/sda3", parts / "sda3", parts / "queue", parts / "device", groups / "system.slice/docker.service", groups / "user.slice/user@1000.service/app.slice/files.service", groups / f"system.slice/docker-{'0a' * 32}.scope"):
+    folder.mkdir(parents=True)
+for file, text in {parts / "sda3/partition": "3", parts / "dev": "8:0\n", parts / "stat": " 10 0 80 40 5 0 40 100 0 900 940\n", parts / "queue/rotational": "0\n", parts / "device/model": "Example 1\n",
+                   groups / "system.slice/docker.service/io.stat": "8:0 rbytes=1 wbytes=1000000 rios=1 wios=2\n", groups / "user.slice/user@1000.service/io.stat": "8:0 rbytes=1 wbytes=7000000 rios=1 wios=2\n",
+                   groups / "user.slice/user@1000.service/app.slice/files.service/io.stat": "8:16 rbytes=1 wbytes=9\n8:0 rbytes=1 wbytes=5000000 rios=1 wios=2\n", groups / f"system.slice/docker-{'0a' * 32}.scope/io.stat": "8:0 rbytes=0 wbytes=0\n",
+                   work / "mounts": "1 0 0:30 / / rw - btrfs /dev/other rw\n2 1 0:40 /home /my\\040home rw - btrfs /dev/dm-0 rw\n"}.items():
+    file.write_text(text)
+(blocks / "sda").symlink_to(parts), (blocks / "sda3").symlink_to(parts / "sda3")
+assert b.drive("/my home/x/data", work / "mounts", blocks) == "sda" and b.drive("/other", work / "mounts", blocks) == "" and b.kind("sda", blocks) == (True, "sda (SSD, Example 1)")
+now = {"at": 101, **b.counted("sda", blocks, groups)}
+assert {k: v for k, v in now.items() if k.startswith("by:")} == {"by:docker.service": 1e6, "by:files.service": 5e6, "by:container-" + "0a" * 6: 0}, now
+b.kind = lambda name: (True, name)
+assert b.disk_said("sda", {"at": 100, "busy_ms": 0}, now) == ["the disk sda was at work in 90 % of that time; a write took 20 ms on average, a read took 4 ms on average", "most was written by files.service (5.0 MB), docker.service (1.0 MB)"], b.disk_said("sda", {"at": 100, "busy_ms": 0}, now)
 assert b.own(log) == 0 and b.own(log + "#8 [backend internal] load .dockerignore\n#8 DONE 3.3s\n") == 3.3
 PY
 code 0 "a slow step is explained by what the kernel counted"

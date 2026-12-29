@@ -207,9 +207,10 @@ A program does not appear in its xlab window
 
 A program ends without a window
   xlab.sh prints the line that explains it best. The whole output is in the
-  file that it names. dnfdragora, for example, hides an error of the message
-  bus.  scripts/xlab.sh compare PROGRAM  tries it on your own desktop as
-  well: if it does not open there either, XLibre 25.3 is not the cause.
+  file that it names. dnfdragora hides what its package service answered, so
+  xlab.sh asks that itself.  scripts/xlab.sh compare PROGRAM  tries a program
+  on your own desktop as well: if it does not open there either, XLibre 25.3 is
+  not the cause.
 
 "Unlock Login Keyring" appears in a window
   Chrome and some others keep passwords in your login keyring. Each window has

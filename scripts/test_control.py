@@ -39,12 +39,13 @@ def main(folder):
     entries.mkdir(parents=True)
     port_tests(work)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
-    env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY"}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
-           "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work)}
+    # Nothing of yours: with XDG_CONFIG_HOME left in here, this test signed in to your real nodes, and wrote among your settings.
+    env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY" and not k.startswith("XDG_")}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
+           "XDG_CONFIG_HOME": str(work / "config"), "XDG_DATA_DIRS": str(work / "none"), "HOME": str(work), "PATH": f"{work}/bin:{os.environ['PATH']}"}
     card, last = work / "xlab/control.json", work / "xlab/control.last"
 
     def run(test):
-        with subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], env=env, stdout=subprocess.DEVNULL) as proc:
+        with open(work / "said", "w+") as said, subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], env=env, stdout=subprocess.DEVNULL, stderr=said) as proc:
             for _ in range(100):
                 if card.exists() and card.read_text().endswith("}"):
                     break
@@ -54,13 +55,41 @@ def main(folder):
                 test(me)
             finally:
                 proc.terminate()
+                begun = time.monotonic()
+                proc.wait()
+            same("it ends at once", time.monotonic() - begun < 2, True)
+            same("and without a complaint", (work / "said").read_text(), "")
         same("it tidies up when it ends", card.exists(), False)
         return me["port"], me["key"]
     first = run(lambda me: check(me, card, work))
     last.write_text(json.dumps({"port": first[0], "key": first[1]}))
     same("open pages go on after an update", run(lambda me: same("the old key is read once", last.exists(), False)) == first, True)
     same("but not after you ended it", run(lambda me: None)[1] != first[1], True)
+    slow_node(work)
+    first = run(busy)
+    last.write_text(json.dumps({"port": first[0], "key": first[1]}))
+    same("also when it was signing in somewhere", run(lambda me: None) == first, True)
     print("fine" if not BAD else "; ".join(BAD))
+
+
+def slow_node(work):
+    """A node that answers, but every other sign-in to it takes 5 s."""
+    (work / "bin").mkdir()
+    (work / "bin/ssh").write_text('#!/bin/sh\ncase "$*" in *" true") exec sleep 5 ;; esac\necho "{}"; exec cat >&2\n')
+    (work / "bin/ssh").chmod(0o755)
+    (work / "config/xlab").mkdir(parents=True)
+    (work / "config/xlab/nodes.json").write_text('[{"name": "far", "address": "192.0.2.9"}]')
+
+
+def busy(me):
+    """Wait until it tests the ways to that node."""
+    ask = urllib.request.Request(f"http://127.0.0.1:{me['port']}/state", headers={"Origin": me["page"], "Authorization": "Bearer " + me["key"]})
+    for _ in range(100):
+        with urllib.request.urlopen(ask, timeout=20) as res:
+            if any(n.get("testing") for n in json.loads(res.read())["nodes"]):
+                return
+        time.sleep(0.1)
+    same("it tests the ways to a node", False, True)
 
 
 def same(name, got, want):
@@ -83,7 +112,7 @@ def check(me, card, work):
         return call("/do", want)
 
     same("only you can read the key", oct(card.stat().st_mode & 0o777), "0o600")
-    same("your page may look", call("/state")[0], 200)
+    same("your page may look, and this test knows none of your nodes", (call("/state")[0], call("/state")[1]["nodes"]), (200, []))
     for name, change in {"a wrong key": {"Authorization": "Bearer x"}, "no key": {"Authorization": ""}, "the public page": {"Origin": "https://swipswaps.github.io"},
                          "no page at all": {"Origin": ""}, "a name that points here": {"Host": f"evil.example:{me['port']}"}}.items():
         same(name, (call("/state", **change)[0], call("/do", {"do": "run", "command": "touch " + str(work / "bad"), "where": "desktop"}, **change)[0]), (403, 403))
