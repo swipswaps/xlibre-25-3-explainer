@@ -21,7 +21,7 @@ silent() { ! grep -qF -- "$1" <<< "$out"; ok "${2:-it does not say: $1}" "$?"; }
 
 # --- a computer without docker and git: a PATH with only what every Linux has, and python3 ---
 for t in awk bash cat cut date df dirname env find grep head id ls mkdir mktemp mv python3 realpath rm rmdir sleep sort tail tee touch tr uname wc chmod; do
-  ln -s "$(command -v "$t")" "$work/bin/$t"
+  ln -s "$(PATH=/usr/bin:/bin command -v "$t" || command -v "$t")" "$work/bin/$t"  # a wrapper, as pyenv has, needs more than this
 done
 bare() { run env PATH="$work/bin" "$@"; }
 docker_is() { printf '#!/usr/bin/env bash\ncase "$*" in\n%s\nesac\n' "$1" > "$work/bin/docker"; chmod +x "$work/bin/docker"; }
@@ -89,6 +89,13 @@ PY
 }
 port; code 0 "the page keeps its port, avoids a taken one, and .env keeps its other lines"
 
+# --- why a build was slow ---
+printf '%s\n' '#3 [internal] load metadata for docker.io/library/nginx:1@sha256:0a1b' '#3 DONE 47.2s' '#6 [web 1/2] FROM docker.io/library/nginx:1@sha256:0a1b' '#6 resolve docker.io/library/nginx:1@sha256:0a1b 61.5s done' '#6 CACHED' '#7 [web 2/2] COPY a b' '#7 DONE 4.5s' > "$work/build"
+run python3 "$REPO/scripts/build_times.py" "$work/build"; code 0 "a slow build is explained"
+says "61.5 s  [web 1/2] FROM docker.io/library/nginx:1"; says "47.2 s"; says "a small write to the disk takes"
+printf '%s\n' '#7 [web 2/2] COPY a b' '#7 DONE 4.5s' > "$work/build"
+run python3 "$REPO/scripts/build_times.py" "$work/build"; [ -z "$out" ]; ok "about a quick one it says nothing" "$?"
+
 finish() { echo "1..$n"; [ "$bad" -eq 0 ] || { echo "# $bad of $n failed"; exit 2; }; echo "# all $n passed"; }
 if [ "${1:-}" != real ]; then finish; exit; fi
 
@@ -114,7 +121,11 @@ echo "my note" > "$F/data/mine.txt"
 (cd "$F" && docker compose up -d > "$work/up.log" 2>&1); page; ok "a plain docker compose up keeps the port" "$?"
 [ "$(docker inspect --format '{{.State.Health.Status}}' "$(cd "$F" && docker compose ps -q frontend)")" = healthy ]; ok "Docker knows that the page answers" "$?"
 
-run bash "$F/install.sh" --no-servers; code 0 "the same again, from its own folder"
+run bash "$F/install.sh" --no-servers; code 0 "the same again, from its own folder"; says "nothing is built"
+git -C "$F" remote set-url origin https://nothing.invalid/x.git
+run bash "$F/install.sh" --no-servers; code 0 "without a connection, what is here still starts"; says "[SKIP]"; says "so this stays at"
+git -C "$F" remote set-url origin "$work/origin.git"
+run bash "$F/install.sh" --no-servers --rebuild; code 0 "--rebuild"; silent "nothing is built" "builds again"
 [ "$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" | wc -l)" = 2 ]; ok "there is still one page and one storage" "$?"
 
 git clone -q "$work/origin.git" "$work/second"
@@ -128,7 +139,7 @@ piped; code 2 "own changes in the way: it stops"; says "this copy has changes of
 grep -q "changed here" "$F/README.md"; ok "and they are still there" "$?"
 page; ok "and the page goes on" "$?"
 git -C "$F" checkout -q README.md
-piped; code 0 "without them it updates"; grep -q "changed there" "$F/README.md"; ok "to the newest state" "$?"
+piped; code 0 "without them it updates"; says "nothing is built" "a new README needs no new image"; grep -q "changed there" "$F/README.md"; ok "to the newest state" "$?"
 
 old="$(git -C "$REPO" rev-parse HEAD)"
 piped --version "$old"; code 0 "a fixed version"; [ "$(git -C "$F" rev-parse HEAD)" = "$old" ]; ok "is the one asked for" "$?"

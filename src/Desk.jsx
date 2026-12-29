@@ -55,6 +55,7 @@ export default function Desk({ probe, onLive }) {
   const [menus, setMenus] = useState(null);
   const [said, setSaid] = useState('');
   const [tab, setTab] = useState('programs');
+  const [group, setGroup] = useState(''); // one kind of programs; empty for all
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState(() => ({ where: 'new', name: '', size: '1100x700', ...saved(PLACE, {}) }));
@@ -180,7 +181,7 @@ export default function Desk({ probe, onLive }) {
   const tests = probe?.xlab?.tests;
   const programs = useMemo(() => (menus?.programs || (!node && probe?.programs) || []).map((p) => {
     const seen = !node && L.TESTED[tests?.find((t) => t.program === L.testLabel(p.command))?.status];
-    return { kind: 'program', label: p.name, more: p.command, icon: p.icon, note: seen && `${seen[1]} on 25.3`, good: seen?.[0], want: { do: 'run', ...(node && { node }), command: p.command } };
+    return { kind: 'program', label: p.name, more: p.command, icon: p.icon, kinds: p.kinds || [], tested: Boolean(seen), note: seen && `${seen[1]} on 25.3`, good: seen?.[0], want: { do: 'run', ...(node && { node }), command: p.command } };
   }), [menus, probe?.programs, tests, node]);
   const settings = useMemo(() => (menus?.settings || []).map((p) => ({ kind: 'setting', label: p.name, more: p.command, icon: p.icon, want: { do: 'setting', ...(node && { node }), command: p.command } })), [menus, node]);
   const tools = L.DESK_TOOLS.filter(([, one]) => !one).map(([key, , label, why]) => ({ kind: 'tool', label, more: why, want: { do: 'tool', tool: key } }));
@@ -234,7 +235,9 @@ export default function Desk({ probe, onLive }) {
   }, []);
 
   const chosen = programs.some((p) => p.want.command === subject) ? subject : programs[0]?.want.command || '';
-  const list = { programs, settings, tools: [] }[tab];
+  const groups = tab === 'programs' ? L.groupsOf(programs, !node && Boolean(tests)) : [];
+  const shownGroup = groups.some(([name]) => name === group) ? group : ''; // another node may have none of this kind
+  const list = { programs: L.inGroup(programs, shownGroup), settings, tools: [] }[tab];
   const health = far?.health;
   const tile = (item) => {
     const on = pins.some((p) => same(p, item));
@@ -320,6 +323,10 @@ export default function Desk({ probe, onLive }) {
             const count = { programs, settings }[k]?.length;
             return <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>{label}{count ? ` (${count})` : ''}</button>;
           })}</div>
+          {groups.length > 0 && <div className="row groups" role="group" aria-label="Kind of program" data-testid="desk-groups">{[['', programs.length], ...groups].map(([name, count]) =>
+            <button key={name} type="button" className="small" aria-pressed={shownGroup === name} onClick={() => setGroup(name)}>{name || 'All'} <small>{count}</small></button>)}</div>}
+          {shownGroup === L.UNTRIED && tools.filter((t) => t.want.tool === 'test').map((t) => <div key={t.label} className="row"><button type="button" onClick={() => start(t)}>{t.label}</button>
+            <span className="dim">Opens them one after another on 25.3.0, notes which ones work, and closes them.</span></div>)}
           {tab !== 'tools' && <div className="items" data-testid="desk-items">{list.map(tile)}</div>}
           {tab !== 'tools' && !list.length && <p className="dim">{node ? `The list from ${node} appears when it can be reached.` : tab === 'settings' ? 'The list of settings appears when the buttons work directly. They always open on your own desktop, because that is what they change.' : 'Your list of programs is not loaded. Connect the backend, or type a command above.'}</p>}
           {tab === 'tools' && <div data-testid="desk-tools">

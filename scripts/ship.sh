@@ -128,13 +128,15 @@ page_port() { # the one that the page has already; saved for the next "docker co
 image() { # service, files: build its image only when one of the files changed
   local source; source="$(cat "${@:2}" | sha256sum | cut -c1-16)"
   if [ -n "$(docker compose images -q "$1")" ] && grep -qxs "$source" "data/$1.built"; then echo "$1 image: not changed, so not built"; return 0; fi
-  FRONTEND_TARGET=prebuilt docker compose build "$1" && printf '%s\n' "$source" > "data/$1.built"
+  FRONTEND_TARGET=prebuilt docker compose build "$1" 2>&1 | tee "$BACKUP/build-$1.txt"
+  [ "${PIPESTATUS[0]}" -eq 0 ] && printf '%s\n' "$source" > "data/$1.built" || return 2
+  python3 scripts/build_times.py "$BACKUP/build-$1.txt" || echo "how long its steps took is not known"
 }
 
 stack() {
   image backend backend/Dockerfile backend/requirements.txt backend/main.py && image frontend Dockerfile.frontend nginx.conf || return 2
   chmod -R a+rX dist  # the web server in the container runs as another user
-  COMPOSE_FILE=docker-compose.yml:docker-compose.dist.yml docker compose up -d --no-build || return 2
+  COMPOSE_FILE=docker-compose.yml:docker-compose.dist.yml docker compose up -d --no-build --wait --wait-timeout 180 || return 2
   local got want; want="$(asset dist/index.html)"
   got="$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://127.0.0.1:${FRONTEND_PORT}/" | asset)"
   [ "$got" = "$want" ] || { printf 'local page has %s, this build is %s\n' "$got" "$want"; return 2; }

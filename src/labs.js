@@ -369,6 +369,17 @@ export function deskFind(text, items, node = '', most = 8) {
   // "gimp photo.png" is meant as a command, also if something fits.
   return fits.length ? [...fits, own] : [own];
 }
+// Kinds of programs with their number, by name; last, what was never tried on 25.3.0. One kind alone would be no choice.
+export const UNTRIED = 'Not tested yet';
+export function groupsOf(programs, tested) {
+  const count = {};
+  programs.forEach((p) => p.kinds.forEach((k) => { count[k] = (count[k] || 0) + 1; }));
+  const names = Object.keys(count).sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
+  const untried = tested ? programs.filter((p) => !p.tested).length : 0;
+  return [...(names.length > 1 ? names.map((k) => [k, count[k]]) : []), ...(untried ? [[UNTRIED, untried]] : [])];
+}
+// By name, because nobody can know another order.
+export const inGroup = (programs, name) => programs.filter((p) => !name || (name === UNTRIED ? !p.tested : p.kinds.includes(name))).sort((a, b) => a.label.localeCompare(b.label));
 // What the test of the keyboard found out, strongest first.
 export const KEYS = {
   saves: ['ok', 'Typing and saving work: checked in the saved file'],

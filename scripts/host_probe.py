@@ -146,12 +146,22 @@ def probe_x():
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 # Small programs with one window come first: they are the easiest to try.
+# The groups of the page, named as desktops name them in their menus. A program can be in several.
+# Ref: https://specifications.freedesktop.org/menu/latest/category-registry.html
+GROUPS = {"TextEditor": "Text editors", "TerminalEmulator": "Terminals", "Office": "Office", "Graphics": "Graphics", "AudioVideo": "Multimedia",
+          "Network": "Internet", "Development": "Programming", "Science": "Science", "Education": "Learning", "Game": "Games", "System": "System", "Utility": "Accessories"}
 KINDS = ("TextEditor", "Calculator", "Viewer", "FileManager", "Graphics", "TerminalEmulator", "WebBrowser")
 
 
 # These call themselves settings, but they are programs of their own and work in any window.
 DESKTOP = "part of your own desktop"
 STANDALONE = ("pavucontrol", "firewall-config", "dnfdragora", "system-config-language", "xfce4-about")
+
+
+def groups(kinds):
+    """"Accessories" and "System" hold what fits nowhere else, so they do not repeat an editor or a terminal."""
+    found = [name for key, name in GROUPS.items() if key in kinds]
+    return [g for g in found if g not in ("Accessories", "System") or not {"Text editors", "Terminals"} & set(found)] or ["Other"]
 
 
 def programs(files=False, left_out=None, settings=None):
@@ -192,10 +202,10 @@ def programs(files=False, left_out=None, settings=None):
         if "System" in kinds and rank > 3:
             rank += 20
         command = [os.path.basename(words[0]) if shutil.which(os.path.basename(words[0])) else words[0]] + words[1:]
-        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command), str(path), entry.get("Terminal", "false").lower() == "true")
+        found[path.name] = (rank, entry.get("Name", words[0]), shlex.join(command), str(path), entry.get("Terminal", "false").lower() == "true", groups(kinds))
     first = {}  # two entries may start the same program
-    for _, name, command, path, terminal in sorted(found.values()):
-        first.setdefault(command, {"name": name, "command": command, **({"file": path, "terminal": terminal} if files else {})})
+    for _, name, command, path, terminal, kinds in sorted(found.values()):
+        first.setdefault(command, {"name": name, "command": command, "kinds": kinds, **({"file": path, "terminal": terminal} if files else {})})
     return list(first.values())
 
 

@@ -13,6 +13,7 @@
 #   --from ADDRESS    another repository, for example your fork
 #   --no-servers      do not build the 25.3.0 servers now (2 to 20 minutes); the first program does it then
 #   --no-open         do not open the page
+#   --rebuild         build the images again from the newest base images, also if this version is built already
 #
 # It never uses sudo: what needs an administrator is printed for you to run. It asks nothing, so it also works when its text
 # comes through a pipe. Each step is a gate: its result is written down with the time, and after an error it shows the
@@ -28,24 +29,25 @@ URL="${SITE}.git"
 STAMP="$(date -u +%Y%m%d%H%M%S)"
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/xlab/install_${STAMP}.txt"
 STEP="${LOG}.step" RESULTS="${LOG}.results"
-FOLDER="" HERE="" ASKED_DIR="" ASKED_PORT="" ASKED_FROM="" VERSION="" MODE=install SERVERS=yes OPEN=yes
+FOLDER="" HERE="" ASKED_DIR="" ASKED_PORT="" ASKED_FROM="" VERSION="" MODE=install SERVERS=yes OPEN=yes REBUILD=no
 TODO=()
 
 say() { printf '%s\n' "$*"; }
 have() { command -v "$1" >/dev/null; }
-usage() { say "bash install.sh [--check | --uninstall] [--version NAME] [--dir FOLDER] [--port NUMBER] [--from ADDRESS] [--no-servers] [--no-open]"; }
+usage() { say "bash install.sh [--check | --uninstall] [--version NAME] [--dir FOLDER] [--port NUMBER] [--from ADDRESS] [--no-servers] [--no-open] [--rebuild]"; }
 
 result() { # step, PASS|FAIL|SKIP, detail
   printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RESULTS"
   printf '[%s] %s %s: %s\n' "$2" "$(date -u +%FT%TZ)" "$1" "$3"
 }
 
-gate() { # step, command...
+gate() { # step, command... Code 9 of the command: nothing is wrong, but it was not done, and its last line says why
   local name="$1" began="$SECONDS" rc; shift
   printf '\n--- %s\n' "$name"
   "$@" > >(tee "$STEP") 2>&1; rc=$?
   wait "$!"  # until all of it is written. Ref: https://www.gnu.org/software/bash/manual/html_node/Process-Substitution.html
   if [ "$rc" -eq 0 ]; then result "$name" PASS "$((SECONDS - began)) s"; return 0; fi
+  if [ "$rc" -eq 9 ]; then result "$name" SKIP "$(tail -n 1 "$STEP")"; return 0; fi
   result "$name" FAIL "code $rc after $((SECONDS - began)) s"
   explain "$name"
   return "$rc"
@@ -230,23 +232,24 @@ find_folder() { # one copy per computer: two would take the ports and the contai
   say "folder: $FOLDER"
 }
 
-project() { # get it, or bring it up to date. Nothing of yours is overwritten: git refuses
-  local branch
+project() {
   find_folder || return 2
-  if [ ! -d "$FOLDER/.git" ]; then
-    twice git clone --quiet "$URL" "$FOLDER" || return 2
-    cd "$FOLDER" || return 2
-  else
-    cd "$FOLDER" || return 2
-    branch="$(git branch --show-current)"
-    if [ -n "$VERSION" ]; then :
-    elif [ -z "$branch" ]; then say "this copy stays at a fixed version; --version main brings back the newest"
-    else twice git pull --quiet --ff-only || return 2; fi
-  fi
+  if [ ! -d "$FOLDER/.git" ]; then twice git clone --quiet "$URL" "$FOLDER" || return 2; fi
+  cd "$FOLDER"
+}
+
+version() { # bring it up to date. Nothing of yours is overwritten: git refuses
+  local offline=""
   if [ "$VERSION" = main ]; then git checkout --quiet main && twice git pull --quiet --ff-only || return 2
-  elif [ -n "$VERSION" ]; then twice git fetch --quiet origin "$VERSION" && git checkout --quiet --detach FETCH_HEAD || return 2; fi
+  elif [ -n "$VERSION" ]; then twice git fetch --quiet origin "$VERSION" && git checkout --quiet --detach FETCH_HEAD || return 2
+  elif [ -z "$(git branch --show-current)" ]; then say "this copy stays at a fixed version; --version main brings back the newest"
+  elif ! twice git pull --quiet --ff-only; then
+    grep -qiE -- "$NETWORK" "${STEP}.try" || return 2
+    offline=yes  # what is here already works without the Internet too
+  fi
   say "version: $(git log -1 --format='%h of %cI')"
   [ -f scripts/page_port.py ] || { say "[FAILURE] this version is older than install.sh. Its README says how to install it"; return 2; }
+  [ -z "$offline" ] || { say "no connection to $(git remote get-url origin), so this stays at $(git log -1 --format=%h)"; return 9; }
 }
 
 look() { # what the page says about this computer
@@ -257,10 +260,30 @@ port() {
   if [ -n "$ASKED_PORT" ]; then python3 scripts/page_port.py "$ASKED_PORT"; else python3 scripts/page_port.py; fi
 }
 
+# What the images are made of, and which images came out of it. If both are as they were, building again would only
+# take time and need the Internet. An image that something else built, such as scripts/ship.sh, has another number.
+made_of() { git ls-files -z -- backend src index.html nginx.conf package.json package-lock.json vite.config.js Dockerfile.frontend | xargs -0 sha256sum | sha256sum | cut -c1-16; }
+images() { docker image ls --no-trunc --format '{{.Repository}} {{.ID}}' | grep -E "^${PROJECT}-(backend|frontend) " | sort | tr '\n' ' '; }
+built() { [ "$REBUILD" = no ] && [ -s data/install.built ] && [ "$(images | wc -w)" -eq 4 ] && [ "$(cat data/install.built)" = "$(made_of) $(images)" ]; }
+
+build_and_start() {
+  if [ "$REBUILD" = yes ]; then docker compose build --pull || return 2; fi
+  docker compose up -d --build --wait --wait-timeout 180
+}
+
 start() { # if this fails while building, what ran before goes on running
   # On systems without systemd this folder may be missing, and Docker would make one that belongs to root and that no X server can use.
   [ -d /tmp/.X11-unix ] || mkdir -m 1777 /tmp/.X11-unix || return 2
-  twice docker compose up -d --build --wait --wait-timeout 180 && return 0
+  if built; then
+    say "the images are of this version already, so nothing is built (--rebuild does it anyway)"
+    docker compose up -d --no-build --wait --wait-timeout 180 && return 0
+  else
+    if twice build_and_start; then
+      printf '%s\n' "$(made_of) $(images)" > data/install.built
+      python3 scripts/build_times.py "${STEP}.try" || say "how long its steps took is not known"
+      return 0
+    fi
+  fi
   say "What the containers say:"
   docker compose ps -a
   docker compose logs --tail 20
@@ -296,7 +319,7 @@ write_down() { # in the project's own record, as scripts/ship.sh does, and read 
   python3 - "$RESULTS" <<'PY'
 import datetime, pathlib, sqlite3, sys
 rows = [line.split("\t") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
-rules = {"requirements": 28, "project": 9, "this computer": 1, "port": 50, "start": 32, "answers": 29, "servers": 4, "open": 3}
+rules = {"requirements": 28, "project": 9, "version": 9, "this computer": 1, "port": 50, "start": 32, "answers": 29, "servers": 4, "open": 3}
 now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 db = sqlite3.connect("data/audit.db")
 db.execute("CREATE TABLE IF NOT EXISTS rule_compliance(rule_id, script_name, passed, evidence, ts)")
@@ -307,18 +330,21 @@ if db.execute("SELECT count(*) FROM rule_compliance WHERE ts = ?", (now,)).fetch
 PY
 }
 
-finish() { # hard gate: every step that was asked for must be PASS
+finish() { # hard gate: every step that was asked for must be PASS. Only looking for a newer version may wait for a connection
   local step bad=""
   printf '\nRESULT\n'
   awk -F '\t' '{ printf "  %-14s %-4s %s\n", $1, $2, $3 }' "$RESULTS"
-  for step in "$@"; do grep -q "^${step}"$'\tPASS\t' "$RESULTS" || bad="$bad, $step"; done
+  for step in "$@"; do
+    [ "$step" != version ] || ! grep -q $'^version\tSKIP\t' "$RESULTS" || continue
+    grep -q "^${step}"$'\tPASS\t' "$RESULTS" || bad="$bad, $step"
+  done
   if [ -n "$bad" ]; then printf 'NOT DONE: %s. The log: %s\n' "${bad#, }" "$LOG"; return 2; fi
   printf 'DONE. The log: %s\n' "$LOG"
 }
 
 install() {
-  local steps=(requirements project "this computer" port start answers)
-  gate requirements requirements && gate project project && cd "$FOLDER" && gate "this computer" look && gate port port \
+  local steps=(requirements project version "this computer" port start answers)
+  gate requirements requirements && gate project project && gate version version && gate "this computer" look && gate port port \
     && gate start start && gate answers answers || { [ -z "$FOLDER" ] || [ ! -d "$FOLDER/data" ] || (cd "$FOLDER" && write_down); finish "${steps[@]}"; return 2; }
   # The page can be used while the servers are built.
   if [ "$OPEN" = yes ] && screen; then steps+=(open); gate open open_page; else result open SKIP "later: $FOLDER/scripts/xlab.sh control"; fi
@@ -359,6 +385,7 @@ main() {
       --uninstall) MODE=uninstall ;;
       --no-servers) SERVERS=no ;;
       --no-open) OPEN=no ;;
+      --rebuild) REBUILD=yes ;;
       --version|--dir|--port|--from)
         [ -n "${2:-}" ] || { say "$1 needs a value"; usage; return 2; }
         case "$1" in --version) VERSION="$2" ;; --dir) ASKED_DIR="$2" ;; --port) ASKED_PORT="$2" ;; --from) ASKED_FROM="$2" ;; esac

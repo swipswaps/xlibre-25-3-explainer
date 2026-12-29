@@ -68,5 +68,5 @@ def read(icons=True):
 
 
 def plain(lists):
-    return {kind: [{k: r[k] for k in ("name", "command", "icon")} for r in rows] for kind, rows in lists.items()}
+    return {kind: [{k: r[k] for k in ("name", "command", "icon", "kinds") if k in r} for r in rows] for kind, rows in lists.items()}
 # END menus.py

@@ -230,7 +230,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       return;
     }
     if (url.searchParams.get('node')) { await answer({ programs: [{ name: 'Far program', command: 'farp', icon: '' }], settings: [] }); return; }
-    if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '' }, { name: 'Calculator', command: 'xcalc', icon: '' }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
+    if (url.pathname === '/menus') { await answer({ programs: [{ name: 'Kate', command: 'kate -b', icon: '', kinds: ['Text editors'] }, { name: 'Calculator', command: 'xcalc', icon: '', kinds: ['Accessories'] }], settings: [{ name: 'Mouse', command: 'mouse-settings', icon: '' }] }); return; }
     await answer({ now: 'a.1', menus: 'm', screens: [{ name: 'work', windows: [{ id: '0x1', title: 'notes', active: true, hidden: false, zoomed: false }, { id: '0x2', title: 'later', active: false, hidden: true, zoomed: false }] }],
       jobs: [{ id: 1, label: 'test kate', state: 'running', text: 'opening', stoppable: true }],
       nodes: [{ name: 'home', address: '192.0.2.1', state: 'here' }, { name: 'attic', address: '192.0.2.2', state: 'ok', menus: 'x', desktop: ':0', health: { load: 0.5, cores: 4, memory: 40, disk: 50, up: 90000 }, windows: [{ id: '0x9', pid: 8, title: 'far notes', active: true, hidden: false, zoomed: false }],
@@ -246,6 +246,9 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(page.getByTestId('desk-status')).toHaveText('Buttons work directly');
   await expect(page.getByRole('button', { name: 'Settings (1)' })).toBeVisible();
   expect(page.url()).not.toContain('control');
+  await page.getByTestId('desk-groups').getByRole('button', { name: /^Text editors/ }).click();
+  await expect(page.getByTestId('desk-items').getByRole('button', { name: /^Pin/ })).toHaveAccessibleName('Pin Kate'); // one, and only this one
+  await page.getByTestId('desk-groups').getByRole('button', { name: /^All/ }).click();
   await page.getByRole('button', { name: 'Pin Calculator' }).click();
   await page.keyboard.press('1');
   await page.getByRole('combobox', { name: /^Screen/ }).selectOption('work');

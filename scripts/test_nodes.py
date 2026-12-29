@@ -606,7 +606,10 @@ def main(folder):
         nodes.main(["remove", "third"])
 
     lists = json.loads(nodes.ask(far, every, "menus"))
-    same("its programs", [p["command"] for p in lists["programs"]], ["true --x"])
+    same("its programs", [(p["command"], p["kinds"]) for p in lists["programs"]], [("true --x", ["Other"])])
+    import host_probe
+    same("their kinds", [host_probe.groups(k.split(";")) for k in ("Qt;KDE;Utility;TextEditor", "System;TerminalEmulator", "GTK;Development;IDE;TextEditor", "System;Monitor", "Office;Graphics;Viewer", "X-Mine")],
+         [["Text editors"], ["Terminals"], ["Text editors", "Programming"], ["System"], ["Office", "Graphics"], ["Other"]])
     same("not installed there", "not installed there: nope-x" in refused(nodes.ask, far, every, "plan", "nope-x"), True)
     how = nodes.plan("ws24", every, ["true", "a b"])
     same("how to start it there", (how["words"], how["note"]), (["true", "a b"], ""))

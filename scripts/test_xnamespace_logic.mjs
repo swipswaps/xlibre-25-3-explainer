@@ -94,6 +94,10 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.deepEqual(names('man'), ['Task Manager', 'man']);
   assert.deepEqual(L.deskFind(' gimp a.png ', things)[0].want, { do: 'run', command: 'gimp a.png' });
   assert.deepEqual(L.deskFind('~/a b.txt', things).at(-1).want, { do: 'open', file: '~/a b.txt' });
+  const kinds = [['Zim', ['Office']], ['kate', ['Text editors']], ['Draw', ['Office', 'Graphics'], true], ['My thing', ['Other']]].map(([label, k, tested = false]) => ({ label, kinds: k, tested }));
+  assert.deepEqual(L.groupsOf(kinds, true), [['Graphics', 1], ['Office', 2], ['Text editors', 1], ['Other', 1], [L.UNTRIED, 3]]);
+  assert.deepEqual([L.groupsOf(kinds, false).length, L.groupsOf(kinds.slice(0, 1), false), L.groupsOf([], true)], [4, [], []]);
+  assert.deepEqual(['', 'Office', L.UNTRIED].map((g) => L.inGroup(kinds, g).map((p) => p.label)), [['Draw', 'kate', 'My thing', 'Zim'], ['Draw', 'Zim'], ['kate', 'My thing', 'Zim']]);
   const far = (where, more) => L.deskCommand({ do: 'run', node: 'ws24', where, command: 'kate a', ...more }, 'x');
   assert.deepEqual([far('theirs'), far('text'), far('try'), far('', { do: 'setting' })], ['x node run ws24 kate a', 'x node text ws24 kate a', 'x node show ws24 try kate a', 'x node run ws24 kate a']);
   assert.deepEqual([far('desktop'), far('@Dark'), far('@ws24', { node: '' })], ['x node open ws24 here kate a', 'x node open ws24 Dark kate a', 'x node open here ws24 kate a']);

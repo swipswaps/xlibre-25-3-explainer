@@ -37,9 +37,9 @@ git clone https://github.com/swipswaps/xlibre-25-3-explainer.git && bash xlibre-
 ```
 
 - **It never uses `sudo` and asks nothing.** If Docker or Git is missing, it prints the commands for your system (Fedora, Ubuntu, Debian) and stops before it changes anything. Do these, then run the same command again.
-- **The same command updates it.** Your notes, results, history and port stay. If the new version cannot be built, the old one goes on running.
+- **The same command updates it**, and takes seconds if there is nothing new. Without the Internet it starts what is here. Your notes, results, history and port stay. If the new version cannot be built, the old one goes on running.
 - **An error says what to do.** It shows the lines around the error. Every step has its time and result in a log in `~/.cache/xlab`.
-- `--check` only looks. `--uninstall` removes it, but not your notes. `--version NAME` takes a tag or commit. `--port`, `--dir`, `--from`, `--no-servers` and `--no-open` are explained at the top of [install.sh](install.sh). With curl, options go after a name: `bash -c "$(curl …)" xlab --check`.
+- `--check` only looks. `--uninstall` removes it, but not your notes. `--version NAME` takes a tag or commit. `--port`, `--dir`, `--from`, `--no-servers`, `--no-open` and `--rebuild` are explained at the top of [install.sh](install.sh). With curl, options go after a name: `bash -c "$(curl …)" xlab --check`.
 - One command cannot give you an administrator's rights, a new login after you joined the group `docker`, or an X11 desktop. Without a desktop the page still works.
 
 The rest of this chapter is the same by hand.
@@ -116,6 +116,7 @@ What it offers:
 
 - **One box for everything.** Type part of a name and press Enter: a program, setting, tool, open window, file or command.
   `/` goes to the box, the arrow keys choose.
+- **Programs by kind**, named as in the menu of a desktop, and "Not tested yet": what you never tried on 25.3.0, with the button that tries the next 6.
 - **Pins.** The star puts anything at the top. Keys `1` to `9` start it.
 - **Screens.** Each 25.3.0 window is a screen. Bring screens and their windows to the front or back, hide, zoom or close them.
 - **Task manager.** What runs on any node or on all of them, with buttons to end, pause or slow it; as a table, in 3D, and over time with every error word for word.
@@ -597,6 +598,7 @@ Step by step, with what each one taught:
 | 29 Dec, after 00:20 (UTC) | An audit of the whole repository | A closed node in "Network" opened again by itself after "Show it"; a mistake of the version before. The backend answered under any name, unlike the control desk. One of its packages, starlette 0.41.3, had 7 known weak points; by their descriptions none touched what is used here. There was no license. All four are fixed. Their tests found one more: a click on the node that was chosen already emptied its list of programs until another node was chosen. What it also found is in [What comes next](#what-comes-next) |
 | 29 Dec, after 01:20 (UTC) | Full screen that fills the screen | Its owner saw that it did not, and that it jumped at times. The title, buttons and messages took their height from the picture, and each time one of them came or went, the picture changed its size: in a test between 1059 × 662 and 1118 × 699 dots of 1280 × 800, and in the page it moved by 37 dots. Now they lie on top of it, and in the page their line is always there |
 | 29 Dec, after 14:30 (UTC) | One command to install it | "Can it be used with a one-shot curl or git clone?" It took ten commands, and what was missing showed up one at a time, late. "Put this desk there" had half of an installer already, with faults of its own: the port it chose was forgotten by the next `docker compose up`. Now both are one script. Its tests found a fault before anyone else did: saving the port could join two lines of `.env` |
+| 29 Dec, after 15:25 (UTC) | The installer on a real computer; programs by kind | It worked on lighthouse the first time, but took 98 s to find out that there was nothing to build, and 34 s of that were spent before the first step. Waiting for Docker Hub was the first guess. A test with Docker Hub cut off spoke against it: an image that is fixed by its number needs no answer from there, and it had taken as long as the others. So the disk is suspected, and a slow build now measures both. The same test showed that nothing could be started again without the Internet. The long list of programs has kinds now |
 
 Five rules came out of the mistakes on the way:
 
@@ -624,7 +626,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Confirmed by its owner in real use on 28 December |
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
-| Installation with one command | new on 29 December | 67 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, a version that cannot be built, removal. Also through ssh, from a container. SELinux could not be tested there, and neither could a new computer of a real person |
+| Installation with one command | new on 29 December | 79 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux, which Docker on lighthouse does not use, and not yet on a computer that never had it |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -760,7 +762,6 @@ In order of value for the question above. None of this is built yet.
 | 10 | **More unit tests for `control.py` and `node_agent.py`** | They start and end programs. Unit tests run 19 % and 20 % of them, against 52 % of all Python; the browser tests are not counted in that |
 | 11 | **Browser tests and a look for outdated packages on GitHub** | Both run only on the computer of whoever publishes |
 | 12 | **Split `control.py` and move the styles out of `App.jsx`** | 1,298 lines, and one line of 5,600 characters |
-| 13 | **Programs in groups**: editors, media, terminals | One long list now |
 
 ## Sources
 
