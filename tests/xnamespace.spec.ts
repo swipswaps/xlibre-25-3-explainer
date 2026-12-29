@@ -382,6 +382,22 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => { all.push(...sent()); return all; }).toEqual([['hold', 'Control', 1], ['clip', 'över there'], ['key', 'v'], ['hold', 'Control', 0]]);
   far!.write(`${JSON.stringify({ clip: '', why: 'nothing was copied there' })}\n`);
   await expect(view.getByTestId('desk-copied')).toContainText('attic: nothing was copied there.');
+  // Full screen is all picture, and no message moves it or changes its size, neither there nor in the page.
+  const place = () => view.locator('canvas').evaluate((c) => { const r = c.getBoundingClientRect(); return [r.x, r.y + (document.fullscreenElement ? 0 : scrollY), r.width, r.height].map(Math.round); });
+  const before2 = await place();
+  far!.write(`${JSON.stringify({ clip: 'more' })}\n`);
+  await expect(view.getByTestId('desk-copied')).toContainText('4 characters');
+  expect(await place()).toEqual(before2);
+  await view.getByRole('button', { name: 'Full screen' }).click();
+  const whole = () => page.evaluate(() => [0, 0, innerWidth, innerHeight]);
+  await expect.poll(async () => (await place()).join()).toBe((await whole()).join());
+  await expect(view.getByRole('button', { name: 'Leave full screen' })).toBeHidden(); // after some seconds
+  far!.write(`${JSON.stringify({ clip: '', why: 'nothing was copied there' })}\n`);
+  await view.getByRole('button', { name: 'Show the buttons' }).click();
+  await expect(view.getByTestId('desk-copied')).toBeVisible();
+  expect(await place()).toEqual(await whole());
+  await view.getByRole('button', { name: 'Leave full screen' }).click();
+  await expect.poll(place).toEqual(before2);
   await view.getByRole('button', { name: 'Stop using it' }).click();
   await view.getByRole('button', { name: 'Close the view' }).click();
   // Again and again, while the state changes each half second: never two of the same. Until 28 Dec 2026 copies were left over.

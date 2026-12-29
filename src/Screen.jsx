@@ -208,23 +208,45 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
     try { send('text', (await navigator.clipboard.readText()).slice(0, 2000)); } catch { setState('Your browser did not let the page read what you copied.'); }
   };
 
+  // Full screen belongs to the picture alone. The buttons lie on top of it and go away by themselves; a small tab brings them back.
+  // So nothing that they say can change the size of the picture. Ref: https://developer.mozilla.org/en-US/docs/Web/API/Fullscreen_API
+  const [full, setFull] = useState(false);
+  const [bar, setBar] = useState(false);
+  const [over, setOver] = useState(false); // the pointer is on the buttons
+  useEffect(() => {
+    const change = () => { const on = document.fullscreenElement === frame.current; setFull(on); setBar(on); setOver(false); };
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+  useEffect(() => {
+    if (!full || !bar || over) return undefined;
+    const timer = setTimeout(() => setBar(false), 3000);
+    return () => clearTimeout(timer);
+  }, [full, bar, over]);
+  const fill = () => { if (full) document.exitFullscreen(); else frame.current.requestFullscreen().then(() => { canvas.current?.focus({ preventScroll: true }); return navigator.keyboard?.lock?.(); }).catch(() => {}); };
+  const ask4 = Boolean(state) || (copied && !copied.why && !copied.here); // this needs you, so it is shown in full screen too
+
   return <div className="screen" ref={frame} data-testid="desk-screen">
-    <div className="row bar"><strong>The desktop of {node} <small className="dim" data-testid="desk-rate">{rate}</small></strong><span className="tools">
+    {full && !bar && <button type="button" className="pull" aria-label="Show the buttons" title="Show the buttons" onClick={() => setBar(true)}>▾</button>}
+    <div className={`above${full && !bar ? ' away' : ''}`} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}><div className="row bar"><strong>The desktop of {node}</strong><span className="tools">
       <button type="button" className="small" aria-pressed={heard} onClick={onHear}>{heard ? 'Sound off' : 'Sound on'}</button>
-      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (!using) canvas.current.focus(); use(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
+      <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (!using) canvas.current.focus({ preventScroll: true }); use(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
       {using && <button type="button" className="small" title="Types it there, up to 2000 characters" onClick={paste}>Type what I copied</button>}
       <button type="button" className="small" disabled={!ready} title="What was copied last on that desktop, as text" onClick={() => send('fetch')}>Get what was copied there</button>
-      <button type="button" className="small" onClick={() => { if (document.fullscreenElement) document.exitFullscreen(); else frame.current.requestFullscreen().then(() => navigator.keyboard?.lock?.()).catch(() => {}); }}>Full screen</button>
-      <button type="button" className="small" onClick={() => { if (using) use(false); onClose(); }}>Close the view</button></span></div>
-    {state && <p role="status" className="warn">{state} {!state.startsWith('Connecting') && <button type="button" className="small" onClick={() => setRound(round + 1)}>Try again</button>}</p>}
-    {copied && <p role="status" className="dim" data-testid="desk-copied">{copied.why ? `${node}: ${copied.why}.` : copied.here ? `Copied from ${node}: ${copied.text.length.toLocaleString()} characters. Paste them here with Ctrl+V.`
-      : <>Your browser did not let the page copy {copied.text.length.toLocaleString()} characters from {node} by itself. <button type="button" className="small primary" onClick={() => bring(copied.text)}>Copy them here</button></>}</p>}
-    {using && !copied && <p className="dim">Copy and paste work between both: Ctrl+C there, Ctrl+V here, and the other way round. Text only.</p>}
+      <button type="button" className="small" onClick={fill}>{full ? 'Leave full screen' : 'Full screen'}</button>
+      <button type="button" className="small" onClick={() => { if (using) use(false); onClose(); }}>Close the view</button></span></div></div>
+    {/* One line for all messages. It is there without one too, so that the picture below it stays where it is. */}
+    <div className={`note${full && !bar && !ask4 ? ' away' : ''}`}>
+      {state ? <p role="status" className="warn">{state} {!state.startsWith('Connecting') && <button type="button" className="small" onClick={() => setRound(round + 1)}>Try again</button>}</p>
+        : copied ? <p role="status" className="dim" data-testid="desk-copied">{copied.why ? `${node}: ${copied.why}.` : copied.here ? `Copied from ${node}: ${copied.text.length.toLocaleString()} characters. Paste them here with Ctrl+V.`
+          : <>Your browser did not let the page copy {copied.text.length.toLocaleString()} characters from {node} by itself. <button type="button" className="small primary" onClick={() => bring(copied.text)}>Copy them here</button></>}</p>
+          : using && <p className="dim">Copy and paste work between both: Ctrl+C there, Ctrl+V here, and the other way round. Text only.</p>}</div>
     {/* contentEditable: Firefox gives the paste event for Shift+Insert only to something that text could go into */}
     <canvas ref={canvas} width="1280" height="800" tabIndex={0} contentEditable={using} suppressContentEditableWarning role="img" aria-label={`Live picture of the desktop of ${node}${using ? '. Your mouse and keyboard work there' : ''}`} className={using ? 'using' : ''}
       onPointerMove={(e) => { if (using) move(e); }}
-      onPointerDown={(e) => { if (!using) return; e.preventDefault(); canvas.current.focus(); canvas.current.setPointerCapture(e.pointerId); move(e); send('button', e.button + 1, 1); }}
+      onPointerDown={(e) => { if (!using) return; e.preventDefault(); canvas.current.focus({ preventScroll: true }); canvas.current.setPointerCapture(e.pointerId); move(e); send('button', e.button + 1, 1); }}
       onPointerUp={(e) => { if (using) { move(e); send('button', e.button + 1, 0); } }}
       onContextMenu={(e) => { if (using) e.preventDefault(); }} onKeyDown={(e) => key(e, true)} onKeyUp={(e) => key(e, false)} onBlur={() => { if (using) send('up'); }} />
+    <p className={`rate dim${full && !bar ? ' away' : ''}`} data-testid="desk-rate">{rate}</p>
   </div>;
 }

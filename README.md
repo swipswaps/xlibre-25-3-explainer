@@ -212,7 +212,8 @@ In a terminal: `scripts/xlab.sh node messages` for the newest errors and warning
 - A window that is open already cannot move to another node, because X11 has no way to do that. Use it in the view "Desktop of …".
 - Whoever sits at that node sees what you do there. The view needs an X11 session; see [Troubleshooting](#troubleshooting) for Wayland. While something moves the picture is a little rough; what stands still becomes exact.
 - The sound is what the speakers of that node play, never its microphone. It plays there too.
-- Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them.
+- "Full screen" shows the picture alone. The buttons lie on top of it for 3 seconds; the small tab at the top edge brings them back. If the other screen has another shape than yours, black bars stay at two sides, because the picture is never stretched or cut.
+- Your browser keeps a few keys for itself, such as Ctrl+W. In Chromium, "Full screen" gives you most of them. There, hold Escape to leave it.
 - A program on a desktop can see what is typed on all of it, from whatever node it comes. For one that you do not trust, use a 25.3.0 screen.
 - In a window that opens on another node, pictures are drawn without a graphics card, so video is slow. The view "Desktop of …" is better for video.
 - **Messages can hold private things**: names, addresses, parts of commands. They stay in `data/history.db` on your computer, which only you can read and git ignores, for at most 7 days. "Delete the history" empties it.
@@ -501,7 +502,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | What you see | Why | What to do |
 | --- | --- | --- |
 | "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
-| the picture is slow | next to its title: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
+| the picture is slow | below it: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
 | on a slow connection, video stays below about 13 pictures/s and uses all of it | the node has no `libvpx` (Fedora's Firefox brings it), or this browser cannot play VP8, so there are single pictures only | on the node: `sudo dnf install libvpx`. `libyuv` makes it quicker still |
 | about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
 | the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
@@ -572,6 +573,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 21:47 (UTC) | A slow time that had passed | 46 minutes later the same five ways to ws24 took 1.0 to 1.5 s. So its cause was a passing one, and is not known: ws24 or lighthouse, which had just run all tests, may have been busy. A test by hand comes too late for that, so slow times are written down when they happen. The first real use also showed a wrong label: the sign-in to Darkhouse on the way was called "waiting for its ssh server" of ws24 |
 | 28 Dec, after 22:45 (UTC) | Less to look past | Copy and paste with a node's desktop works in real use. The page was still long: each node in trouble also showed all that was well, and the same explanation stood below each of them. What tests with people say was looked up first, see [What is folded away, and why](#what-is-folded-away-and-why). The same log showed one sign-in to Darkhouse through the mesh of 3.9 s, 3.1 s of it for reaching it, while its Wi-Fi took 0.9 s |
 | 29 Dec, after 00:20 (UTC) | An audit of the whole repository | A closed node in "Network" opened again by itself after "Show it"; a mistake of the version before. The backend answered under any name, unlike the control desk. One of its packages, starlette 0.41.3, had 7 known weak points; by their descriptions none touched what is used here. There was no license. All four are fixed. Their tests found one more: a click on the node that was chosen already emptied its list of programs until another node was chosen. What it also found is in [What comes next](#what-comes-next) |
+| 29 Dec, after 01:20 (UTC) | Full screen that fills the screen | Its owner saw that it did not, and that it jumped at times. The title, buttons and messages took their height from the picture, and each time one of them came or went, the picture changed its size: in a test between 1059 × 662 and 1118 × 699 dots of 1280 × 800, and in the page it moved by 37 dots. Now they lie on top of it, and in the page their line is always there |
 
 Five rules came out of the mistakes on the way:
 
