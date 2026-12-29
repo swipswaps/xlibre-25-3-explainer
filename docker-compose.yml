@@ -1,3 +1,6 @@
+# One name, whatever the folder is called: two copies would take the containers and ports from each other.
+# Ref: https://docs.docker.com/compose/how-tos/project-name/
+name: xlibre-25-3-explainer
 services:
   backend:
     # Runs as the owner of the data folder, whoever that is, so that it can write there and you can read it.
@@ -19,7 +22,10 @@ services:
     volumes:
       - /var/log:/var/log:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
-      - ./data:/data
+      # Z: where SELinux watches over containers, as with Fedora's own Docker, this folder is marked as theirs. Without SELinux
+      # it does nothing. The two folders above belong to the system, so they keep their marks; what is in them is only extra.
+      # Ref: https://docs.docker.com/engine/storage/bind-mounts/#configure-the-selinux-label
+      - ./data:/data:Z
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 5s
@@ -37,4 +43,10 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    # So that "docker compose up --wait" ends when the page answers, not when its container exists.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped

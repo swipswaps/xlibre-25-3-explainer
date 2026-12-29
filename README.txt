@@ -12,13 +12,17 @@ Live site:  https://swipswaps.github.io/xlibre-25-3-explainer/
 
 QUICK START
 
-  python3 scripts/host_probe.py
-  docker compose up -d --build
-  xdg-open http://127.0.0.1:8080/
+  bash install.sh               install it, and later update it
+  bash install.sh --check       only say what is missing
+  bash install.sh --uninstall   remove it; your notes stay
+Its first lines explain the other options. The log is in ~/.cache/xlab.
 
-Port 8080 taken?  echo FRONTEND_PORT=8081 > .env    then the same again
+By hand:
+  python3 scripts/host_probe.py
+  python3 scripts/page_port.py  a free port, 8080 if possible
+  docker compose up -d --build --wait
 The storage always uses port 8000.
-The ship script reuses whichever port your frontend already has.
+The page keeps the port that it has.
 
 
 THE CONTROL DESK
@@ -242,7 +246,7 @@ xlab.sh sixel opens another terminal
 "address already in use", or "port is already allocated"
   The message names the port, 8080 (page) or 8000 (storage). See which
   program has it:   ss -ltnp 'sport = :8080'    or    docker ps
-  Another port for the page:   echo FRONTEND_PORT=8081 > .env
+  Another port for the page:   python3 scripts/page_port.py
 
 "vite: command not found"
   Run  npm ci  first.

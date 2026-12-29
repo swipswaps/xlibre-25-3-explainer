@@ -694,7 +694,7 @@ def main(args):
             print(f"[SUCCESS] {node['name']}: {ask(node, nodes, 'start', *rest).strip()}")
         elif op == "setup":
             url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=HERE, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-            argv, text = agent(node, nodes, "setup", url, json.dumps(nodes))
+            argv, text = agent(node, nodes, "setup", url, json.dumps(nodes), (HERE.parent / "install.sh").read_text())
             with subprocess.Popen(argv, stdin=subprocess.PIPE, env=quiet_env()) as proc:
                 proc.stdin.write(text)
                 proc.stdin.flush()

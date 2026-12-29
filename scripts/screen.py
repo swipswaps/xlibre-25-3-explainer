@@ -881,7 +881,7 @@ def listen():
     try:
         p, names = ctypes.CDLL("libpulse-simple.so.0"), ctypes.CDLL("libpulse.so.0")
     except OSError:
-        raise SystemExit("no sound: the library libpulse-simple is not installed there (Fedora: sudo dnf install pulseaudio-libs)") from None
+        raise SystemExit("no sound: the library libpulse-simple is not installed there (the package pulseaudio-libs in Fedora, libpulse0 in Ubuntu and Debian)") from None
     p.pa_simple_new.restype, names.pa_strerror.restype = ctypes.c_void_p, ctypes.c_char_p
     p.pa_simple_new.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int] + [ctypes.c_char_p] * 2 + [ctypes.c_void_p] * 4
     p.pa_simple_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]

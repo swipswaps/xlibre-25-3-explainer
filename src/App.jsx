@@ -34,7 +34,7 @@ const SHOW = {
   'use.window': 'Copy command to run', 'use.terminal': 'What do you want to do?',
   'sync.bad': 'Synchronization', 'sync.good': 'Synchronization', 'sixel.patch': 'What changed on screen', 'sixel.take': 'Download .six file',
   'ns.deny': 'A client in', 'ns.root': 'A client in', 'ns.conf': 'Copy test', 'kms.rotate': 'Rotation', 'kms.cmd': 'Copy command',
-  'backend.online': 'Connect now', 'backend.probe': 'Copy commands', 'notes.save': 'Note', 'notes.search': 'Search notes'
+  'backend.online': 'Connect now', 'backend.probe': 'Copy install command', 'notes.save': 'Note', 'notes.search': 'Search notes'
 };
 const show = (key) => {
   const el = [...document.querySelectorAll('section button, section select, section input')].find((e) => (e.getAttribute('aria-label') || e.textContent) === SHOW[key]);
@@ -534,12 +534,14 @@ function Blocked() {
 }
 
 function BackendStep({ backend, probe, connect }) {
-  const commands = 'python3 scripts/host_probe.py\ndocker compose up -d --build\ncurl -fsS http://127.0.0.1:8000/api/health';
+  // On the public site, the script comes from the repository that this site belongs to, also for a fork.
+  const { hostname, pathname } = window.location;
+  const commands = LOCAL ? 'bash install.sh' : `bash -c "$(curl -fsSL https://raw.githubusercontent.com/${hostname.split('.')[0]}/${pathname.split('/')[1]}/main/install.sh)"`;
   return (
     <>
-      <p>Run these in the repository folder:</p>
+      <p>{LOCAL ? 'Run this in the repository folder.' : 'Run this in a terminal on your Linux computer.'} It needs Docker, never uses sudo, and says what is missing. Run it again to update.</p>
       <pre>{commands}</pre>
-      <div className="row"><Copy text={commands} label="Copy commands" /><button type="button" onClick={connect}>Connect now</button></div>
+      <div className="row"><Copy text={commands} label="Copy install command" /><button type="button" onClick={connect}>Connect now</button></div>
       <p className={backend.online ? 'ok' : 'warn'}>{backend.online ? 'Connected.' : `Not connected${backend.error ? `: ${backend.error}` : ''}.`}</p>
       {!backend.online && <Blocked />}
       {probe && <pre data-testid="probe">{JSON.stringify(probe, (k, v) => (k === 'picture' && v ? `${v.length} characters` : v), 2)}</pre>}

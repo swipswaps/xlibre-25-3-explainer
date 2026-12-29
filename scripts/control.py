@@ -875,7 +875,7 @@ class Control:
             if not events:
                 return None
             if not look.control:
-                raise Refused("mouse and keyboard need the library libXtst there: sudo dnf install libXtst")
+                raise Refused("mouse and keyboard need the library libXtst there: the package libXtst in Fedora, libxtst6 in Ubuntu and Debian")
             return look.write(json.dumps({"input": events}).encode() + b"\n")
         if act == "window" and want.get("own") and want.get("action") in windows.ACTIONS:  # on your own desktop
             return self.arrange({}, want["action"], str(want.get("id", "")))

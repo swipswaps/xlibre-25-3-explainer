@@ -15,11 +15,10 @@ Operations, chosen by nodes.py:
   tasks WORDS            what runs there, and ending, pausing or slowing it: tasks.py
   unit WHAT SCOPE NAME   what systemd knows of a service there, or stop, start, restart or switch it off: units.py
   messages COUNT         the newest errors and warnings there, word for word: messages.py
-  setup URL NODES        put the project there and start its page
+  setup URL NODES TEXT   put the project there and start its page, with the text of install.sh
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
 """
 import contextlib
-import glob
 import json
 import os
 import re
@@ -241,43 +240,17 @@ def start(words):
     print("started on that node's desktop")
 
 
-def setup(url, nodes):
-    """Get the project, look at this computer, start the page. Your list of nodes goes along, unless there is one already."""
-    for program, package in (("git", "git"), ("docker", "docker-cli docker-compose"), ("python3", "python3")):
-        if not shutil.which(program):
-            raise SystemExit(f"it needs {program} first: sudo dnf install {package}")
-    home = os.path.expanduser("~")
-    name = "xlibre-25-3-explainer"
-    folder = next((f for f in [f"{home}/{name}", *sorted(glob.glob(f"{home}/Documents/*/repo/{name}"))] if os.path.isdir(f + "/.git")), f"{home}/{name}")
-
-    def run(*words, **env):
-        print("--- " + shlex.join(words), flush=True)
-        if subprocess.call(words, cwd=folder if os.path.isdir(folder) else home, env={**os.environ, **env}, stdin=subprocess.DEVNULL):
-            raise SystemExit(f"[FAILURE] this step did not work: {shlex.join(words)}")
-    run("docker", "info", "--format", "docker {{.ServerVersion}}")
-    if os.path.isdir(folder):
-        run("git", "pull", "--ff-only")
-    else:
-        run("git", "clone", url, folder)
-    file = folder + "/data/page.port"
-    if os.path.exists(file):
-        with open(file) as f:
-            port = f.read().strip()
-    else:
-        for port in map(str, range(8080, 8180)):
-            with socket.socket() as s:
-                if s.connect_ex(("127.0.0.1", int(port))):
-                    break
-        with open(file, "w") as f:
-            f.write(port + "\n")
-    subprocess.run(["python3", "scripts/host_probe.py", "data/host_probe.json"], cwd=folder, env={**os.environ, **(desktop() or {})}, stdout=subprocess.DEVNULL, check=True)
-    run("docker", "compose", "up", "-d", "--build", FRONTEND_PORT=port)
-    mine = os.path.join(os.environ.get("XDG_CONFIG_HOME") or home + "/.config", "xlab/nodes.json")
+def setup(url, nodes, script):
+    """The same install.sh as anywhere else, sent along by the computer that you sit at. Your list of nodes goes with it,
+    unless there is one already."""
+    if subprocess.call(["bash", "-c", script, "install.sh", "--from", url, "--no-servers", "--no-open"], cwd=os.path.expanduser("~"), env={**os.environ, **(desktop() or {})}, stdin=subprocess.DEVNULL):
+        raise SystemExit("[FAILURE] the project is not ready there; the reason is above")
+    mine = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "xlab/nodes.json")
     if not os.path.exists(mine):
         os.makedirs(os.path.dirname(mine), exist_ok=True)
         with os.fdopen(os.open(mine, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
             json.dump(json.loads(nodes), f, indent=1)
-    print(f"[SUCCESS] ready. On that node, run: {folder}/scripts/xlab.sh control", flush=True)
+    print("[SUCCESS] ready. Open it on that node with the line above", flush=True)
 
 
 def main(op, rest):
@@ -293,7 +266,7 @@ def main(op, rest):
         print(json.dumps(menus.plain(menus.read())))
     elif op == "start" and rest:
         start([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])
-    elif op == "setup" and len(rest) == 2:
+    elif op == "setup" and len(rest) == 3:
         setup(*rest)
     elif op == "plan" and rest:
         print(json.dumps(plan([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])))

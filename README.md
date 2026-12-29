@@ -24,6 +24,26 @@ Your desktop keeps its own X server the whole time.
 | about 1 GB of disk, and the Internet while it builds | 667 MB for the servers, 220 MB for the storage, 75 MB for the page |
 | the ports 8080 and 8000 of this computer | the page and its storage. Both listen on 127.0.0.1 only, so no other computer reaches them |
 
+**With one command.** It checks what is there, gets the project, starts it, waits until it answers, opens the page and builds the 25.3.0 servers:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/swipswaps/xlibre-25-3-explainer/main/install.sh)"
+```
+
+The same from a copy of your own, which you can read first:
+
+```bash
+git clone https://github.com/swipswaps/xlibre-25-3-explainer.git && bash xlibre-25-3-explainer/install.sh
+```
+
+- **It never uses `sudo` and asks nothing.** If Docker or Git is missing, it prints the commands for your system (Fedora, Ubuntu, Debian) and stops before it changes anything. Do these, then run the same command again.
+- **The same command updates it.** Your notes, results, history and port stay. If the new version cannot be built, the old one goes on running.
+- **An error says what to do.** It shows the lines around the error. Every step has its time and result in a log in `~/.cache/xlab`.
+- `--check` only looks. `--uninstall` removes it, but not your notes. `--version NAME` takes a tag or commit. `--port`, `--dir`, `--from`, `--no-servers` and `--no-open` are explained at the top of [install.sh](install.sh). With curl, options go after a name: `bash -c "$(curl …)" xlab --check`.
+- One command cannot give you an administrator's rights, a new login after you joined the group `docker`, or an X11 desktop. Without a desktop the page still works.
+
+The rest of this chapter is the same by hand.
+
 Docker on Fedora, from [Docker's own instructions][s-docker]. If another Docker is installed already and works, keep it:
 
 ```bash
@@ -54,7 +74,7 @@ docker compose port frontend 80                 # the address of the page
 curl -fsS http://127.0.0.1:8000/api/health      # {"status":"ok", ...}
 ```
 
-**Another port for the page:** `echo FRONTEND_PORT=8081 > .env`, then `docker compose up -d`. The file keeps it for the next time too.
+**Another port for the page:** `python3 scripts/page_port.py 8081`, then `docker compose up -d`. It is kept in `.env` for the next time too.
 
 **Update:** `git pull --ff-only`, `docker compose up -d --build`, then `scripts/xlab.sh control`. Your notes, results and history stay.
 
@@ -199,7 +219,7 @@ The same in pictures, from a history that your computer records in an SQLite fil
 In a terminal: `scripts/xlab.sh node messages` for the newest errors and warnings of every node, `scripts/xlab.sh node messages attic 50` for more of one, and
 `scripts/xlab.sh node cost` for what the task manager itself costs each node, measured there.
 
-"Put this desk there" installs this project on a node, so that you can manage all nodes from any of them.
+"Put this desk there" runs the same [install.sh](install.sh) on a node, so that you can manage all nodes from any of them.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
 - "Set up sign-in" opens a terminal in which ssh itself asks you. No password passes through the page.
@@ -425,8 +445,10 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | "permission denied while trying to connect to the docker API" | your login may not use Docker yet | `sudo usermod -aG docker $USER`, then log out and in again. `groups` must list `docker` |
 | "failed to connect to the docker API … check if the path is correct and if the daemon is running" | Docker does not run | `sudo systemctl enable --now docker`. If that fails, `journalctl -u docker` says why |
 | "unknown shorthand flag: 'd' in -d" | Docker's Compose plugin is missing | `sudo dnf install docker-compose-plugin` from Docker's repository, or the package of your system |
-| "failed to bind host port 127.0.0.1:8080/tcp: address already in use" (or "port is already allocated") | another program has the port of the page | `echo FRONTEND_PORT=8081 > .env`, then `docker compose up -d` |
+| "failed to bind host port 127.0.0.1:8080/tcp: address already in use" (or "port is already allocated") | another program has the port of the page | `python3 scripts/page_port.py` chooses a free one, then `docker compose up -d` |
 | the same with port 8000 | another program has the port of the storage. This one is fixed, because the page and the public site look for it there | `ss -ltnp 'sport = :8000'` names the program, `docker ps` the container. Stop it, then `docker compose up -d` |
+| "another copy is installed in …" | two copies on one computer would take the ports and containers from each other | update that copy, or stop it first as the message says |
+| "PermissionError: … '/data'" in `docker compose logs` | SELinux, or a `data/` that belongs to somebody else | since 29 December the folder is marked for SELinux; `ls -ldZ data` shows whose it is |
 | "failed to solve: … did not complete successfully" | a download failed while an image was built. The reason is some lines above | check the connection, then run the same command again: finished parts are kept. Behind a proxy, Docker needs [its settings][s-dockerproxy] |
 | "your local page does not answer at …" | its containers do not run | `docker compose up -d`; then `docker compose ps -a` and `docker compose logs --tail 50` |
 | step 5 of the page says "No card detected" | the page does not know your computer yet | `python3 scripts/host_probe.py` here, not in a container; then "Connect now" |
@@ -574,6 +596,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 22:45 (UTC) | Less to look past | Copy and paste with a node's desktop works in real use. The page was still long: each node in trouble also showed all that was well, and the same explanation stood below each of them. What tests with people say was looked up first, see [What is folded away, and why](#what-is-folded-away-and-why). The same log showed one sign-in to Darkhouse through the mesh of 3.9 s, 3.1 s of it for reaching it, while its Wi-Fi took 0.9 s |
 | 29 Dec, after 00:20 (UTC) | An audit of the whole repository | A closed node in "Network" opened again by itself after "Show it"; a mistake of the version before. The backend answered under any name, unlike the control desk. One of its packages, starlette 0.41.3, had 7 known weak points; by their descriptions none touched what is used here. There was no license. All four are fixed. Their tests found one more: a click on the node that was chosen already emptied its list of programs until another node was chosen. What it also found is in [What comes next](#what-comes-next) |
 | 29 Dec, after 01:20 (UTC) | Full screen that fills the screen | Its owner saw that it did not, and that it jumped at times. The title, buttons and messages took their height from the picture, and each time one of them came or went, the picture changed its size: in a test between 1059 × 662 and 1118 × 699 dots of 1280 × 800, and in the page it moved by 37 dots. Now they lie on top of it, and in the page their line is always there |
+| 29 Dec, after 14:30 (UTC) | One command to install it | "Can it be used with a one-shot curl or git clone?" It took ten commands, and what was missing showed up one at a time, late. "Put this desk there" had half of an installer already, with faults of its own: the port it chose was forgotten by the next `docker compose up`. Now both are one script. Its tests found a fault before anyone else did: saving the port could join two lines of `.env` |
 
 Five rules came out of the mistakes on the way:
 
@@ -601,7 +624,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Confirmed by its owner in real use on 28 December |
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
-| Installation | tried anew on 28 December | a fresh copy in a container host, its usual faults one by one, and its removal |
+| Installation with one command | new on 29 December | 67 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, a version that cannot be built, removal. Also through ssh, from a container. SELinux could not be tested there, and neither could a new computer of a real person |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -746,6 +769,7 @@ What this project relies on, in the words of those who made it. Each quote was c
 | What it is about | Source | Quote |
 | --- | --- | --- |
 | the group `docker` | [Docker, after installing][s-dockergroup] | "grants root-level privileges to the user" |
+| a download that is cut off must do nothing | [Docker's own install.sh][s-getdocker] | "wrapped up in a function so that we have some protection" |
 | 25.3.0 is a beta | [XLibre 25.3 changes][changes] | "We released 25.3.0 on 2026-12-21 as the first beta of the 25.3 series." |
 | what Xnamespace does | [Xnamespace.md][s-ns], XLibre | "This extension separates clients into several namespaces" |
 | the page asks, the node answers | [RFC 6143][s-vnc], The Remote Framebuffer Protocol, section 3 | "The update protocol is demand-driven by the client." |
@@ -794,6 +818,7 @@ Books for the background, not quoted here. The numbers were looked up in Open Li
 ```bash
 node scripts/test_xnamespace_logic.mjs                      # the labs' logic
 bash scripts/test_xlab.sh                                   # how xlab.sh judges; most cases were once a mistake
+bash scripts/test_install.sh                                # what install.sh says; with "real" it installs and removes for real
 npm ci && npm run build                                     # the page
 LOCAL_URL=http://127.0.0.1:8080/ npx playwright test        # the page in a browser
 ```
@@ -866,6 +891,7 @@ container images that are downloaded have licenses of their own.
 [s-rtl]: https://bugs.launchpad.net/ubuntu/+source/linux/+bug/1365844
 [s-nmconn]: https://networkmanager.dev/docs/api/latest/NetworkManager.conf.html
 [s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
+[s-getdocker]: https://github.com/docker/docker-install/blob/master/install.sh
 [s-penalty]: https://man.openbsd.org/sshd_config#PerSourcePenalties
 [s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
 [s-icccm]: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html#Peer_to_Peer_Communication_by_Means_of_Selections

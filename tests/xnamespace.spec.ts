@@ -591,6 +591,8 @@ test('GitHub Pages: when blocked, says why and offers the other address', async 
   await step(page, 'Backend');
   await expect(page.getByTestId('blocked')).toContainText('uBlock');
   await expect(page.getByRole('link', { name: 'http://127.0.0.1:8081/' })).toBeVisible();
+  const site = new URL(PAGES_URL); // the command that installs your own copy names the repository of this site
+  await expect(page.getByText(`${site.hostname.split('.')[0]}${site.pathname}main/install.sh`)).toBeVisible();
 });
 
 test('GitHub Pages: connects to the real backend once allowed', async ({ page, context }) => {

@@ -39,8 +39,21 @@ jobs:
         with:
           path: ./dist
 
+  # A stranger's computer: install.sh with real Docker, and what goes wrong there. Nothing is published if this fails.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install, update, break and remove it
+        run: bash scripts/test_install.sh real
+
   deploy:
-    needs: build
+    needs: [build, install]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

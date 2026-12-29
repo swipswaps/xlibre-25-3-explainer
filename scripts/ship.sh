@@ -50,7 +50,7 @@ dependencies() {
   npm ci --no-fund && printf '%s\n' "$want" > "$stamp"
 }
 
-unit_tests() { node scripts/test_xnamespace_logic.mjs && bash scripts/test_xlab.sh; }
+unit_tests() { node scripts/test_xnamespace_logic.mjs && bash scripts/test_xlab.sh && bash scripts/test_install.sh; }
 
 preflight() {
   local t missing=0
@@ -115,33 +115,14 @@ apply_patch() {
 syntax() {
   local f
   for f in backend/*.py scripts/*.py; do python3 -m py_compile "$f" || return 2; done
-  for f in scripts/*.sh scripts/desktop-bin/* lab/xsixel-demo; do bash -n "$f" || return 2; done
+  for f in install.sh scripts/*.sh scripts/desktop-bin/* lab/xsixel-demo; do bash -n "$f" || return 2; done
 }
 
 bundle() { npm run build && test -s dist/index.html; }
 asset() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$@"; }
 
-free_port() {
-  python3 - <<'PY'
-import socket
-for port in range(8080, 8180):
-    with socket.socket() as s:
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            continue
-        print(port)
-        break
-PY
-}
-
-page_port() { # keep the port that the page already has
-  local current
-  current="$(docker compose port frontend 80)"
-  FRONTEND_PORT="${current##*:}"
-  case "$FRONTEND_PORT" in ''|0|*[!0-9]*) FRONTEND_PORT="$(free_port)" ;; esac
-  export FRONTEND_PORT
-  mkdir -p data && printf '%s\n' "$FRONTEND_PORT" > data/page.port
+page_port() { # the one that the page has already; saved for the next "docker compose up" too
+  FRONTEND_PORT="$(python3 scripts/page_port.py)" && export FRONTEND_PORT && printf 'the page: port %s\n' "$FRONTEND_PORT"
 }
 
 image() { # service, files: build its image only when one of the files changed
@@ -311,7 +292,7 @@ work() {
   if ! gate patch apply_patch || ! gate dependencies dependencies \
     || ! gate "unit tests" unit_tests \
     || ! gate syntax syntax || ! gate build bundle; then restore; return 2; fi
-  page_port
+  gate "page port" page_port || { restore; return 2; }
   printf '\n--- host probe\n'
   if python3 scripts/host_probe.py data/host_probe.json >/dev/null; then log_result "host probe" PASS "data/host_probe.json"
   else log_result "host probe" FAIL "see the error above; the site still works"; fi

@@ -49,7 +49,7 @@ SIZE="${XLAB_SIZE:-1100x700}"
 mkdir -p "$DIR" && chmod 700 "$DIR" || exit 2
 
 say() { printf '%s\n' "$*" >&2; }
-need() { command -v "$1" >/dev/null || { say "missing: $1 (sudo dnf install $2)"; exit 2; }; }
+need() { command -v "$1" >/dev/null || { say "missing: $1. What to do about it: bash $HERE/install.sh --check"; exit 2; }; }
 # A new random key for one display. Ref: file format in https://gitlab.freedesktop.org/xorg/lib/libxau (README)
 new_key() { # file, display number
   python3 - "$1" "$2" <<'PY'
@@ -75,7 +75,7 @@ program() { command -v "$1" >/dev/null || { say "no such program: $1"; exit 2; }
 
 build() { # rebuilt only when lab/ changed
   local want have
-  need docker docker-cli
+  need docker
   want="$(cat "$HERE/lab/Dockerfile" "$HERE/lab/xsixel-demo" | sha256sum | cut -c1-16)"
   have="$(docker image ls -q --filter "label=xlab=${want}" "$IMAGE")"
   [ -n "$have" ] && return 0
@@ -321,7 +321,7 @@ open_window() { # name
     [ -e "$DIR/$1.bus" ] || attend "$1"  # opened by an earlier version of this script
     return 0
   fi
-  need docker docker-cli
+  need docker
   [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
   build || return 2
   local n i id auth="$DIR/$1.xauth"
@@ -412,7 +412,7 @@ start_program() { # name, program
   if [ "$#" -gt 0 ]; then
     program "$1"; set -- "$(command -v "$1")" "${@:2}"
     if in_terminal "$1"; then
-      a_terminal || { event FAILURE "$label needs a terminal, and none that xlab.sh knows is installed. For example: sudo dnf install xterm"; return 2; }
+      a_terminal || { event FAILURE "$label needs a terminal, and none that xlab.sh knows is installed. For example the package xterm"; return 2; }
       set -- "${TERM_WORDS[@]}" "$@"
     fi
   fi
@@ -843,7 +843,7 @@ compare() { # programs
   local TESTING=1 list=() cmd words label n=0 cause text box="xprobe-$$" same normal again
   if [ "$#" -gt 0 ]; then list=("$@"); else mapfile -t list < <(python3 "$HERE/scripts/program_tests.py" failed); fi
   [ "${#list[@]}" -gt 0 ] || { say "no tested program has failed, so there is nothing to compare"; return 0; }
-  need docker docker-cli
+  need docker
   [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty)"; return 2; }
   build || return 2
   desktop -d --name "$box" "$IMAGE" sleep 3600 >/dev/null || return 2
@@ -934,7 +934,7 @@ clipboard() { # read|write
 }
 carry() { # in|out, name
   local name="${2:-}" text window
-  command -v xclip >/dev/null || command -v xsel >/dev/null || { event FAILURE "copying text needs xclip: sudo dnf install xclip"; return 2; }
+  command -v xclip >/dev/null || command -v xsel >/dev/null || { event FAILURE "copying text needs the package xclip"; return 2; }
   if [ -z "$name" ]; then
     name="$(names)"
     [ "$(printf '%s\n' "$name" | wc -l)" -eq 1 ] || { event FAILURE "several windows are open, so name one: $(printf '%s' "$name" | tr '\n' ' ')"; return 2; }

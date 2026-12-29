@@ -61,7 +61,7 @@ class Links:
     def now(self, owners, clock=time.monotonic):
         """OWNERS: inode of a socket: process. Rates are bytes per second since the last time; nothing before the second one."""
         if not self.there:
-            return {"why": "ss is not installed there: sudo dnf install iproute", "near": [], "far": []}
+            return {"why": "ss is not installed there: the package iproute (Fedora) or iproute2 (Ubuntu, Debian)", "near": [], "far": []}
         done = subprocess.run([self.there, "-HtneiO", "state", "established"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", timeout=10, check=False)
         if done.returncode:
             return {"why": done.stderr.strip()[-300:] or f"ss ended with code {done.returncode}", "near": [], "far": []}
