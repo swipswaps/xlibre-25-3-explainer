@@ -1,0 +1,367 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md README.txt docker-compose.yml install.sh nginx.conf scripts/build_times.py scripts/page_port.py scripts/program_tests.py scripts/ship.sh scripts/test_install.sh scripts/xlab.sh src/App.jsx tests/xnamespace.spec.ts vite.config.js
+before
+[PASS] 2026-12-29T18:00:32Z preflight: exit 0, 2 s
+
+--- backup
+[PASS] 2026-12-29T18:00:33Z backup: exit 0, 1 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-29T18:00:33Z patch: exit 0, 0 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-29T18:00:34Z dependencies: exit 0, 1 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 8.154072
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.828281
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 102.153903
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 18.900087
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 2.004175
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 27.163012
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 194.701811
+ok 1 - dnfdragora: the reason is not the last line
+ok 2 - mpv: its own settings are not a reason
+ok 3 - a Python error is a reason
+ok 4 - a crash is named
+ok 5 - being stopped is not a crash
+ok 6 - a crash trace, first thread only
+ok 7 - idle bus helpers are not the program
+ok 8 - the program itself is found
+ok 9 - mpv never looks for a graphics card here
+ok 10 - kate gets no options
+ok 11 - keys: a menu opens
+ok 12 - keys: a blinking cursor is not an answer
+ok 13 - keys: a clock tells nothing
+ok 14 - keys: and nothing is pressed then
+ok 15 - keys: nothing that an editor would write down
+ok 16 - typing: good
+ok 17 - typing: layout
+ok 18 - typing: deaf
+ok 19 - typing: never into another file
+ok 20 - typing: kate is an editor
+ok 21 - typing: LibreOffice needs --writer
+ok 22 - typing: LibreOffice marks up the text
+ok 23 - typing: not when you name a file
+ok 24 - htop needs a terminal
+ok 25 - kate does not
+ok 26 - a program is found by its mark
+ok 27 - and is gone when it has ended
+ok 28 - a sign-in link is logged without its secret
+ok 29 - compare: works there, failed twice here
+ok 30 - compare: one failure can be chance
+ok 31 - compare: works only with normal settings
+ok 32 - compare: chance with normal settings
+ok 33 - compare: works nowhere
+ok 34 - compare: open on the desktop already
+ok 35 - compare: no password
+Exception in thread Thread-73 (work):
+Traceback (most recent call last):
+  File "/usr/lib64/python3.14/threading.py", line 1082, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/lib64/python3.14/threading.py", line 1024, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/scripts/control.py", line 297, in work
+    self.changed(node, todo())
+                       ~~~~^^
+  File "/home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/scripts/control.py", line 289, in <lambda>
+    self.work(node, lambda: paths.back(node, self.list, self.found(node)) if back else every())
+                                                                                       ~~~~~^^
+  File "/home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/scripts/control.py", line 286, in every
+    rows, best = paths.test(node, self.list)
+                 ~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/home/owner/Documents/6b2e97f7-0a58-83e9-9c99-da6cd4980351/repo/xlibre-25-3-explainer/scripts/paths.py", line 318, in test
+    jobs = [pool.submit(attempt, node, every, w, i * APART) for i, w in enumerate(group)]
+            ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib64/python3.14/concurrent/futures/thread.py", line 207, in submit
+    raise RuntimeError('cannot schedule new futures after '
+                       'interpreter shutdown')
+RuntimeError: cannot schedule new futures after interpreter shutdown
+Exception in thread Thread-69 (work):
+ok 36 - control: obeys only your page
+ok 37 - nodes: ssh gets words, never options or commands
+1..37
+ok 1 - nothing is there: code 2
+ok 2 - it says: MISSING  git
+ok 3 - it says: MISSING  docker
+ok 4 - it says: Nothing was changed
+ok 5 - it says: log out and in again
+ok 6 - and no folder was made
+ok 7 - but a log was
+ok 8 - and nothing else is left there
+ok 9 - it says: MISSING  the right to use Docker
+ok 10 - it does not say: systemctl enable
+ok 11 - it says: MISSING  a running Docker
+ok 12 - it does not say: usermod
+ok 13 - it says: MISSING  Docker's Compose plugin
+ok 14 - it says: docker-compose
+ok 15 - it says: this is Podman under the name of Docker
+ok 16 - an unknown word is refused
+ok 17 - a word without its value is refused
+ok 18 - an address cannot be an option for git
+ok 19 - help
+ok 20 - help, as with curl
+ok 21 - another shell than bash is refused
+ok 22 - it says: this needs bash
+ok 23 - cut off at 22 places, it never does anything
+ok 24 - page and storage keep their ports, avoid taken ones and say who has them, and .env keeps its other lines
+ok 25 - a slow step is explained by what the kernel counted
+ok 26 - about a quick one it says nothing
+1..26
+# all 26 passed
+[INFO] of that time, something waited for the disk in 19 %, for memory in 2 %, for a processor in 4 %: so it waited for the network, or on purpose
+[PASS] 2026-12-29T18:00:56Z unit tests: exit 0, 22 s
+
+--- syntax
+[PASS] 2026-12-29T18:01:00Z syntax: exit 0, 4 s
+
+--- build
+vite v6.4.6 building for production...
+transforming...
+✓ 77 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                         1.01 kB │ gzip:   0.64 kB
+dist/assets/Buffers3D-8aW0k_xs.js       1.75 kB │ gzip:   1.04 kB
+dist/assets/City--6temsNn.js           35.49 kB │ gzip:  11.42 kB
+dist/assets/index-CmqbuZ7f.js         423.88 kB │ gzip: 139.55 kB
+dist/assets/three.module-Ck4MsmO0.js  484.79 kB │ gzip: 122.66 kB
+✓ built in 6.54s
+[PASS] 2026-12-29T18:01:08Z build: exit 0, 8 s
+
+--- page port
+the page: port 8081
+[PASS] 2026-12-29T18:01:10Z page port: exit 0, 2 s
+
+--- host probe
+[PASS] 2026-12-29T18:01:11Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+ Image xlibre-25-3-explainer-frontend Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.26kB done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile.frontend
+#2 transferring dockerfile:
+#2 transferring dockerfile: 815B done
+#2 DONE 0.6s
+
+#3 [internal] load metadata for docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+#3 DONE 14.8s
+
+#4 [internal] load .dockerignore
+#4 transferring context:
+#4 transferring context: 399B done
+#4 DONE 0.5s
+
+#5 [internal] load build context
+#5 transferring context: 949.76kB 0.0s done
+#5 DONE 1.1s
+
+#6 [web 1/2] FROM docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+#6 resolve docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+#6 resolve docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 1.6s done
+#6 CACHED
+
+#7 [web 2/2] COPY nginx.conf /etc/nginx/conf.d/default.conf
+#7 DONE 5.6s
+
+#8 [prebuilt 1/1] COPY dist /usr/share/nginx/html
+#8 DONE 4.3s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 7.2s done
+#9 exporting manifest sha256:bdd446ba4f5c69223f3d5889bffcb1012ff01af342a1ed29fed614ee06ffce54
+#9 exporting manifest sha256:bdd446ba4f5c69223f3d5889bffcb1012ff01af342a1ed29fed614ee06ffce54 0.5s done
+#9 exporting config sha256:9718953f91e43b23f66032ddd37b326a28ef8767c8dd276e9575eaf9f511065c
+#9 exporting config sha256:9718953f91e43b23f66032ddd37b326a28ef8767c8dd276e9575eaf9f511065c 0.6s done
+#9 exporting attestation manifest sha256:bfab3525e16e1ee9a6426b7ad781bcc0b5a7593e537b7760207eb962fcf639e1
+#9 exporting attestation manifest sha256:bfab3525e16e1ee9a6426b7ad781bcc0b5a7593e537b7760207eb962fcf639e1 0.6s done
+#9 exporting manifest list sha256:137c6611036253ac916cb464ac36dbce3bfab3dd9aeabbe347b141d370b19be9
+#9 exporting manifest list sha256:137c6611036253ac916cb464ac36dbce3bfab3dd9aeabbe347b141d370b19be9 0.4s done
+#9 naming to docker.io/library/xlibre-25-3-explainer-frontend:latest
+#9 naming to docker.io/library/xlibre-25-3-explainer-frontend:latest 0.1s done
+#9 unpacking to docker.io/library/xlibre-25-3-explainer-frontend:latest
+#9 unpacking to docker.io/library/xlibre-25-3-explainer-frontend:latest 1.9s done
+#9 DONE 12.1s
+
+#10 resolving provenance for metadata file
+#10 DONE 0.0s
+ Image xlibre-25-3-explainer-frontend Built 
+[INFO] this took 47 s. Its longest steps (several run at the same time):
+    14.8 s  [internal] load metadata for docker.io/library/nginx:1.27-alpine
+    12.1 s  exporting to image
+     5.6 s  [web 2/2] COPY nginx.conf /etc/nginx/conf.d/default.conf
+     4.3 s  [prebuilt 1/1] COPY dist /usr/share/nginx/html
+[INFO] of that time, something waited for the disk in 35 %, for memory in 0 %, for a processor in 3 %: no single cause
+[INFO] a small write to the disk takes 112 ms, which is slow: under 10 is usual for an SSD
+[INFO] Docker Hub answers after 100 ms, 60 ms, 66 ms (list, sign-in, files)
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-frontend-1 Recreate 
+ Container xlibre-25-3-explainer-frontend-1 Recreated 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-frontend-1 Starting 
+ Container xlibre-25-3-explainer-frontend-1 Started 
+ Container xlibre-25-3-explainer-frontend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-frontend-1 Healthy 
+local page: assets/index-CmqbuZ7f.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[INFO] of that time, something waited for the disk in 33 %, for memory in 0 %, for a processor in 3 %: no single cause
+[PASS] 2026-12-29T18:02:23Z docker stack: exit 0, 72 s
+
+--- notes API
+save 332 ms, search 8 ms, mode fts5, found 1, after delete 0
+under another name: refused with 400
+[PASS] 2026-12-29T18:02:24Z notes API: exit 0, 1 s
+
+--- test browser
+the browser for the tests is here
+[PASS] 2026-12-29T18:02:26Z test browser: exit 0, 2 s
+
+--- e2e local
+
+Running 6 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:60:1 › local: full tour, notes and self-check against the backend (4.3s)
+  ✓  2 tests/xnamespace.spec.ts:86:1 › local: the page leads you through every task (7.3s)
+  ✓  3 tests/xnamespace.spec.ts:162:1 › local: the control desk asks its helper, and copies commands without one (17.1s)
+  ✓  4 tests/xnamespace.spec.ts:545:1 › local: an outdated copy of the page fetches the new one (327ms)
+  ✓  5 tests/xnamespace.spec.ts:554:1 › local: notes written offline reach the backend later (1.0s)
+  ✓  6 tests/xnamespace.spec.ts:570:1 › local: one failed request does not leave the page offline (2.6s)
+
+  6 passed (36.9s)
+[INFO] of that time, something waited for the disk in 11 %, for memory in 1 %, for a processor in 9 %: so it waited for the network, or on purpose
+[PASS] 2026-12-29T18:03:04Z e2e local: exit 0, 38 s
+
+--- commit
+staged files: 14 (at most 14 expected)
+ README.md                |  12 +++--
+ README.txt               |   2 +-
+ docker-compose.yml       |   2 +-
+ install.sh               |  34 +++----------
+ nginx.conf               |  11 +++++
+ scripts/build_times.py   |  52 +++++---------------
+ scripts/page_port.py     | 121 +++++++++++++++++++++++++++++++++++------------
+ scripts/program_tests.py |  22 +++++++++
+ scripts/ship.sh          |   3 +-
+ scripts/test_install.sh  |  42 ++++++++++------
+ scripts/xlab.sh          |   8 ++--
+ src/App.jsx              |   3 +-
+ tests/xnamespace.spec.ts |  12 ++---
+ vite.config.js           |   2 +-
+ 14 files changed, 193 insertions(+), 133 deletions(-)
+[main 7caaaf5] feat: any free port will do, and a taken one is named with its container or service; --rebuild builds once; test says all results
+ 14 files changed, 193 insertions(+), 133 deletions(-)
+[PASS] 2026-12-29T18:03:05Z commit: exit 0, 1 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   e3dbe15..7caaaf5  main -> main
+[PASS] 2026-12-29T18:03:07Z push: exit 0, 2 s
+
+--- deploy
+18:03:14Z run 52581300953: queued -
+18:03:36Z run 52581300953: in_progress -
+18:04:58Z run 52581300953: queued -
+18:05:20Z run 52581300953: in_progress -
+18:05:37Z run 52581300953: completed success
+[INFO] of that time, something waited for the disk in 6 %, for memory in 0 %, for a processor in 2 %: so it waited for the network, or on purpose
+[PASS] 2026-12-29T18:05:37Z deploy: exit 0, 150 s
+
+--- live site
+live: https://swipswaps.github.io/xlibre-25-3-explainer/assets/index-CmqbuZ7f.js
+[PASS] 2026-12-29T18:05:38Z live site: exit 0, 1 s
+
+Local copy, never needs permission: http://127.0.0.1:8081/
+
+--- e2e live
+
+Running 5 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:579:1 › GitHub Pages: a slow answer to the permission prompt still connects (11.8s)
+  ✓  2 tests/xnamespace.spec.ts:590:1 › GitHub Pages: when blocked, says why and offers the other address (550ms)
+  ✓  3 tests/xnamespace.spec.ts:601:1 › GitHub Pages: connects to the real backend once allowed (520ms)
+  ✓  4 tests/xnamespace.spec.ts:608:1 › GitHub Pages: shows your own copy inside itself, with working buttons (1.9s)
+  ✓  5 tests/xnamespace.spec.ts:634:1 › GitHub Pages: tour works without a backend (1.1s)
+
+  5 passed (18.1s)
+[INFO] of that time, something waited for the disk in 4 %, for memory in 0 %, for a processor in 7 %: so it waited for the network, or on purpose
+[PASS] 2026-12-29T18:05:58Z e2e live: exit 0, 20 s
+
+Total time: 328 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 2 s
+  rule 21  backup: PASS exit 0, 1 s
+  rule 9   patch: PASS exit 0, 0 s
+  rule 28  dependencies: PASS exit 0, 1 s
+  rule 3   unit tests: PASS exit 0, 22 s
+  rule 20  syntax: PASS exit 0, 4 s
+  rule 4   build: PASS exit 0, 8 s
+  rule 48  page port: PASS exit 0, 2 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 72 s
+  rule 29  notes API: PASS exit 0, 1 s
+  rule 48  test browser: PASS exit 0, 2 s
+  rule 29  e2e local: PASS exit 0, 38 s
+  rule 43  commit: PASS exit 0, 1 s
+  rule 47  push: PASS exit 0, 2 s
+  rule 33  deploy: PASS exit 0, 150 s
+  rule 55  live site: PASS exit 0, 1 s
+  rule 29  e2e live: PASS exit 0, 20 s
+DONE. Every required gate passed.
