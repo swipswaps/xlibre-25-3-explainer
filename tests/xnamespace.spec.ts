@@ -77,6 +77,9 @@ test('local: full tour, notes and self-check against the backend', async ({ page
   await expect(page.getByLabel(`Delete note: ${note}`)).toHaveCount(0);
   const left = await (await page.request.get(`http://127.0.0.1:8000/api/search?q=${encodeURIComponent(note)}`)).json();
   expect(left.items).toEqual([]);
+  // A site that points its own name at this computer gets nothing.
+  const named = (host: string) => new Promise((done, bad) => http.get({ host: '127.0.0.1', port: 8000, path: '/api/checkpoints', headers: { host } }, (r) => { r.resume(); done(r.statusCode); }).on('error', bad));
+  expect([await named('another.example:8000'), await named('127.0.0.1:8000'), await named('localhost:8000')]).toEqual([400, 200, 200]);
   expect(errors).toEqual([]);
 });
 
@@ -313,6 +316,14 @@ test('local: the control desk asks its helper, and copies commands without one',
   await tab('Network').click();
   await expect(net.getByTestId('net-node').filter({ hasText: '1 of 2 ways work · 0 of 2 cards steady' })).toHaveCount(1);
   await expect(net.getByTestId('net-card')).toHaveCount(0);
+  // A node that you pick opens, once: closed again, it does not come back by itself.
+  const picked = net.getByTestId('net-node').filter({ hasText: '1 of 2 ways work · 0 of 2 cards steady' }).locator('.fold');
+  await page.getByTestId('desk-nodes').getByRole('button', { name: /^attic/ }).click();
+  await expect(picked).toHaveAttribute('aria-expanded', 'true');
+  await picked.click();
+  await tab('Task manager').click();
+  await tab('Network').click();
+  await expect(picked).toHaveAttribute('aria-expanded', 'false');
   await net.getByRole('button', { name: 'Open all' }).click();
   // A card that works now but keeps dropping out is not called fine; when it did is on the same time line.
   const shaky = net.getByTestId('net-card').filter({ hasText: 'wlp1s0' });

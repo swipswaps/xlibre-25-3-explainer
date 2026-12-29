@@ -401,6 +401,9 @@ project's public site too: when it shows your own copy inside itself, the browse
 the helper. No other site can show it inside itself (`frame-ancestors` in `nginx.conf`; a fork names its own site there). `scripts/test_control.py` checks each of these. What was started is in `xlab/control.log`, in
 the folder that `$XDG_RUNTIME_DIR` names.
 
+The backend for the notes listens on 127.0.0.1 only as well, and answers only when it is asked as `127.0.0.1` or `localhost`. A site that points
+its own name at your computer ([DNS rebinding][s-rebind]) gets "Invalid host header" and nothing else.
+
 The desk follows ideas from the manual of [amiwm][amiwm], a window manager after the Amiga's: a stack of screens, windows
 to front, back, hide and zoom, icons for what is hidden, a menu of tools with hotkeys, a box for a command. amiwm itself
 cannot run these screens: it does not publish its list of windows in the [form that today's tools read][ewmh]. The desk contains no code from amiwm, whose
@@ -568,6 +571,7 @@ Step by step, with what each one taught:
 | 28 Dec, after 21:00 (UTC) | Why a way fails, and why a sign-in is slow | Three ways through another node still failed on the real nodes, with the words "no answer through Darkhouse" and no reason. Forbidden forwarding was not their cause, as assumed before. The reason was lost here: ssh gave up after 4 s, before the node in between could say it. The same log showed sign-ins to ws24 of 4.6 to 7.1 s over five networks, and 1.2 to 1.9 s to Darkhouse, without saying where the time goes |
 | 28 Dec, after 21:47 (UTC) | A slow time that had passed | 46 minutes later the same five ways to ws24 took 1.0 to 1.5 s. So its cause was a passing one, and is not known: ws24 or lighthouse, which had just run all tests, may have been busy. A test by hand comes too late for that, so slow times are written down when they happen. The first real use also showed a wrong label: the sign-in to Darkhouse on the way was called "waiting for its ssh server" of ws24 |
 | 28 Dec, after 22:45 (UTC) | Less to look past | Copy and paste with a node's desktop works in real use. The page was still long: each node in trouble also showed all that was well, and the same explanation stood below each of them. What tests with people say was looked up first, see [What is folded away, and why](#what-is-folded-away-and-why). The same log showed one sign-in to Darkhouse through the mesh of 3.9 s, 3.1 s of it for reaching it, while its Wi-Fi took 0.9 s |
+| 29 Dec, after 00:20 (UTC) | An audit of the whole repository | A closed node in "Network" opened again by itself after "Show it"; a mistake of the version before. The backend answered under any name, unlike the control desk. One of its packages, starlette 0.41.3, had 7 known weak points; by their descriptions none touched what is used here. There was no license. All four are fixed. Their tests found one more: a click on the node that was chosen already emptied its list of programs until another node was chosen. What it also found is in [What comes next](#what-comes-next) |
 
 Five rules came out of the mistakes on the way:
 
@@ -728,6 +732,10 @@ In order of value for the question above. None of this is built yet.
 | 7 | **Look less often at the open files of busy programs** in the task manager | In a test they were most of its cost, and real programs hold many |
 | 8 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
 | 9 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
+| 10 | **More unit tests for `control.py` and `node_agent.py`** | They start and end programs. Unit tests run 19 % and 20 % of them, against 52 % of all Python; the browser tests are not counted in that |
+| 11 | **Browser tests and a look for outdated packages on GitHub** | Both run only on the computer of whoever publishes |
+| 12 | **Split `control.py` and move the styles out of `App.jsx`** | 1,298 lines, and one line of 5,600 characters |
+| 13 | **Programs in groups**: editors, media, terminals | One long list now |
 
 ## Sources
 
@@ -790,6 +798,12 @@ LOCAL_URL=http://127.0.0.1:8080/ npx playwright test        # the page in a brow
 
 `scripts/ship.sh` applies a patch, runs every check, publishes, and restores the old files if a check fails before the
 commit. It takes a patch and its SHA-256. A patch that arrived incomplete is refused before anything changes. [README.txt](README.txt) lists the other scripts, what is stored on your computer, and how to undo things.
+A version that is live already gets no second evidence file when it is shipped again.
+
+## License
+
+[MIT](LICENSE). `scripts/gpu_use.py` is adapted from gputaskman, © 2026 Scott Hanselman, MIT as well; its notice stands in that file. The packages and
+container images that are downloaded have licenses of their own.
 
 [changes]: https://github.com/X11Libre/xserver/wiki/XLibre-XServer-25.3-Changes
 [x11docker]: https://github.com/mviereck/x11docker
@@ -834,6 +848,7 @@ commit. It takes a patch and its SHA-256. A patch that arrived incomplete is ref
 [s-bfd]: https://www.rfc-editor.org/rfc/rfc5880#section-6.8.4
 [s-selinux]: https://bugzilla.redhat.com/show_bug.cgi?id=2540774
 [s-flap]: https://www.rfc-editor.org/rfc/rfc2439#section-4.2
+[s-rebind]: https://en.wikipedia.org/wiki/DNS_rebinding
 [s-clutter]: https://scholarworks.aub.edu.lb/items/55099c15-c986-4d34-b3ac-c2e5b46ee9da/full
 [s-accordion]: https://design-system.service.gov.uk/components/accordion
 [s-fold]: https://www.nngroup.com/articles/accordions-complex-content/

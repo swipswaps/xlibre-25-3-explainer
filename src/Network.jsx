@@ -93,8 +93,8 @@ export default function Network({ link, ask, nodes, mine, focus, hidden }) {
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState(saved); // which nodes you opened or closed yourself; stays so until you change it
-  useEffect(() => { if (focus) setOpened((o) => ({ ...o, [focus]: true })); }, [focus]); // you asked for this one
   const fold = (some) => { const now = { ...opened, ...some }; setOpened(now); try { window.localStorage.setItem(KEEP, JSON.stringify(now)); } catch { /* private window: until it is closed */ } };
+  useEffect(() => { if (focus) fold({ [focus]: true }); }, [focus]); // you asked for this one
   const [every, setEvery] = useState({}); // the nodes of which all ways are shown
   const others = nodes.filter((n) => n.state !== 'here');
   const names = others.map((n) => n.name).join();

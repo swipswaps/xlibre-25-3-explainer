@@ -126,7 +126,7 @@ export default function Desk({ probe, onLive }) {
   const far = nodes.find((n) => n.name === chosenNode && n.state !== 'here'); // nothing when it is this computer
   const node = far?.name || '';
   const stamp = node ? far.state === 'ok' && far.menus : state?.menus;
-  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; if (heard) setHeard(view === 'desktop' && n.desktop && next ? next : ''); setFocus(view === 'network' ? next || 'here' : ''); setChosenNode(next); keep(NODE, next); setMenus(null); setTab('programs'); setFiles(null); };
+  const pickNode = (n) => { const next = n.state === 'here' ? '' : n.name; if (heard) setHeard(view === 'desktop' && n.desktop && next ? next : ''); setFocus(view === 'network' ? next || 'here' : ''); setChosenNode(next); keep(NODE, next); if (next !== node) setMenus(null); setTab('programs'); setFiles(null); };
   useEffect(() => {
     if (!link || !stamp) return undefined;
     const stop = new AbortController();
@@ -138,8 +138,9 @@ export default function Desk({ probe, onLive }) {
   useEffect(() => { onLive?.(live); }, [live, onLive]);
   const views = { programs: 'Programs and windows', ...(far?.desktop && far.state === 'ok' && { desktop: `Desktop of ${node}` }), tasks: 'Task manager', network: 'Network' };
   const view = live && views[wanted] ? wanted : 'programs';
-  const show = (next) => {
+  const show = (next, at = '') => { // AT: the node that the network view opens. Only this once, so that what you close there stays closed
     if (next === view) return;
+    setFocus(at);
     if (next === 'desktop') setHeard(node); else if (view === 'desktop') setHeard('');
     setWanted(next); keep(VIEW, next === 'desktop' ? 'programs' : next);
   };
@@ -272,7 +273,7 @@ export default function Desk({ probe, onLive }) {
           {far.state !== 'ok' && removal}</span></div>}
       {live && nodes.length > 0 && view !== 'network' && <div className="needs" role="status" data-testid="desk-attention">{first
         ? <><span className={first.kind}>{first.kind === 'bad' ? '✖' : '⚠'} {first.text}</span>
-          <span className="tools">{view !== first.where && <button type="button" className="small" onClick={() => { setFocus(first.node); show(first.where); }}>Show it</button>}
+          <span className="tools">{view !== first.where && <button type="button" className="small" onClick={() => show(first.where, first.node)}>Show it</button>}
             <button type="button" className="small" title="It is still listed under Network" onClick={() => hide(first.key)}>Hide for a day</button>
             {loud.length > 1 && <small>and {loud.length - 1} more</small>}</span></>
         : <span className="dim">✔ {needs.length ? `Nothing new needs you. ${needs.length} hidden, listed under Network.` : 'Nothing needs you.'}</span>}</div>}

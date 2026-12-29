@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
 DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/xlibre_explainer.db")
@@ -63,6 +64,11 @@ app.add_middleware(
 )
 
 app.add_middleware(TimingAndPNAMiddleware)
+
+# A website can point its own name at 127.0.0.1, and the browser then takes this backend for a part of that site. The name
+# still stands in the Host header, so only the names of this computer get an answer. Added last, so it is asked first.
+# Ref: https://www.starlette.io/middleware/#trustedhostmiddleware
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 def _open_conn():

@@ -171,7 +171,7 @@ print("X server:", p["x"]["vendor"] or "not detected", p["x"]["release"], "prese
 
 notes_api() {
   python3 - "$API" <<'PY'
-import json, sys, time, urllib.parse, urllib.request
+import json, sys, time, urllib.error, urllib.parse, urllib.request
 base = sys.argv[1] + "/api/"
 
 
@@ -192,6 +192,11 @@ left, _ = call(query)
 print(f"save {save_ms} ms, search {search_ms} ms, mode {found['mode']}, found {len(found['items'])}, after delete {len(left['items'])}")
 if (found["mode"], len(found["items"]), len(left["items"])) != ("fts5", 1, 0):
     raise SystemExit("save, search or delete is wrong in the backend itself")
+try:
+    urllib.request.urlopen(urllib.request.Request(base + "health", headers={"Host": "another.example"}), timeout=20)
+    raise SystemExit("the backend answers under the name of another site")
+except urllib.error.HTTPError as exc:
+    print(f"under another name: refused with {exc.code}")
 PY
 }
 
@@ -323,8 +328,15 @@ work() {
 }
 
 evidence() {
-  local sha url repo
+  local sha url repo last
   repo="$(slug)" || return 2
+  last="$(git ls-files 'notes/ship_*' | tail -n 1)"
+  # The same version again, all gates passed, and its evidence says so already: a second copy would say nothing new.
+  if [ "$RC" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$BEFORE" ] && git log -1 --format=%s | grep -q '^docs: ship evidence ' && grep -qxF 'DONE. Every required gate passed.' "$last"; then
+    printf 'nothing new was published, so there is no new evidence either. This run is in %s; the evidence of this version:\n' "$LOG"
+    printf 'https://raw.githubusercontent.com/%s/%s/%s\n' "$repo" "$BEFORE" "$last"
+    return 0
+  fi
   mkdir -p notes && cp "$LOG" "$NOTE" && git add -f -- "$NOTE" || return 2
   git commit -q -m "docs: ship evidence ${STAMP} [skip ci]" -- "$NOTE" && git push -q origin main || return 2
   sha="$(git rev-parse HEAD)"
@@ -348,6 +360,7 @@ if [[ "$MESSAGE" =~ ^[0-9a-f]{64}$ ]]; then
   case "$AFTER" in ''|"scripts/xlab.sh "*) ;; *) echo "not allowed after an update: $AFTER" >&2; exit 2 ;; esac
 fi
 mkdir -p "$BACKUP" && : > "$RESULTS"
+BEFORE="$(git rev-parse HEAD)"
 { work; printf '\nTotal time: %s s\n' "$SECONDS"; finish; } 2>&1 | tee "$LOG"
 RC="${PIPESTATUS[0]}"
 if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
