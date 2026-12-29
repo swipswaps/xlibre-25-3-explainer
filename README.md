@@ -221,6 +221,7 @@ In a terminal: `scripts/xlab.sh node messages` for the newest errors and warning
 `scripts/xlab.sh node cost` for what the task manager itself costs each node, measured there.
 
 "Put this desk there" runs the same [install.sh](install.sh) on a node, so that you can manage all nodes from any of them.
+`scripts/xlab.sh node setup NAME --check` only says what is missing there.
 
 - It uses ssh with your own keys. Nothing listens on the network because of it, and nothing is installed on a node to manage it.
 - "Set up sign-in" opens a terminal in which ssh itself asks you. No password passes through the page.
@@ -599,6 +600,7 @@ Step by step, with what each one taught:
 | 29 Dec, after 01:20 (UTC) | Full screen that fills the screen | Its owner saw that it did not, and that it jumped at times. The title, buttons and messages took their height from the picture, and each time one of them came or went, the picture changed its size: in a test between 1059 × 662 and 1118 × 699 dots of 1280 × 800, and in the page it moved by 37 dots. Now they lie on top of it, and in the page their line is always there |
 | 29 Dec, after 14:30 (UTC) | One command to install it | "Can it be used with a one-shot curl or git clone?" It took ten commands, and what was missing showed up one at a time, late. "Put this desk there" had half of an installer already, with faults of its own: the port it chose was forgotten by the next `docker compose up`. Now both are one script. Its tests found a fault before anyone else did: saving the port could join two lines of `.env` |
 | 29 Dec, after 15:25 (UTC) | The installer on a real computer; programs by kind | It worked on lighthouse the first time, but took 98 s to find out that there was nothing to build, and 34 s of that were spent before the first step. Waiting for Docker Hub was the first guess. A test with Docker Hub cut off spoke against it: an image that is fixed by its number needs no answer from there, and it had taken as long as the others. So the disk is suspected, and a slow build now measures both. The same test showed that nothing could be started again without the Internet. The long list of programs has kinds now |
+| 29 Dec, after 16:00 (UTC) | What a slow step waits for | The next run took 48 s to look up the pinned image and 7 s for the two others. Was the disk to blame, or does Docker forget such a lookup and ask again? Its source names a limit of 5 minutes, so a fix was written: keep these images. Then Docker's own store was watched for 7 minutes and through a cleanup: the lookup stays as long as the build cache does, so that fix would have changed nothing, and was thrown away. Now every step that takes more than 20 s says how much of its time was spent waiting for the disk, for memory or for a processor, and a slow lookup is repeated once |
 
 Five rules came out of the mistakes on the way:
 
@@ -626,7 +628,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Confirmed by its owner in real use on 28 December |
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
-| Installation with one command | new on 29 December | 79 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux, which Docker on lighthouse does not use, and not yet on a computer that never had it |
+| Installation with one command | new on 29 December | 76 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux, which Docker on lighthouse does not use, and not yet on a computer that never had it |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -802,6 +804,7 @@ What this project relies on, in the words of those who made it. Each quote was c
 | connections without a sign-in count against you | [sshd_config manual][s-penalty], PerSourcePenalties | "how long to refuse clients that disconnect without attempting authentication" |
 | terminals that survive | [tmux manual][s-tmux] | "may be detached from a screen and continue running in the background" |
 | Wayland asks the person first | [ScreenCast portal][s-portal] | "presenting a dialog letting the user do the selection" |
+| what a step waited for | [Pressure stall information][s-psi], Linux | "share of time in which at least some tasks are stalled" |
 | what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
 | why reports of a crash were empty | [journalctl][s-jctl], systemd | "Fields larger than 4096 bytes are encoded as" null |
 | how long the way to a node is | [ss][s-ss] | "rtt is the average round trip time" |
@@ -893,6 +896,7 @@ container images that are downloaded have licenses of their own.
 [s-nmconn]: https://networkmanager.dev/docs/api/latest/NetworkManager.conf.html
 [s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
 [s-getdocker]: https://github.com/docker/docker-install/blob/master/install.sh
+[s-psi]: https://docs.kernel.org/accounting/psi.html
 [s-penalty]: https://man.openbsd.org/sshd_config#PerSourcePenalties
 [s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
 [s-icccm]: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html#Peer_to_Peer_Communication_by_Means_of_Selections

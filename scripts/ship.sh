@@ -34,9 +34,10 @@ log_result() { # name PASS|FAIL|SKIP detail
 
 gate() { # name command...
   local name="$1"; shift
-  local began="$SECONDS"
+  local began="$SECONDS" before; before="$(python3 scripts/build_times.py --before)"
   printf '\n--- %s\n' "$name"
   "$@"; local rc=$?
+  python3 scripts/build_times.py --since "$before"  # why it was slow, if it was
   if [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0, $((SECONDS - began)) s"; else log_result "$name" FAIL "exit $rc, $((SECONDS - began)) s: $*"; fi
   return "$rc"
 }
@@ -49,6 +50,10 @@ dependencies() {
   if [ -s "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then echo "packages: not changed, so not installed again"; return 0; fi
   npm ci --no-fund && printf '%s\n' "$want" > "$stamp"
 }
+
+# The tools themselves instead of npm and npx: these take about a second each time, and repeat what they think of your settings.
+vite() { node_modules/.bin/vite "$@"; }
+playwright() { node_modules/.bin/playwright "$@"; }
 
 unit_tests() { node scripts/test_xnamespace_logic.mjs && bash scripts/test_xlab.sh && bash scripts/test_install.sh; }
 
@@ -118,7 +123,7 @@ syntax() {
   for f in install.sh scripts/*.sh scripts/desktop-bin/* lab/xsixel-demo; do bash -n "$f" || return 2; done
 }
 
-bundle() { npm run build && test -s dist/index.html; }
+bundle() { vite build && test -s dist/index.html; }
 asset() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$@"; }
 
 page_port() { # the one that the page has already; saved for the next "docker compose up" too
@@ -128,9 +133,10 @@ page_port() { # the one that the page has already; saved for the next "docker co
 image() { # service, files: build its image only when one of the files changed
   local source; source="$(cat "${@:2}" | sha256sum | cut -c1-16)"
   if [ -n "$(docker compose images -q "$1")" ] && grep -qxs "$source" "data/$1.built"; then echo "$1 image: not changed, so not built"; return 0; fi
+  local before; before="$(python3 scripts/build_times.py --before)"
   FRONTEND_TARGET=prebuilt docker compose build "$1" 2>&1 | tee "$BACKUP/build-$1.txt"
   [ "${PIPESTATUS[0]}" -eq 0 ] && printf '%s\n' "$source" > "data/$1.built" || return 2
-  python3 scripts/build_times.py "$BACKUP/build-$1.txt" || echo "how long its steps took is not known"
+  python3 scripts/build_times.py "$BACKUP/build-$1.txt" "$before" || echo "how long its steps took is not known"
 }
 
 stack() {
@@ -208,7 +214,7 @@ run_id() { gh api "repos/$1/actions/workflows/pages.yml/runs?head_sha=$2" --jq '
 
 # Ref: https://docs.github.com/en/rest/actions/workflow-runs
 deploy() {
-  local repo sha id="" state="" i
+  local repo sha id="" state="" last="" i
   repo="$(slug)" || return 2
   sha="$(git rev-parse HEAD)"
   # Only an evidence commit has no run. After any other push, wait for GitHub's own tests, also if the page did not change.
@@ -223,7 +229,7 @@ deploy() {
   case "$id" in ''|*[!0-9]*) echo "no workflow run found"; return 2 ;; esac
   for i in $(seq 1 90); do
     state="$(gh api "repos/${repo}/actions/runs/${id}" --jq '.status + " " + (.conclusion // "-")')"
-    printf 'run %s: %s\n' "$id" "$state"
+    if [ "$state" != "$last" ]; then printf '%s run %s: %s\n' "$(date -u +%TZ)" "$id" "$state"; last="$state"; fi
     case "$state" in "completed success") return 0 ;; completed*) gh run view "$id" -R "$repo" --log-failed; return 2 ;; esac
     sleep 5
   done
@@ -250,10 +256,18 @@ live() { # the file name holds a hash of the content, so an equal name means thi
   return 2
 }
 
+browser() { # Playwright's own browser, fetched once for each version of it
+  local place n=0 missing=0
+  while read -r place; do n=$((n + 1)); [ -e "$place/INSTALLATION_COMPLETE" ] || missing=1; done \
+    < <(playwright install --dry-run chromium | awk 'sub(/^ *Install location: */, "")')
+  if [ "$n" -gt 0 ] && [ "$missing" -eq 0 ]; then echo "the browser for the tests is here"; return 0; fi
+  playwright install chromium
+}
+
 live_tests() { # a network that drops for a moment says nothing about the page, so wait for it and look again
   local i out=".backups/live-${STAMP}.log"
   for i in 1 2 3; do
-    npx playwright test --retries=1 -g "GitHub Pages" 2>&1 | tee "$out"
+    playwright test --retries=1 -g "GitHub Pages" 2>&1 | tee "$out"
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then return 0; fi
     # Ref: https://source.chromium.org/chromium/chromium/src/+/main:net/base/net_error_list.h
     grep -qE 'net::ERR_(NETWORK_CHANGED|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|CONNECTION_TIMED_OUT)' "$out" || return 1
@@ -300,8 +314,8 @@ work() {
   else log_result "host probe" FAIL "see the error above; the site still works"; fi
   gate "docker stack" stack || { restore; return 2; }
   gate "notes API" notes_api || { restore; return 2; }
-  gate "test browser" npx playwright install chromium || { restore; return 2; }
-  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" gate "e2e local" npx playwright test -g local || { restore; return 2; }
+  gate "test browser" browser || { restore; return 2; }
+  LOCAL_URL="http://127.0.0.1:${FRONTEND_PORT}/" gate "e2e local" playwright test -g local || { restore; return 2; }
   gate commit commit || return 2
   gate push git push origin main || return 2
   gate deploy deploy || return 2

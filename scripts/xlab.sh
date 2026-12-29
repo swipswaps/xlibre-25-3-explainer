@@ -324,7 +324,7 @@ open_window() { # name
   need docker
   [ -n "${DISPLAY:-}" ] || { event FAILURE "no desktop here (DISPLAY is empty). Over ssh, use: xlab.sh sixel PROGRAM"; return 2; }
   build || return 2
-  local n i id auth="$DIR/$1.xauth"
+  local n i id why auth="$DIR/$1.xauth"
   free_name "$1" || return 2
   n="$(free_display)" && new_key "$auth" "$n" || return 2
   : > "$DIR/tools.log"; SECONDS=0
@@ -333,7 +333,15 @@ open_window() { # name
     Xephyr ":$n" -screen "$SIZE" -resizeable -title "$1 (XLibre 25.3.0)" -nolisten tcp -auth "$auth")" || { event FAILURE "docker could not start the 25.3.0 window $1; the reason is above"; return 2; }
   docker_took="$SECONDS"
   echo "$id" > "$DIR/$1.id"; echo "$n" > "$DIR/$1.display"
-  for i in $(seq 1 60); do inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break; sleep 0.25; done
+  for i in $(seq 1 60); do
+    inside "$1" xdpyinfo >"$DIR/tools.log" 2>&1 && break
+    if ! docker container inspect "$id" >>"$DIR/tools.log" 2>&1; then
+      # It has ended, and Docker removed what it said along with it. So once more, for at most 5 s, to hear why.
+      why="$(desktop "$IMAGE" timeout 5 Xephyr ":$n" -screen "$SIZE" -nolisten tcp -auth "$auth" 2>&1 | grep . | tail -n 1)"
+      event FAILURE "the 25.3.0 window $1 ended at once: ${why:-it gave no reason} (your desktop: $DISPLAY)"; forget "$1"; return 2
+    fi
+    sleep 0.25
+  done
   if [ "$i" -eq 60 ]; then event FAILURE "the 25.3.0 window $1 did not open:"; docker logs "xlab-$1" >&2; tail -n 3 "$DIR/tools.log" >&2; stop "$1"; return 2; fi
   docker exec -d -e "DISPLAY=:$n" -e "XAUTHORITY=$auth" "xlab-$1" openbox || return 2
   # A program that opens while the window manager is starting can stay invisible (seen with GTK).

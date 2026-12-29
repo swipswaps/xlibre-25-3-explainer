@@ -23,7 +23,8 @@
   node radios [NAME]                          its network cards, step by step, and the first step that fails
   node radio NAME connect|search|auto|adopt CARD    connect a card again, look for networks, let saved networks connect by
                                               themselves, or let the card use the saved network of a card that is gone
-  node setup NAME                             put this project there too, so that you can manage all nodes from it
+  node setup NAME [--check]                   put this project there too, so that you can manage all nodes from it;
+                                              with --check only say what is missing there
 
 Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on
 the other nodes, and no password is stored or passes through this program or the page: ssh itself asks you, in a terminal.
@@ -693,12 +694,22 @@ def main(args):
             there(rest)
             print(f"[SUCCESS] {node['name']}: {ask(node, nodes, 'start', *rest).strip()}")
         elif op == "setup":
+            if rest not in ([], ["--check"]):
+                raise Problem("node setup NAME, or node setup NAME --check")
             url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=HERE, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-            argv, text = agent(node, nodes, "setup", url, json.dumps(nodes), (HERE.parent / "install.sh").read_text())
-            with subprocess.Popen(argv, stdin=subprocess.PIPE, env=quiet_env()) as proc:
-                proc.stdin.write(text)
-                proc.stdin.flush()
-                return proc.wait()
+            argv, text = agent(node, nodes, "setup", url, json.dumps(nodes), (HERE.parent / "install.sh").read_text(), *rest)
+            print(f"--- {node['name']}", flush=True)
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, env=quiet_env(), bufsize=0)
+            with contextlib.suppress(BrokenPipeError):  # ssh has ended already, and says why
+                with memoryview(text) as rest_of_it:
+                    sent = 0
+                    while sent < len(text):
+                        sent += proc.stdin.write(rest_of_it[sent:])
+            code = proc.wait()
+            proc.stdin.close()
+            if code == 255:  # that of ssh itself
+                raise Problem(f"{node['name']} was not reached, so nothing happened there. What ssh said is above")
+            return code
         elif op == "window":
             print(f"[SUCCESS] {node['name']}: {ask(node, nodes, 'window', *rest).strip()}")
         elif op == "show" and len(rest) > 1:

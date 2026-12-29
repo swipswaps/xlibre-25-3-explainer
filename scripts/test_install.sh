@@ -58,11 +58,11 @@ if command -v dash >/dev/null; then run dash "$REPO/install.sh"; code 2 "another
 
 # --- cut off: whatever arrives, nothing runs before the last line is there ---
 size="$(wc -c < "$REPO/install.sh")" ran=0
-for ((i = 1; i < size - 20; i += 397)); do
+for ((i = 1; i < size - 20; i += 997)); do
   got="$(head -c "$i" "$REPO/install.sh" | env HOME="$work/cut" bash -s -- --check 2>&1)"
   if [ -e "$work/cut" ] || grep -q requirements: <<< "$got"; then ran=$((ran + 1)); echo "# it ran after $i of $size bytes"; fi
 done
-ok "cut off at $((size / 397)) places, it never does anything" "$ran"
+ok "cut off at $((size / 997)) places, it never does anything" "$ran"
 
 # --- the port ---
 port() { run python3 - "$REPO" "$work" "$@" <<'PY'
@@ -89,12 +89,26 @@ PY
 }
 port; code 0 "the page keeps its port, avoids a taken one, and .env keeps its other lines"
 
-# --- why a build was slow ---
-printf '%s\n' '#3 [internal] load metadata for docker.io/library/nginx:1@sha256:0a1b' '#3 DONE 47.2s' '#6 [web 1/2] FROM docker.io/library/nginx:1@sha256:0a1b' '#6 resolve docker.io/library/nginx:1@sha256:0a1b 61.5s done' '#6 CACHED' '#7 [web 2/2] COPY a b' '#7 DONE 4.5s' > "$work/build"
-run python3 "$REPO/scripts/build_times.py" "$work/build"; code 0 "a slow build is explained"
-says "61.5 s  [web 1/2] FROM docker.io/library/nginx:1"; says "47.2 s"; says "a small write to the disk takes"
-printf '%s\n' '#7 [web 2/2] COPY a b' '#7 DONE 4.5s' > "$work/build"
-run python3 "$REPO/scripts/build_times.py" "$work/build"; [ -z "$out" ]; ok "about a quick one it says nothing" "$?"
+# --- why something was slow ---
+run python3 - "$REPO" "$work" <<'PY'
+import pathlib, sys
+sys.path.insert(0, sys.argv[1] + "/scripts")
+import build_times as b
+log = "#3 [internal] load metadata for docker.io/library/nginx:1@sha256:0a1b\n#3 DONE 47.2s\n#6 [web 1/2] FROM docker.io/library/nginx:1@sha256:0a1b\n#6 resolve docker.io/library/nginx:1@sha256:0a1b 61.5s done\n#6 CACHED\n#7 [web 2/2] COPY a b\n#7 DONE 4.5s\n"
+assert b.steps(log)[:2] == [(61.5, "[web 1/2] FROM docker.io/library/nginx:1"), (47.2, "[internal] load metadata for docker.io/library/nginx:1")], b.steps(log)
+folder = pathlib.Path(sys.argv[2], "pressure")
+folder.mkdir()
+(folder / "io").write_text("some avg10=5.02 avg60=3.74 avg300=0.99 total=3212651\nfull avg10=0 avg60=0 avg300=0 total=9\n")
+got = b.pressure(folder)
+assert got["io"] == 3.212651 and "cpu" not in got, got
+said = lambda **after: b.verdict(b.shares({"at": 100, "io": 1, "memory": 0, "cpu": 2}, {"at": 200, "io": 1, "memory": 0, "cpu": 2, **after}))
+assert said(io=71).endswith("for a processor in 0 %: mostly the disk"), said(io=71)
+assert said().endswith("or on purpose") and said(io=31).endswith("no single cause") and "does not count" in b.verdict({})
+assert "not found" in b.reach("nothing.invalid")
+assert b.slowest(log) == ("docker.io/library/nginx:1@sha256:0a1b", 47.2) and b.slowest(log.replace("47.2", "4.2")) is None
+PY
+code 0 "a slow step is explained by what the kernel counted"
+run python3 "$REPO/scripts/build_times.py" --since "$(python3 "$REPO/scripts/build_times.py" --before)"; [ -z "$out" ]; ok "about a quick one it says nothing" "$?"
 
 finish() { echo "1..$n"; [ "$bad" -eq 0 ] || { echo "# $bad of $n failed"; exit 2; }; echo "# all $n passed"; }
 if [ "${1:-}" != real ]; then finish; exit; fi

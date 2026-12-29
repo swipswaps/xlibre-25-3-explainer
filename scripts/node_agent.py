@@ -240,10 +240,15 @@ def start(words):
     print("started on that node's desktop")
 
 
-def setup(url, nodes, script):
+def setup(url, nodes, script, only=""):
     """The same install.sh as anywhere else, sent along by the computer that you sit at. Your list of nodes goes with it,
     unless there is one already."""
-    if subprocess.call(["bash", "-c", script, "install.sh", "--from", url, "--no-servers", "--no-open"], cwd=os.path.expanduser("~"), env={**os.environ, **(desktop() or {})}, stdin=subprocess.DEVNULL):
+    env = {**os.environ, **(desktop() or {})}
+    if only:  # changes nothing there
+        if subprocess.call(["bash", "-c", script, "install.sh", "--check"], env=env, stdin=subprocess.DEVNULL):
+            raise SystemExit("[FAILURE] something is missing there; what to do about it is above")
+        return
+    if subprocess.call(["bash", "-c", script, "install.sh", "--from", url, "--no-servers", "--no-open"], cwd=os.path.expanduser("~"), env=env, stdin=subprocess.DEVNULL):
         raise SystemExit("[FAILURE] the project is not ready there; the reason is above")
     mine = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "xlab/nodes.json")
     if not os.path.exists(mine):
@@ -266,7 +271,7 @@ def main(op, rest):
         print(json.dumps(menus.plain(menus.read())))
     elif op == "start" and rest:
         start([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])
-    elif op == "setup" and len(rest) == 3:
+    elif op == "setup" and len(rest) in (3, 4):
         setup(*rest)
     elif op == "plan" and rest:
         print(json.dumps(plan([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])))

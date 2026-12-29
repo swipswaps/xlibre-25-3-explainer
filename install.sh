@@ -274,13 +274,14 @@ build_and_start() {
 start() { # if this fails while building, what ran before goes on running
   # On systems without systemd this folder may be missing, and Docker would make one that belongs to root and that no X server can use.
   [ -d /tmp/.X11-unix ] || mkdir -m 1777 /tmp/.X11-unix || return 2
+  local before; before="$(python3 scripts/build_times.py --before)"
   if built; then
     say "the images are of this version already, so nothing is built (--rebuild does it anyway)"
     docker compose up -d --no-build --wait --wait-timeout 180 && return 0
   else
     if twice build_and_start; then
       printf '%s\n' "$(made_of) $(images)" > data/install.built
-      python3 scripts/build_times.py "${STEP}.try" || say "how long its steps took is not known"
+      python3 scripts/build_times.py "${STEP}.try" "$before" || say "how long its steps took is not known"
       return 0
     fi
   fi
