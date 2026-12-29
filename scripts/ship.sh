@@ -24,7 +24,6 @@ BACKUP=".backups/${STAMP}"
 RESULTS="${BACKUP}/results.tsv"
 LOG="${BACKUP}/run.txt"
 NOTE="notes/ship_${STAMP}.txt"
-API="http://127.0.0.1:8000"
 FILES=()
 
 log_result() { # name PASS|FAIL|SKIP detail
@@ -127,7 +126,7 @@ bundle() { vite build && test -s dist/index.html; }
 asset() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$@"; }
 
 page_port() { # the one that the page has already; saved for the next "docker compose up" too
-  FRONTEND_PORT="$(python3 scripts/page_port.py)" && export FRONTEND_PORT && printf 'the page: port %s\n' "$FRONTEND_PORT"
+  FRONTEND_PORT="$(python3 scripts/page_port.py)" && export FRONTEND_PORT && API="http://127.0.0.1:${FRONTEND_PORT}" && printf 'the page: port %s\n' "$FRONTEND_PORT"
 }
 
 image() { # service, files: build its image only when one of the files changed

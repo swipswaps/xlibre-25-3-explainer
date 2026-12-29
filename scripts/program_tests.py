@@ -6,6 +6,7 @@
   program_tests.py unexplained                             failures that xlab.sh compare has not looked at
   program_tests.py failed                                  commands that failed, or that work only with an extra option
   program_tests.py cause PROGRAM server|setup|program|varies   what xlab.sh compare found out
+  program_tests.py summary                                 all results in a few lines
   program_tests.py needs PROGRAM                           the options without which it crashed, if any
 
 FILE is the output of xwd, or an empty file when no window appeared. No packages needed.
@@ -105,6 +106,25 @@ def save(program, status, seconds, text, path, command, needs, keys):
     write(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
 
 
+CAUSES = {"server": "25.3.0 itself", "setup": "the settings of xlab.sh", "program": "the program, not 25.3.0", "varies": "it comes and goes"}
+
+
+def summary(results):
+    """What works, and for the rest each reason in its own words."""
+    good = [r for r in results if r["status"] == "opened"]
+    out = [f"{len(results)} programs were tested on 25.3.0, {len(good)} of them opened"]
+    if saved := sum(r.get("keys") == "saves" for r in good):
+        out[0] += f", and {saved} also typed and saved a text"
+    for r in good:
+        if r.get("needs"):
+            out.append(f"  {r['program']}: opens only with {r['needs']}")
+    for r in results:
+        if r["status"] != "opened":
+            cause = CAUSES.get(r.get("cause"), "")
+            out.append(f"  {r['program']}: {r['status']}, {r['text'] or 'without a message'}{f'. The cause: {cause}' if cause else ''} ({r['when'][:10]})")
+    return "\n".join(out)
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["look"] and len(sys.argv) == 3:
         print(colors(sys.argv[2]), zlib.crc32(pathlib.Path(sys.argv[2]).read_bytes()))
@@ -112,6 +132,8 @@ if __name__ == "__main__":
         save(*sys.argv[2:])
     elif sys.argv[1:] == ["unexplained"]:
         print("\n".join(r["program"] for r in load() if r["status"] in ("failed", "empty") and not r.get("cause")))
+    elif sys.argv[1:] == ["summary"]:
+        print(summary(load()))
     elif sys.argv[1:] == ["failed"]:
         for r in load():
             if r["status"] in ("failed", "empty") or r.get("needs"):

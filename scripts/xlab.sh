@@ -685,9 +685,10 @@ in_session() { # session
 # Try several programs without watching. "Opened" needs a window with more than one color in it: a
 # window can exist and stay empty. Whether the program works well is for you to say, on the page.
 try_all() { # programs
-  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why typed EMPTY="" file=()
+  local TESTING=1 LIMIT=120 NEEDS="" name=test cmd words again worked list=() admin=0 label i n=0 ok=0 shot="$DIR/test.xwd" found status text took told log why typed asked EMPTY="" file=()
   # "next" stands for the next 6 untested ones, "all" for every untested one. One window does for all.
   [ "$#" -gt 0 ] || set -- next
+  asked="$*"
   for cmd in "$@"; do
     if [ "$cmd" = again ]; then mapfile -t words < <(python3 "$HERE/scripts/program_tests.py" failed); list+=("${words[@]}"); continue; fi
     if [ "$cmd" = editors ]; then
@@ -700,7 +701,8 @@ try_all() { # programs
     mapfile -t words < <(python3 "$HERE/scripts/host_probe.py" --untested | head -n "$n" | cut -f1); list+=("${words[@]}")
   done
   set -- "${list[@]}"; n=0
-  [ "$#" -gt 0 ] || { say "every program in your menus has been tested, or none was found. Name some: xlab.sh test PROGRAM ..."; return 0; }
+  [ "$#" -gt 0 ] || { python3 "$HERE/scripts/program_tests.py" summary >&2
+    if [ "$asked" = again ]; then say "No test has failed, so there is nothing to repeat."; else say "Nothing is left to test. To repeat what failed: xlab.sh test again. For one program: xlab.sh test PROGRAM"; fi; return 0; }
   start_window "$name" || return 2
   event INFO "testing $# programs"
   for cmd in "$@"; do
@@ -760,7 +762,7 @@ try_all() { # programs
   stop "$name"
   text="$ok of $# programs opened"; if [ "$admin" -gt 0 ]; then text="$text; $admin did not get the administrator password"; fi
   if [ "$ok" -eq "$#" ]; then event SUCCESS "$text"; elif [ "$((ok + admin))" -eq "$#" ]; then event INFO "$text"; else event FAILURE "$text"; fi
-  report; say "Pictures and details are on the page, in step 1."
+  report; python3 "$HERE/scripts/program_tests.py" summary >&2; say "Pictures and details are on the page, in step 1."
   if [ -n "$(python3 "$HERE/scripts/program_tests.py" unexplained)" ]; then say "To find out whether 25.3.0 is to blame: scripts/xlab.sh compare"; fi
   [ "$((ok + admin))" -eq "$#" ]
 }

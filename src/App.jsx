@@ -5,7 +5,6 @@ import { sure } from './sure.js';
 import Desk from './Desk.jsx';
 
 const Buffers3D = lazy(() => import('./Buffers3D.jsx'));
-const API = 'http://127.0.0.1:8000';
 const NOTES_KEY = 'xlibre_25_3_checkpoints_v1';
 const PAGE_KEY = 'xlibre_25_3_local_page';
 const TOUR_KEY = 'xlibre_25_3_tour_v3';
@@ -76,6 +75,8 @@ const postNote = (note) => api('/api/checkpoints', { timeout: 15000, method: 'PO
 // Ref: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
 // Ref: https://developer.chrome.com/blog/local-network-access
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
+// Your own copy passes this on to its storage (nginx.conf). The public site has to ask your computer.
+const API = LOCAL ? '' : 'http://127.0.0.1:8000';
 const permission = async () => {
   if (LOCAL) return { state: 'granted' };
   for (const name of ['loopback-network', 'local-network-access']) {

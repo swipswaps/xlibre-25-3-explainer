@@ -124,15 +124,8 @@ group_docker() { # is this login a member, now or after the next sign-in?
     todo "log out and in again"; fi
 }
 
-who_has() { # port: the program or container that uses it
-  local name=""
-  name="$(docker ps --filter "publish=$1" --format 'the container {{.Names}}')"
-  if [ -z "$name" ] && have ss; then name="$(ss -ltnpH "sport = :$1" | grep -oE '"[^"]+",pid=[0-9]+' | head -n 1)"; fi
-  say "${name:-a program of another user; sudo ss -ltnp 'sport = :$1' names it}"
-}
-
 requirements() {
-  local os info t packages="" missing=0
+  local os info t began packages="" missing=0
   os="$(system)"
   say "system: ${os% *}, $(uname -m)"
   if [ "$(uname -s)" != Linux ]; then say "MISSING  Linux: this works with the X server of a Linux desktop"; return 2; fi
@@ -150,12 +143,13 @@ requirements() {
     say "ok       $(docker --version)"
     if docker --version | grep -qi podman; then say "NOTE     this is Podman under the name of Docker. Nobody has tested this project with it"; fi
     if info="$(docker compose version 2>&1)"; then say "ok       $info"; else say "MISSING  Docker's Compose plugin"; get_compose "$os"; missing=1; fi
+    began="$SECONDS"
     if info="$(docker info --format '{{.ServerVersion}} {{.OperatingSystem}}' 2>&1)"; then
       say "ok       Docker runs: $info"
       case "$info" in *"Docker Desktop"*) say "NOTE     Docker Desktop runs in a machine of its own, so the 25.3.0 windows cannot reach your screen. The page works" ;; esac
       if docker info --format '{{.SecurityOptions}}' | grep -q selinux; then say "ok       SELinux watches over the containers, so the folder data/ gets the mark that lets the storage in"; fi
+      if [ "$((SECONDS - began))" -ge 10 ]; then say "NOTE     Docker answered only after $((SECONDS - began)) s. It may just have been started by this question"; fi
       room
-      storage_port || missing=1
     else
       missing=1
       case "$info" in
@@ -183,21 +177,6 @@ room() { # Docker keeps about 1 GB of this project, and more while it builds
   [ -d "$root" ] || return 0
   free="$(df -Pk "$root" | awk 'NR == 2 { print int($4 / 1048576) }')"
   if [ "${free:-9}" -lt 3 ]; then say "NOTE     only ${free} GB are free in ${root}; this needs about 3 while it builds"; fi
-}
-
-storage_port() { # the page and the public site look for the storage on port 8000, so it cannot move
-  [ "$(docker ps --filter publish=8000 --format '{{.Label "com.docker.compose.project"}}')" != "$PROJECT" ] || return 0
-  python3 -c '
-import socket
-with socket.socket() as s:
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        s.bind(("127.0.0.1", 8000))
-    except OSError:
-        raise SystemExit(2)' && return 0
-  say "MISSING  port 8000: $(who_has 8000) uses it"
-  todo "stop what uses port 8000. The storage needs exactly this port, because the page looks for it there"
-  return 2
 }
 
 # --- the project ---
@@ -267,8 +246,8 @@ images() { docker image ls --no-trunc --format '{{.Repository}} {{.ID}}' | grep 
 built() { [ "$REBUILD" = no ] && [ -s data/install.built ] && [ "$(images | wc -w)" -eq 4 ] && [ "$(cat data/install.built)" = "$(made_of) $(images)" ]; }
 
 build_and_start() {
-  if [ "$REBUILD" = yes ]; then docker compose build --pull || return 2; fi
-  docker compose up -d --build --wait --wait-timeout 180
+  if [ "$REBUILD" = yes ]; then docker compose build --pull; else docker compose build; fi || return 2
+  docker compose up -d --no-build --wait --wait-timeout 180
 }
 
 start() { # if this fails while building, what ran before goes on running
@@ -295,7 +274,8 @@ answers() { # from outside, as a browser does, and only this project counts
   python3 - "$(cat data/page.port)" <<'PY'
 import json, sys, time, urllib.request
 get = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # a proxy cannot reach this computer's own address
-page, health = f"http://127.0.0.1:{sys.argv[1]}/", "http://127.0.0.1:8000/api/health"
+page = f"http://127.0.0.1:{sys.argv[1]}/"
+health = page + "api/health"  # the page passes it on to the storage
 for left in range(20, -1, -1):
     try:
         with get(page, timeout=5) as res:

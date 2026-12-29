@@ -3,8 +3,7 @@
 With --since instead of FILE it says only what was waited for, in one line.
 
 A step of a build does not say whether it waited for the disk, for memory, for a processor or for the network. The kernel
-counts the first three, so what they do not explain is the network, or something that waits for itself. A lookup that is
-quick the second time had to read its data from the disk first.
+counts the first three, so what they do not explain is the network, or something that waits for itself.
 Prints nothing for less than 20 s. Ref: https://docs.kernel.org/accounting/psi.html
 """
 import os
@@ -12,7 +11,6 @@ import pathlib
 import re
 import socket
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
@@ -40,19 +38,9 @@ def steps(text):
     return sorted(((s, names.get(n, f"step {n}")) for n, s in took.items()), reverse=True)
 
 
-def slowest(text):
-    """The image whose lookup took longest, if that was slow, and how long."""
-    found = re.findall(r"^#(\d+) \[.*load metadata for (\S+)$", text, re.M)
-    took = {n: float(s) for n, s in re.findall(r"^#(\d+) DONE ([\d.]+)s$", text, re.M)}
-    rows = sorted(((took.get(n, 0), image) for n, image in set(found)), reverse=True)
-    return (rows[0][1], rows[0][0]) if rows and rows[0][0] >= 5 else None
-
-
-def again(image):
-    """Look the same image up once more, now that everything about it was just read: seconds."""
-    began = time.monotonic()
-    done = subprocess.run(["docker", "build", "--quiet", "--output", "type=cacheonly", "-"], input=f"FROM {image}\n", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-    return time.monotonic() - began, done.stdout.strip().splitlines()[-1] if done.returncode and done.stdout.strip() else ""
+def own(text):
+    """The longest step that only reads a small file of this project. It needs no network, so its time is this computer's."""
+    return max((s for s, name in steps(text) if re.search(r"load (build definition|\.dockerignore)", name)), default=0)
 
 
 def pressure(folder="/proc/pressure"):
@@ -95,26 +83,13 @@ def disk():
 
 
 def reach(host):
-    """How long its name takes, and a connection over each kind of address: a dead kind makes others wait for it."""
+    """How long its name and a connection take together."""
     began = time.perf_counter()
     try:
-        found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        with socket.create_connection((host, 443), timeout=5):
+            return f"{(time.perf_counter() - began) * 1000:.0f} ms"
     except OSError as exc:
-        return f"its name is not found: {exc}"
-    out = [f"name {(time.perf_counter() - began) * 1000:.0f} ms"]
-    for family, label in ((socket.AF_INET6, "IPv6"), (socket.AF_INET, "IPv4")):
-        address = next((a for f, *_, a in found if f == family), None)
-        if not address:
-            continue
-        with socket.socket(family, socket.SOCK_STREAM) as s:
-            s.settimeout(3)
-            began = time.perf_counter()
-            try:
-                s.connect(address)
-                out.append(f"{label} {(time.perf_counter() - began) * 1000:.0f} ms")
-            except OSError as exc:
-                out.append(f"{label} no: {exc}")
-    return ", ".join(out)
+        return f"no ({exc})"
 
 
 def main(words):
@@ -136,14 +111,9 @@ def main(words):
     print(f"[INFO] {verdict(shares(before, after))}")
     ms = disk()
     print(f"[INFO] a small write to the disk takes {ms:.0f} ms{', which is slow: under 10 is usual for an SSD' if ms > 40 else ''}")
-    if found := slowest(text):
-        middle = pressure()
-        took, error = again(found[0])
-        print(f"[INFO] looking up {found[0].split('@')[0]} took {found[1]:.1f} s; the same again takes {took:.1f} s{': ' + error if error else ''}")
-        if took >= 5:
-            print(f"[INFO] {verdict(shares(middle, pressure()))}")
-    for host in HOSTS:
-        print(f"[INFO] {host}: {reach(host)}")
+    if own(text) >= 1:
+        print(f"[INFO] a step that only reads a small file of this project took {own(text):.1f} s. That needs no network, so Docker waited for the disk of this computer")
+    print("[INFO] Docker Hub answers after " + ", ".join(reach(host) for host in HOSTS) + " (list, sign-in, files)")
 
 
 if __name__ == "__main__":

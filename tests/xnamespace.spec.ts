@@ -20,9 +20,9 @@ async function open(page: Page, url: string) {
 // Tests write to your real database, so remove what they wrote.
 test.afterEach(async ({ request }) => {
   if (!LOCAL_URL) return;
-  const res = await request.get('http://127.0.0.1:8000/api/checkpoints');
+  const res = await request.get(`${LOCAL_URL}api/checkpoints`);
   for (const n of (await res.json()).items) {
-    if (/^(On XLibre 25\.3\.0: )?(e2e|offline) \d{13}( |$)/.test(n.note)) await request.delete(`http://127.0.0.1:8000/api/checkpoints/${n.id}`);
+    if (/^(On XLibre 25\.3\.0: )?(e2e|offline) \d{13}( |$)/.test(n.note)) await request.delete(`${LOCAL_URL}api/checkpoints/${n.id}`);
   }
 });
 const step = (page: Page, name: string) => page.locator('nav').getByRole('button', { name }).click();
@@ -75,10 +75,10 @@ test('local: full tour, notes and self-check against the backend', async ({ page
   await page.getByLabel(`Delete note: ${note}`).click();
   await page.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(page.getByLabel(`Delete note: ${note}`)).toHaveCount(0);
-  const left = await (await page.request.get(`http://127.0.0.1:8000/api/search?q=${encodeURIComponent(note)}`)).json();
+  const left = await (await page.request.get(`${LOCAL_URL}api/search?q=${encodeURIComponent(note)}`)).json();
   expect(left.items).toEqual([]);
   // A site that points its own name at this computer gets nothing.
-  const named = (host: string) => new Promise((done, bad) => http.get({ host: '127.0.0.1', port: 8000, path: '/api/checkpoints', headers: { host } }, (r) => { r.resume(); done(r.statusCode); }).on('error', bad));
+  const named = (host: string) => new Promise((done, bad) => http.get({ host: '127.0.0.1', port: new URL(LOCAL_URL).port, path: '/api/checkpoints', headers: { host } }, (r) => { r.resume(); done(r.statusCode); }).on('error', bad));
   expect([await named('another.example:8000'), await named('127.0.0.1:8000'), await named('localhost:8000')]).toEqual([400, 200, 200]);
   expect(errors).toEqual([]);
 });
@@ -553,14 +553,14 @@ test('local: an outdated copy of the page fetches the new one', async ({ page, r
 
 test('local: notes written offline reach the backend later', async ({ page }) => {
   test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
-  await page.route('**/127.0.0.1:8000/**', (r) => r.abort());
+  await page.route('**/api/**', (r) => r.abort());
   await open(page, LOCAL_URL);
   await step(page, 'Record and search');
   const note = `offline ${Date.now()}`;
   await page.getByLabel('Note', { exact: true }).fill(note);
   await page.getByRole('button', { name: 'Save note' }).click();
   await expect(page.locator('.notes li').first()).toContainText('not sent yet');
-  await page.unroute('**/127.0.0.1:8000/**');
+  await page.unroute('**/api/**');
   await page.reload();
   const row = page.locator('.notes li', { hasText: note });
   await expect(row).toHaveCount(1);

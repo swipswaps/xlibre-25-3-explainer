@@ -21,7 +21,7 @@ By hand:
   python3 scripts/host_probe.py
   python3 scripts/page_port.py  a free port, 8080 if possible
   docker compose up -d --build --wait
-The storage always uses port 8000.
+The storage gets port 8000, or the next free one.
 The page keeps the port that it has.
 
 

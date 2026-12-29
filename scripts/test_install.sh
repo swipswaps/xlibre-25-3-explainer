@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/test_install.sh: tests for install.sh. Output: TAP, as in scripts/test_xlab.sh.
 #   without a word    what it says when something is missing, with stand-ins for docker. Changes nothing on this computer
-#   real              installs, updates, breaks and removes it for real. Only where nothing uses port 8000: GitHub does it
+#   real              installs, updates, breaks and removes it for real. Only where no copy is installed: GitHub does it
 #                     before every publication (.github/workflows/pages.yml)
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -71,8 +71,9 @@ sys.path.insert(0, sys.argv[1] + "/scripts")
 import page_port as p
 env, note = pathlib.Path(sys.argv[2], ".env"), pathlib.Path(sys.argv[2], "data/page.port")
 busy = {8080, 9000}
-p.free = lambda port: port not in busy
-for want, got in ((8081, p.choose(0, 0, [])[0]), (8080, p.choose(0, 8080, [])[0]), (8090, p.choose(0, 0, [8090])[0]), (8081, p.choose(0, 0, [8080])[0]), (8200, p.choose(8200, 8080, [])[0])):
+p.free, p.holder = lambda port: port not in busy, lambda port: "somebody"
+for want, got in (((8081, 8080), p.choose(0, 0, [])), ((8080, 0), p.choose(0, 8080, [])), ((8090, 0), p.choose(0, 0, [8090])), ((8081, 8080), p.choose(0, 0, [8080])), ((8200, 0), p.choose(8200, 8080, [])),
+                  ((8000, 0), p.choose(0, 0, [], 8000)), ((8002, 8001), p.choose(0, 0, [8001], 8000, [8000, 8001]))):
     assert want == got, (want, got)
 for wrong in (80, 9000, 70000):
     try:
@@ -80,14 +81,23 @@ for wrong in (80, 9000, 70000):
     except SystemExit:
         continue
     raise AssertionError(wrong)
-for before, after in (("", "FRONTEND_PORT=8085\n"), ("A=1", "A=1\nFRONTEND_PORT=8085\n"), ("FRONTEND_PORT=80\nB=2\n", "FRONTEND_PORT=8085\nB=2\n"), ('FRONTEND_PORT="8081"\n', "FRONTEND_PORT=8085\n")):
+both = "FRONTEND_PORT=8085\nBACKEND_PORT=8001\n"
+for before, after in (("", both), ("A=1", "A=1\n" + both), ("FRONTEND_PORT=80\nB=2\n", "FRONTEND_PORT=8085\nB=2\nBACKEND_PORT=8001\n"), ('FRONTEND_PORT="8081"\n', both)):
     env.write_text(before)
-    p.save(8085, env, note)
+    p.save({"frontend": 8085, "backend": 8001}, env, note)
     assert env.read_text() == after, (before, env.read_text())
 assert note.read_text() == "8085\n"
+row = '{"Service":"%s","Publishers":[{"URL":"127.0.0.1","TargetPort":80,"PublishedPort":%s}]}'
+one, two = row % ("frontend", 8081), row % ("backend", 0)
+assert p.running(f"{one}\n{two}\n") == p.running(f"[{one},{two}]") == ({"frontend": 8081}, "") and p.running("no Docker") == ({}, "no Docker")
+box = "0a" * 32
+for want, text in (("the container web", f"LISTEN 0 5 127.0.0.1:8000 0.0.0.0:* ino:1 sk:1 cgroup:/system.slice/docker-{box}.scope <->"), ("the container web", f"ino:1 cgroup:/docker/{box} <->"),
+                   ("the service laya.service", "uid:1000 ino:1 sk:1 cgroup:/user.slice/user-1000.slice/user@1000.service/app.slice/laya.service <->"),
+                   ("python3 (process 7)", 'users:(("python3",pid=7,fd=3)) uid:1000 ino:1 cgroup:/user.slice <->'), ("a program of root", "LISTEN 0 5 x y ino:1 cgroup:/init.scope <->"), ("another program", "")):
+    assert p.owner(text, {box: "web"}) == want, (p.owner(text, {box: "web"}), want)
 PY
 }
-port; code 0 "the page keeps its port, avoids a taken one, and .env keeps its other lines"
+port; code 0 "page and storage keep their ports, avoid taken ones and say who has them, and .env keeps its other lines"
 
 # --- why something was slow ---
 run python3 - "$REPO" "$work" <<'PY'
@@ -104,8 +114,8 @@ assert got["io"] == 3.212651 and "cpu" not in got, got
 said = lambda **after: b.verdict(b.shares({"at": 100, "io": 1, "memory": 0, "cpu": 2}, {"at": 200, "io": 1, "memory": 0, "cpu": 2, **after}))
 assert said(io=71).endswith("for a processor in 0 %: mostly the disk"), said(io=71)
 assert said().endswith("or on purpose") and said(io=31).endswith("no single cause") and "does not count" in b.verdict({})
-assert "not found" in b.reach("nothing.invalid")
-assert b.slowest(log) == ("docker.io/library/nginx:1@sha256:0a1b", 47.2) and b.slowest(log.replace("47.2", "4.2")) is None
+assert b.reach("nothing.invalid").startswith("no (")
+assert b.own(log) == 0 and b.own(log + "#8 [backend internal] load .dockerignore\n#8 DONE 3.3s\n") == 3.3
 PY
 code 0 "a slow step is explained by what the kernel counted"
 run python3 "$REPO/scripts/build_times.py" --since "$(python3 "$REPO/scripts/build_times.py" --before)"; [ -z "$out" ]; ok "about a quick one it says nothing" "$?"
@@ -115,8 +125,8 @@ if [ "${1:-}" != real ]; then finish; exit; fi
 
 # --- for real ---
 export COMPOSE_PROJECT_NAME=xlibre-25-3-explainer
-if ! python3 -c 'import socket; s = socket.socket(); s.setsockopt(1, 2, 1); s.bind(("127.0.0.1", 8000))' || [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]; then
-  echo "this computer has a copy already, or something else on port 8000. This test would take its place, so it does not start"; exit 2
+if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]; then
+  echo "this computer has a copy already. This test would take its place, so it does not start"; exit 2
 fi
 F="$HOME/xlibre-25-3-explainer"
 piped() { run bash -c "$(cat "$REPO/install.sh")" xlab --from "$work/origin.git" --no-servers "$@"; }
@@ -125,12 +135,14 @@ page() { curl -fsS --noproxy 127.0.0.1 "http://127.0.0.1:$(cat "$F/data/page.por
 git clone -q --bare "$REPO" "$work/origin.git"
 trap '[ ! -d "$F" ] || (cd "$F" && docker compose down --rmi local); rm -rf -- "${work:?}"' EXIT
 
-taken 8000; piped; code 2 "port 8000 is taken: it stops"; says "MISSING  port 8000"; says "$holder" "and names the program"
-[ ! -e "$F" ]; ok "before anything was downloaded" "$?"; kill "$holder"; wait "$holder"
-
-taken 8080; piped; code 0 "installed as with curl, with port 8080 taken"; says "so the page gets 8081"; says "DONE."
+taken 8080; page_holder="$holder"; taken 8000
+piped --port 8080; code 2 "a port that you name and that is taken: it stops"; says "[FAILURE] port 8080 is taken by python3 (process $page_holder" "and names the program"
+piped; code 0 "installed as with curl, with ports 8080 and 8000 taken"; says "so the page gets 8081"; says "port 8000 is taken by python3 (process $holder"; says "so the storage gets 8001"; says "DONE."
 page; ok "the page answers" "$?"
-kill "$holder"; wait "$holder"
+health() { curl -s --noproxy 127.0.0.1 -o "$work/health" -w '%{http_code}' -H "Host: $1" "http://127.0.0.1:$(cat "$F/data/page.port")/api/health"; }
+[ "$(health 127.0.0.1)" = 200 ] && grep -q '"status":"ok"' "$work/health"; ok "and passes on what is for its storage" "$?"
+[ "$(health another.example)" = 400 ]; ok "but not for a site that points its own name here" "$?"
+kill "$page_holder" "$holder"; wait "$page_holder" "$holder"
 echo "my note" > "$F/data/mine.txt"
 (cd "$F" && docker compose up -d > "$work/up.log" 2>&1); page; ok "a plain docker compose up keeps the port" "$?"
 [ "$(docker inspect --format '{{.State.Health.Status}}' "$(cd "$F" && docker compose ps -q frontend)")" = healthy ]; ok "Docker knows that the page answers" "$?"

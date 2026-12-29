@@ -22,7 +22,7 @@ Your desktop keeps its own X server the whole time.
 | [Docker][s-docker] with its Compose plugin | the page, its storage, and the 25.3.0 servers. Nothing of them is installed on your system |
 | Python 3.9 or newer, Bash, Git | the scripts |
 | about 1 GB of disk, and the Internet while it builds | 667 MB for the servers, 220 MB for the storage, 75 MB for the page |
-| the ports 8080 and 8000 of this computer | the page and its storage. Both listen on 127.0.0.1 only, so no other computer reaches them |
+| two ports of this computer, usually 8080 and 8000 | the page and its storage. If one is taken, the next free one is used. Both listen on 127.0.0.1 only, so no other computer reaches them |
 
 **With one command.** It checks what is there, gets the project, starts it, waits until it answers, opens the page and builds the 25.3.0 servers:
 
@@ -71,7 +71,7 @@ scripts/xlab.sh control             # opens the page, with working buttons
 ```bash
 docker compose ps                               # both "Up", the backend "(healthy)"
 docker compose port frontend 80                 # the address of the page
-curl -fsS http://127.0.0.1:8000/api/health      # {"status":"ok", ...}
+curl -fsS "http://$(docker compose port frontend 80)/api/health"      # {"status":"ok", ...}
 ```
 
 **Another port for the page:** `python3 scripts/page_port.py 8081`, then `docker compose up -d`. It is kept in `.env` for the next time too.
@@ -448,7 +448,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | "failed to connect to the docker API … check if the path is correct and if the daemon is running" | Docker does not run | `sudo systemctl enable --now docker`. If that fails, `journalctl -u docker` says why |
 | "unknown shorthand flag: 'd' in -d" | Docker's Compose plugin is missing | `sudo dnf install docker-compose-plugin` from Docker's repository, or the package of your system |
 | "failed to bind host port 127.0.0.1:8080/tcp: address already in use" (or "port is already allocated") | another program has the port of the page | `python3 scripts/page_port.py` chooses a free one, then `docker compose up -d` |
-| the same with port 8000 | another program has the port of the storage. This one is fixed, because the page and the public site look for it there | `ss -ltnp 'sport = :8000'` names the program, `docker ps` the container. Stop it, then `docker compose up -d` |
+| the same with port 8000 | another program has the port of the storage | the same: `python3 scripts/page_port.py` names the container or service that has it and chooses another one. The page finds its storage at any port |
 | "another copy is installed in …" | two copies on one computer would take the ports and containers from each other | update that copy, or stop it first as the message says |
 | "PermissionError: … '/data'" in `docker compose logs` | SELinux, or a `data/` that belongs to somebody else | since 29 December the folder is marked for SELinux; `ls -ldZ data` shows whose it is |
 | "failed to solve: … did not complete successfully" | a download failed while an image was built. The reason is some lines above | check the connection, then run the same command again: finished parts are kept. Behind a proxy, Docker needs [its settings][s-dockerproxy] |
@@ -601,6 +601,7 @@ Step by step, with what each one taught:
 | 29 Dec, after 14:30 (UTC) | One command to install it | "Can it be used with a one-shot curl or git clone?" It took ten commands, and what was missing showed up one at a time, late. "Put this desk there" had half of an installer already, with faults of its own: the port it chose was forgotten by the next `docker compose up`. Now both are one script. Its tests found a fault before anyone else did: saving the port could join two lines of `.env` |
 | 29 Dec, after 15:25 (UTC) | The installer on a real computer; programs by kind | It worked on lighthouse the first time, but took 98 s to find out that there was nothing to build, and 34 s of that were spent before the first step. Waiting for Docker Hub was the first guess. A test with Docker Hub cut off spoke against it: an image that is fixed by its number needs no answer from there, and it had taken as long as the others. So the disk is suspected, and a slow build now measures both. The same test showed that nothing could be started again without the Internet. The long list of programs has kinds now |
 | 29 Dec, after 16:00 (UTC) | What a slow step waits for | The next run took 48 s to look up the pinned image and 7 s for the two others. Was the disk to blame, or does Docker forget such a lookup and ask again? Its source names a limit of 5 minutes, so a fix was written: keep these images. Then Docker's own store was watched for 7 minutes and through a cleanup: the lookup stays as long as the build cache does, so that fix would have changed nothing, and was thrown away. Now every step that takes more than 20 s says how much of its time was spent waiting for the disk, for memory or for a processor, and a slow lookup is repeated once |
+| 29 Dec, after 17:35 (UTC) | Port 8000 no longer matters | The look at the nodes said that Darkhouse cannot have the desk: port 8000 was taken, and "a program of another user" was all it could say about it. It names the container or service now, without administrator's rights. The better question was why this port at all: only because the page asked for its storage there. Now the page asks at its own address and its web server passes it on. And why Docker is slow on lighthouse is settled as far as it can be: Docker Hub answered in 31 ms, while a step that reads 2 bytes from the own disk took up to 3.3 s |
 
 Five rules came out of the mistakes on the way:
 
@@ -628,7 +629,7 @@ As of 2026-12-28. Everything described here is on `main` and on the [live site][
 | Copy and paste with a node's desktop | new on 28 December | between containers, with Chromium and Firefox, alone and inside another page: an editor, a terminal, 700,000 characters, too much, and no text. Confirmed by its owner in real use on 28 December |
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
-| Installation with one command | new on 29 December | 76 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux, which Docker on lighthouse does not use, and not yet on a computer that never had it |
+| Installation with one command | new on 29 December | 78 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux: Docker on lighthouse does not use it, and on ws24, which does, only `--check` has run |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -692,7 +693,8 @@ So each has at least two reserves that need no other node.
 
 **Known limits**
 - Tested on Fedora 43 with Xfce. Other systems with Docker and X11 should work, but nobody has reported on them yet.
-- The storage always uses port 8000, so two copies of this project cannot run at the same time.
+- Two copies of this project cannot run at the same time: Docker knows both by the same name.
+- The public site asks for the storage at port 8000 itself. Where that port belongs to another program, only your own copy shows your notes and results.
 - The processor draws all 3D, not the graphics card. Blender, games and video are slow.
 - Xnamespace, the new way to separate programs inside one server, is shown but not used: GTK 3 programs stop with
   `BadAccess` in it on 25.3.0. Each window is a server of its own instead.
