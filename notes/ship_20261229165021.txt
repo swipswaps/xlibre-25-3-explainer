@@ -1,0 +1,295 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md install.sh scripts/build_times.py scripts/node_agent.py scripts/nodes.py scripts/ship.sh scripts/test_install.sh scripts/xlab.sh
+before
+[PASS] 2026-12-29T16:50:22Z preflight: exit 0, 1 s
+
+--- backup
+[PASS] 2026-12-29T16:50:22Z backup: exit 0, 0 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-29T16:50:22Z patch: exit 0, 0 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-29T16:50:23Z dependencies: exit 0, 1 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 8.331691
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.622746
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 103.529323
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 21.431576
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 2.785319
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 30.868071
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 199.297241
+ok 1 - dnfdragora: the reason is not the last line
+ok 2 - mpv: its own settings are not a reason
+ok 3 - a Python error is a reason
+ok 4 - a crash is named
+ok 5 - being stopped is not a crash
+ok 6 - a crash trace, first thread only
+ok 7 - idle bus helpers are not the program
+ok 8 - the program itself is found
+ok 9 - mpv never looks for a graphics card here
+ok 10 - kate gets no options
+ok 11 - keys: a menu opens
+ok 12 - keys: a blinking cursor is not an answer
+ok 13 - keys: a clock tells nothing
+ok 14 - keys: and nothing is pressed then
+ok 15 - keys: nothing that an editor would write down
+ok 16 - typing: good
+ok 17 - typing: layout
+ok 18 - typing: deaf
+ok 19 - typing: never into another file
+ok 20 - typing: kate is an editor
+ok 21 - typing: LibreOffice needs --writer
+ok 22 - typing: LibreOffice marks up the text
+ok 23 - typing: not when you name a file
+ok 24 - htop needs a terminal
+ok 25 - kate does not
+ok 26 - a program is found by its mark
+ok 27 - and is gone when it has ended
+ok 28 - a sign-in link is logged without its secret
+ok 29 - compare: works there, failed twice here
+ok 30 - compare: one failure can be chance
+ok 31 - compare: works only with normal settings
+ok 32 - compare: chance with normal settings
+ok 33 - compare: works nowhere
+ok 34 - compare: open on the desktop already
+ok 35 - compare: no password
+ok 36 - control: obeys only your page
+ok 37 - nodes: ssh gets words, never options or commands
+1..37
+ok 1 - nothing is there: code 2
+ok 2 - it says: MISSING  git
+ok 3 - it says: MISSING  docker
+ok 4 - it says: Nothing was changed
+ok 5 - it says: log out and in again
+ok 6 - and no folder was made
+ok 7 - but a log was
+ok 8 - and nothing else is left there
+ok 9 - it says: MISSING  the right to use Docker
+ok 10 - it does not say: systemctl enable
+ok 11 - it says: MISSING  a running Docker
+ok 12 - it does not say: usermod
+ok 13 - it says: MISSING  Docker's Compose plugin
+ok 14 - it says: docker-compose
+ok 15 - it says: this is Podman under the name of Docker
+ok 16 - an unknown word is refused
+ok 17 - a word without its value is refused
+ok 18 - an address cannot be an option for git
+ok 19 - help
+ok 20 - help, as with curl
+ok 21 - another shell than bash is refused
+ok 22 - it says: this needs bash
+ok 23 - cut off at 22 places, it never does anything
+ok 24 - the page keeps its port, avoids a taken one, and .env keeps its other lines
+ok 25 - a slow step is explained by what the kernel counted
+ok 26 - about a quick one it says nothing
+1..26
+# all 26 passed
+[PASS] 2026-12-29T16:50:43Z unit tests: exit 0, 20 s
+
+--- syntax
+[PASS] 2026-12-29T16:50:46Z syntax: exit 0, 3 s
+
+--- build
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> xlibre-25-3-explainer@1.0.0 build
+> vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 77 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                         1.01 kB │ gzip:   0.64 kB
+dist/assets/Buffers3D-BDtCnIdk.js       1.75 kB │ gzip:   1.04 kB
+dist/assets/City-BqwI-Jbr.js           35.49 kB │ gzip:  11.41 kB
+dist/assets/index-SgzSqCYd.js         423.87 kB │ gzip: 139.55 kB
+dist/assets/three.module-Ck4MsmO0.js  484.79 kB │ gzip: 122.66 kB
+✓ built in 7.09s
+[PASS] 2026-12-29T16:50:55Z build: exit 0, 9 s
+
+--- page port
+the page: port 8081
+[PASS] 2026-12-29T16:50:55Z page port: exit 0, 0 s
+
+--- host probe
+[PASS] 2026-12-29T16:50:55Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+frontend image: not changed, so not built
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-frontend-1 Recreate 
+ Container xlibre-25-3-explainer-frontend-1 Recreated 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-frontend-1 Starting 
+ Container xlibre-25-3-explainer-frontend-1 Started 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-frontend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-frontend-1 Healthy 
+local page: assets/index-SgzSqCYd.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[PASS] 2026-12-29T16:51:14Z docker stack: exit 0, 19 s
+
+--- notes API
+save 340 ms, search 6 ms, mode fts5, found 1, after delete 0
+under another name: refused with 400
+[PASS] 2026-12-29T16:51:15Z notes API: exit 0, 1 s
+
+--- test browser
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+[PASS] 2026-12-29T16:51:18Z test browser: exit 0, 3 s
+
+--- e2e local
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 6 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:60:1 › local: full tour, notes and self-check against the backend (4.0s)
+  ✓  2 tests/xnamespace.spec.ts:86:1 › local: the page leads you through every task (9.7s)
+  ✓  3 tests/xnamespace.spec.ts:162:1 › local: the control desk asks its helper, and copies commands without one (16.5s)
+  ✓  4 tests/xnamespace.spec.ts:545:1 › local: an outdated copy of the page fetches the new one (479ms)
+  ✓  5 tests/xnamespace.spec.ts:554:1 › local: notes written offline reach the backend later (2.3s)
+  ✓  6 tests/xnamespace.spec.ts:570:1 › local: one failed request does not leave the page offline (2.6s)
+
+  6 passed (38.2s)
+[PASS] 2026-12-29T16:51:59Z e2e local: exit 0, 41 s
+
+--- commit
+staged files: 8 (at most 8 expected)
+ README.md               |   6 ++-
+ install.sh              |   3 +-
+ scripts/build_times.py  | 110 +++++++++++++++++++++++++++++++++++++++++-------
+ scripts/node_agent.py   |  11 +++--
+ scripts/nodes.py        |  23 +++++++---
+ scripts/ship.sh         |  30 +++++++++----
+ scripts/test_install.sh |  30 +++++++++----
+ scripts/xlab.sh         |  12 +++++-
+ 8 files changed, 181 insertions(+), 44 deletions(-)
+[main 7ee5d74] feat: every slow step says what it waited for; ship.sh is quieter; node setup NAME --check only looks
+ 8 files changed, 181 insertions(+), 44 deletions(-)
+[PASS] 2026-12-29T16:51:59Z commit: exit 0, 0 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   734701f..7ee5d74  main -> main
+[PASS] 2026-12-29T16:52:01Z push: exit 0, 2 s
+
+--- deploy
+run 52568278641: queued -
+run 52568278641: queued -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: waiting -
+run 52568278641: in_progress -
+run 52568278641: in_progress -
+run 52568278641: completed success
+[PASS] 2026-12-29T16:53:49Z deploy: exit 0, 108 s
+
+--- live site
+live: https://swipswaps.github.io/xlibre-25-3-explainer/assets/index-SgzSqCYd.js
+[PASS] 2026-12-29T16:53:49Z live site: exit 0, 0 s
+
+Local copy, never needs permission: http://127.0.0.1:8081/
+
+--- e2e live
+npm warn Unknown global config "python". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 5 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:579:1 › GitHub Pages: a slow answer to the permission prompt still connects (11.8s)
+  ✓  2 tests/xnamespace.spec.ts:590:1 › GitHub Pages: when blocked, says why and offers the other address (618ms)
+  ✓  3 tests/xnamespace.spec.ts:601:1 › GitHub Pages: connects to the real backend once allowed (443ms)
+  ✓  4 tests/xnamespace.spec.ts:608:1 › GitHub Pages: shows your own copy inside itself, with working buttons (1.5s)
+  ✓  5 tests/xnamespace.spec.ts:634:1 › GitHub Pages: tour works without a backend (1.2s)
+
+  5 passed (18.4s)
+[PASS] 2026-12-29T16:54:11Z e2e live: exit 0, 21 s
+
+Total time: 230 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 1 s
+  rule 21  backup: PASS exit 0, 0 s
+  rule 9   patch: PASS exit 0, 0 s
+  rule 28  dependencies: PASS exit 0, 1 s
+  rule 3   unit tests: PASS exit 0, 20 s
+  rule 20  syntax: PASS exit 0, 3 s
+  rule 4   build: PASS exit 0, 9 s
+  rule 48  page port: PASS exit 0, 0 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 19 s
+  rule 29  notes API: PASS exit 0, 1 s
+  rule 48  test browser: PASS exit 0, 3 s
+  rule 29  e2e local: PASS exit 0, 41 s
+  rule 43  commit: PASS exit 0, 0 s
+  rule 47  push: PASS exit 0, 2 s
+  rule 33  deploy: PASS exit 0, 108 s
+  rule 55  live site: PASS exit 0, 0 s
+  rule 29  e2e live: PASS exit 0, 21 s
+DONE. Every required gate passed.
