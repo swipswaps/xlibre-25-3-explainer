@@ -2,6 +2,7 @@
 // Ref: https://nodejs.org/api/test.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { evenly, stops } from '../src/even.js';
 import * as L from '../src/labs.js';
 
 test('explicit sync never flips an unfinished frame; no fence does', () => {
@@ -110,4 +111,23 @@ test('generated ns.conf and Xmodesetting command', () => {
   assert.deepEqual(L.verdicts(said.map((note) => ({ note }))).map((v) => [v.name, v.works]), [['kate', true], ['My app', false]]);
   const cookies = { root: '01', work: '02', ssh: '03' };
   assert.match(L.namespaceCommands(L.NS_DEFAULT, cookies, 'docker'), /^docker build [^\n]+\ndocker run [^\n]+ <<'LAB'\n[^]*\nkill %1\nLAB$/);
+});
+
+test('pictures are shown as evenly as they were made', () => {
+  const even = evenly();
+  const shown = [];
+  for (let n = 0; n < 300; n += 1) { // 30 a second; the way holds everything up for 200 ms every 3 s
+    const made = n * 1000 / 30;
+    const held = Math.max(0, 200 - made % 3000);
+    shown.push(even.plan(made, 5000 + made + 20 + held, false));
+  }
+  const gaps = shown.slice(100).map((t, i) => t - shown[99 + i]);
+  assert.ok(Math.max(...gaps) < 36, `longest ${Math.max(...gaps)}`); // as they came: 200 ms
+  assert.ok(Math.min(...gaps) >= 0);
+  assert.equal(even.plan(10000, 15020, true), 15020); // mouse and keyboard are in use: at once
+  assert.equal(evenly().plan(5, 900, false), 900); // a single change as well
+  const still = stops();
+  for (const [now, moves] of [[1000, true], [1030, true], [1400, true], [2400, false], [2430, true]]) still.shown(now, moves);
+  assert.deepEqual(still.sum, [1, 370]);
+  assert.match(still.inWords(), /stood still once, for 370 ms at most/);
 });

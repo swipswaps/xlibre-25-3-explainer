@@ -11,9 +11,12 @@ import json
 import math
 import os
 import pathlib
+import pty
+import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import types
 import zlib
@@ -42,17 +45,18 @@ def picture_tests():
         """Send 30 whole pictures of 60 kB a second, or a film. WAY(second) says how long it is and how many Mbit/s it takes."""
         still = types.SimpleNamespace(watch=lambda: True, size=(1280, 720))
         stream, begun, free, idle, due, coming = screen.Stream(still), clock[0], 0.0, 0.0, 0.0, []
-        stream.size, stream.wanted, stream.heavy, stream.cost, count = (1280, 720), True, 60000, 0.012, 0
+        stream.size, stream.wanted, stream.heavy, stream.cost, count, late.steps = (1280, 720), True, 60000, 0.012, 0, 0
         while clock[0] < begun + seconds:
             now = clock[0]
             for ready, number, ms in [c for c in coming if c[0] <= now]:
+                late.steps += now > begun + 10 and now - stream.times.get(number, (now,))[0] > 0.2
                 stream.drawn(number, ms)
             coming = [c for c in coming if c[0] > now]
             size = [0] if stream.doubt() else []
             if not size and now >= due and stream.room():
                 film = stream.better()
                 stream.heavy, due = 60000 * (0.3 + 0.7 * stream.quality / 80), now + 1 / 30
-                size, count = [int(min(stream.rate, stream.most()) * 125 / 30) if film else int(stream.heavy)], count + (now > begun + seconds - 5)
+                size, count = [int(min(stream.rate, stream.most()) * stream.ease() * 125 / 30) if film else int(stream.heavy)], count + (now > begun + seconds - 5)
             for some in size:
                 long, mbit = way(now - begun)
                 number = stream.head([((0, 0, 1, 1), b"x" * some, "jpeg")] if some else [])["n"]
@@ -61,12 +65,25 @@ def picture_tests():
                 coming.append((idle + long, number, works * 1000))
             clock[0] += 0.004
         return stream, count / 5
+    late = types.SimpleNamespace(steps=0)  # pictures that were on their way for more than 0.2 s, after the first 10 s
     screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
     try:
+        stream, each = seen(lambda s: (0.005, 2), 60)
+        same("a narrow way is used well, and nothing stands in a queue there", (each > 27, 1400 < stream.rate < 2100, late.steps < 8), (True, True, True))
+        stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
+        stream.size, stream.full, stream.flow = (1280, 720), 250000.0, 250000.0  # 2 Mbit/s; it was full a moment ago
+        stream.rate, stream.best, stream.backed, stream.came, stream.since = 1500, 0.01, clock[0], clock[0], clock[0]
+        for _ in range(30):  # a second of pictures that all come in time
+            number = stream.head([((0, 0, 1, 1), b"x" * 6000, "vp9")])["n"]
+            clock[0] += 1 / 30
+            stream.drawn(number)
+        same("at most 8 % more in a second", 1.05 < stream.rate / 1500 < 1.09, True)
+        stream, each = seen(lambda s: (0.005 + max(0.0, 0.25 - s % 2.5), 3), 60)
+        same("a hold-up now and then does not make it narrower", (each > 25, stream.rate > 1700), (True, True))
         for name, way, works in (("a way that becomes longer", lambda s: (0.01 if s < 10 else 0.18, 20), 0), ("a way that was slow for 6 s", lambda s: (0.01, 1.5 if 10 < s < 16 else 20), 0),
                                  ("a slow browser", lambda s: (0.005, 20), 0.03)):
             stream, each = seen(way, 32, works)
-            same(f"{name} does not keep the picture poor", (each > 22, stream.rate > 5000 if stream.playing else stream.quality >= 75, stream.flow * 8 / 1e6 > 8), (True, True, True))
+            same(f"{name} does not keep the picture poor", (each > 22, stream.rate > 5000 if stream.playing else stream.quality >= 75, stream.flow * 8 / 1e6 > 6), (True, True, True))
         stream, each = seen(lambda s: (0.005, 20 if s < 10 else 3), 32)
         stream.told = 0.0
         same("a way that stays slow gets less, and it comes in time", (each > 22, stream.playing, 1000 < min(stream.rate, stream.most()) < 3400, stream.late() < 0.25, stream.how()["how"]["limit"]), (True, True, True, True, "way"))
@@ -187,6 +204,12 @@ def past_tests(work):
     p = audit.past("attic", file=work / "past.db")
     same("the last 24 hours", (p["minutes"], p["lost"], p["ms"], p["changes"], p["through"]), (120, 5, 14.0, 2, {"gate": 25}))
     same("in words, without an address", ("5 % got lost" in audit.in_words(p), "through gate for 25 min" in audit.in_words(p), "192." in audit.in_words(p)), (True, True, False))
+    store.tell("attic", now - 60, "view", "live picture", 0, "you looked at this desktop for 30 s, 28.0 pictures/s", 6)
+    for ago, card, step in ((2 * 86400, "wlan0", 5), (60, "wlan0", 1), (60, "wlan1", 5)):
+        store.cards("here", [{"card": card, "step": step, "state": "", "signal": -40}], at=now - ago)
+    store.connect(now - 60, [{"node": "here", "name": "ssh", "run": "", "other": "attic", "oname": "sshd", "orun": "", "port": 22, "up": 10, "down": 250000, "rtt": 5, "again": 0, "n": 1}])
+    told = audit.pictures("attic", "attic", file=work / "past.db")
+    same("the live picture lately, and what was different before", [any(re.search(w, line) for line in told) for w in (r"for 30 s, 28.0 pictures", r"carried, in Mbit/s: \d+ \w+ 2\.0$", r"ms, \d+ % lost", r"wlan0 of this computer was connected: .* 100 % \(-40 dBm\), .* 0 %\. Not since", r"wlan1 of .* 100 % \(-40 dBm\)$")], [True] * 5)
     same("nothing recorded, or no history", ("nothing was measured" in audit.in_words(audit.past("cellar", file=work / "past.db")), "cannot be read" in audit.in_words(audit.past("attic", file=work / "none.db"))), (True, True))
 
 
@@ -368,6 +391,14 @@ def link_tests():
                                               ("a", "web", "8:80", "", "the Internet", "", 0), ("b", "sshd", "3:30", "", "other devices", "", 22)})
 
 
+def asleep(*pids):
+    """Wait until these programs do nothing. Right after its start one still computes, and on a busy computer that takes a moment."""
+    import tasks
+    until = time.monotonic() + 10
+    while any(tasks.stat_of(p)[0][0] != "S" for p in pids) and time.monotonic() < until:
+        time.sleep(0.02)
+
+
 def task_tests(nodes, far, every):
     import tasks
     same("a name with spaces in one word", tasks.title("npm exec playwr", ["npm exec playwright test"]), "npm exec playwright test")
@@ -375,7 +406,8 @@ def task_tests(nodes, far, every):
     old = {1: {"start": 1, "comm": "a", "pid": 1, "cpu": 0}, 2: {"start": 1, "comm": "b", "pid": 2, "cpu": 0}, 3: {"start": 1, "comm": "c", "pid": 3, "cpu": 0}}
     new = {1: {**old[1], "cpu": 5}, 2: old[2], 4: {**old[1], "pid": 4}}
     same("only what changed is sent", tasks.news(old, new), {"new": [new[4]], "set": [{"pid": 1, "cpu": 5}], "gone": [3]})
-    with subprocess.Popen(["sleep", "50"]) as child, subprocess.Popen(["sleep", "50"]) as other:
+    with subprocess.Popen(["sleep", "50"], start_new_session=True) as child, subprocess.Popen(["sleep", "50"], start_new_session=True) as other:
+        asleep(child.pid, other.pid)
         table = tasks.Table()
         row = table.read()[child.pid]
         same("a process", (row["name"], row["mine"], row["needed"], row["state"]), ("sleep", True, False, "S"))
@@ -436,7 +468,63 @@ def stall_tests(nodes, work):
     same("a cause of one of two", (both["kinds"], "a processor" in both["text"], "the disk" in both["text"]), (["io"], False, True))
     same("its paused programs, each once", stalls.paused({5: row(5, "a", state="T"), 6: row(6, "a", state="T"), 7: row(7, "b"), 8: row(8, "c", state="T", mine=False)}), [{"name": "a", "pid": 5, "start": 1, "items": ["5:1", "6:1"]}])
     state = lambda pid: tasks.stat_of(pid)[0][0]  # noqa: E731
-    with subprocess.Popen(["sleep", "50"]) as child:
+    # A program that reads the keys of a terminal is never stopped with a signal: its shell would take the terminal back, and "Prove it" on
+    # such a program left it stopped, as was found on 30 Dec 2026.
+    pid, keys = pty.fork()
+    if not pid:
+        os.execvp("sleep", ["sleep", "50"])
+    asked, real = [], (tasks.bus, tasks.frozen, tasks.place_of)
+    try:
+        until = time.monotonic() + 10
+        while not tasks.in_terminal([pid]) and time.monotonic() < until:
+            time.sleep(0.02)
+        with subprocess.Popen(["sleep", "50"], stdin=subprocess.DEVNULL, start_new_session=True) as other:
+            same("which one reads the keys of a terminal", (tasks.in_terminal([pid]), tasks.in_terminal([other.pid])), (True, False))
+            other.kill()
+        me, held = f"{pid}:{tasks.begun_at(pid)}", []
+        unit = f"xlab-limit-{pid}-{tasks.begun_at(pid)}.scope"
+
+        def bus(*words):
+            asked.append(words[-2:] if words[0] == "systemctl" else words[6:8])
+            held[:] = [1] if "freeze" in words else []
+            return 0, ""
+        tasks.bus, tasks.frozen, tasks.place_of = bus, lambda p: unit if held else "", lambda p: "/app.slice/" + (unit if asked else "session.scope")
+        same("it is held without a signal", (tasks.act("pause", [me]), state(pid), asked), ("sleep: paused", "S", [("StartTransientUnit", "ssa(sv)a(sa(sv))"), ("freeze", unit)]))
+        same("and goes on", (tasks.act("continue", [me]), asked[2:], held), ("sleep: running again", [("thaw", unit)], []))
+        asked.clear()
+        proof = stalls.prove([me], measure=lambda: {"cpu": 5 if held else 90})
+        same("the proof does the same", (proof["proven"], [a[0] for a in asked], state(pid)), (True, ["StartTransientUnit", "freeze", "thaw", "freeze", "thaw"], "S"))
+        tasks.bus, tasks.place_of = lambda *words: (1, "no such bus"), lambda p: "/session.scope"
+        said = []
+        for thing in (lambda: tasks.act("pause", [me]), lambda: stalls.prove([me], measure=lambda: {})):
+            try:
+                said.append(thing())
+            except SystemExit as exc:
+                said.append(str(exc))
+        same("where that is not possible, nothing is done to it", (["take that terminal away" in s and "no such bus" in s for s in said], state(pid)), ([True, True], "S"))
+    finally:
+        tasks.bus, tasks.frozen, tasks.place_of = real
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(keys)
+    same("this desk's own programs are named", [tasks.title("python3", ["python3", "-c", nodes.PROGRAM, "99", op]) for op in ("view", "listen", "speed")] + [tasks.title("python3", ["python3", "-c", "print()", "99", "view"])], ["this desk: live picture", "this desk: sound", "this desk: speed", "python3"])
+    # What a program uses the disk for, from the names of its threads; and which files.
+    read = lambda n: {"threads": {str(os.getpid()): (n, 0), "999999999": (n // 2, n // 2)}}  # noqa: E731
+    mine = pathlib.Path("/proc/self/comm").read_text().strip()
+    pathlib.Path("/proc/self/comm").write_text("Cache2 I/O")
+    same("what the disk is used for", stalls.purposes({os.getpid()}, {(os.getpid(), 1): read(0), (7, 1): read(0)}, {(os.getpid(), 1): read(12_000_000), (7, 1): read(5_000_000)}, 6), [("its cache of web pages (Cache2 I/O)", 2.0), ("a thread that has ended", 2.0)])
+    pathlib.Path("/proc/self/comm").write_text(mine)
+    (work / "film").write_bytes(bytes(3_000_000))
+    with open(work / "film", "rb") as film:
+        threading.Timer(0.2, lambda: film.read(2_000_000)).start()
+        same("which file it goes through", [f for f, n in stalls.files({os.getpid()}, 0.6) if n > 1], ["~/film"])
+    same("what can be typed next", (stalls.steps({"found": found, "screen": {"standby": True}}, "attic"), stalls.steps({"found": [], "screen": {}}, "attic")),
+         (["To have that proven (opencode and firefox: 4 s paused, then on as before): scripts/xlab.sh node prove attic", "To switch its monitor on: scripts/xlab.sh node wake attic"], []))
+    same("not what belongs to others or to your session", [p["name"] for p in stalls.suspects({"found": [{"who": [{**row(7, "Xorg"), "needed": True}, {**row(8, "backup"), "mine": False}, {**row(9, "firefox"), "n": 10}]}, {"who": [{**row(9, "firefox"), "n": 9}]}, {"who": []}]})], ["firefox"])
+    same("and the next one if it uses nearly as much", [[p["name"] for p in stalls.suspects({"found": [{"who": [{**row(9, "firefox"), "n": 164}, {**row(5, "opencode"), "n": n}]}]})] for n in (111, 12)], [["firefox", "opencode"], ["firefox"]])
+    same("a hard disk at its limit", "about the most that a hard disk can do" in stalls.drive({"name": "sda", "model": "", "kind": "hard disk", "busy": 94, "each": 9.1, "times": 198, "size": 10, "moved": 2.1, "failed": 0}), True)
+    with subprocess.Popen(["sleep", "50"], start_new_session=True) as child:
+        asleep(child.pid)
         me, saw = f"{child.pid}:{tasks.begun_at(child.pid)}", []
         code = ("import stalls, sys, tasks, json\nshares, saw = [90, 10, 90], []\ndef measure():\n    import time; time.sleep(0.1); saw.append(tasks.stat_of(int(sys.argv[1].split(':')[0]))[0][0]); return {'cpu': shares[len(saw) - 1]}\n"
                 "r = stalls.prove(sys.argv[1:], measure=measure); print(json.dumps([r['proven'], saw]))")
@@ -569,11 +657,11 @@ def stall_tests(nodes, work):
     screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
     try:
         stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
-        stream.size, stream.flow, stream.cost, stream.turned, stream.rough_now, seen = (1280, 720), 250000, 0.005, 0.0, 0, []
-        for moment, rough, flow in ((100, 0, 250000), (103, 20, 2500000), (106, 20, 2500000), (109, 120, 2500000), (112, 120, 2500000)):
+        stream.size, stream.cost, stream.turned, seen = (1280, 720), 0.005, 0.0, []
+        for moment, rough, flow in ((100, 0, 60000), (103, 20, 250000), (106, 20, 250000), (109, 60, 250000), (112, 60, 250000)):
             clock[0], stream.rough_now, stream.flow = moment, rough, flow
             seen.append(stream.thin(921600))
-        same("half the size on a slow way, whole when there is room, and no to and fro", seen, [True, True, False, False, True])
+        same("half the size on a very slow way, whole from 2 Mbit/s on, and no to and fro", seen, [True, True, False, False, True])
     finally:
         screen.time = real
 
@@ -1061,7 +1149,7 @@ def main(folder):
         watch, measure, grab = (lambda s: False), (lambda s: s.size), (lambda s: s.dots)
     fake = Fake()
     stream = screen.Stream(fake)
-    stream.jpeg = type("Stub", (), {"make": lambda *_: b"rough"})()
+    stream.jpeg = type("Stub", (), {"make": lambda *a: b"rough" * int(isinstance(a[-1], int))})()  # libjpeg takes whole numbers only
     first = stream.pack(stream.look())
     same("the first picture is everything", ([r[0] for r in first], first[0][2]), ([[0, 0, 640, 256]], "jpeg"))
     for _ in range(5):
@@ -1088,16 +1176,35 @@ def main(folder):
             colours = [film.dots[n] for n in (64 * 640 + 64, 640 * 256 + 32 * 320 + 32, 640 * 256 * 5 // 4 + 32 * 320 + 32, 0)]
             same("its colours are right", [abs(a - b) < 2 for a, b in zip(colours, (99, 179, 99, 0))], [True] * 4)
         film.end()
+        try:
+            film, used = screen.Film(640, 256, "vp9"), []
+            pieces = [film.make(dots, 640, [[0, 0, 640, 256]]) for _ in range(3)]
+            film.finest = used.append
+            film.make(bytearray(b"\x08\x04\x02\0" * (640 * 256)), 640, [[0, 0, 640, 256]])
+            same("a film in VP9, and a new scene is packed roughly at first", ([p[0] & 4 for p in pieces], used), ([0, 4, 4], [film.NEW, film.FINE]))
+            film.end()
+            stream.play(["vp9", "vp8"])
+            film = stream.filmed((640, 256))
+            stream.pieces, stream.cost, stream.playing, stream.flow, stream.film, stream.apart = 31, 0.03, True, 1000, film, 0.05
+            fake.dots = b"\5" * len(fake.dots)
+            rows = stream.pack(stream.look())
+            same("a computer that is too slow for VP9 makes VP8", (film.kind, rows[0][2], stream.kinds), ("vp9", "vp8", ["vp8"]))
+            stream.play(False)
+        except OSError:
+            pass  # a libvpx without VP9
+        cores, os.cpu_count = os.cpu_count, lambda: 4
+        same("4 of 10 processors for the picture, less where others wait", [round(0.032 / (stream.waits.update(cpu=c) or stream.rest(0.032)), 1) for c in (5, 80)], [1.6, 0.8])
+        os.cpu_count, stream.film, stream.playing, stream.enough, stream.cost, stream.flow = cores, None, False, 0.0, 0.0, 0
         stream.play(True)
         stream.quality = 80
         same("a quick connection keeps single pictures", stream.pack([[0, 0, 640, 256]])[0][2], "jpeg")
-        stream.quality, stream.flow = 50, stream.heavy * 10
+        stream.quality, stream.flow = 50.5, stream.heavy * 10
         fake.dots = b"\2" * len(fake.dots)
         rows = stream.pack(stream.look())
         same("large moving parts are a film", [(r[0], r[2], bool(r[1])) for r in rows], [([0, 0, 640, 256], "vp8", True)])
         stream.play(False)
         fake.dots = b"\3" * len(fake.dots)
-        same("and single pictures without one", [r[2] for r in stream.pack(stream.look())], ["jpeg"])
+        same("and single pictures without one", [(r[2], len(r[1]) > 0) for r in stream.pack(stream.look())], [("jpeg", True)])
         stream.best, stream.delay = 0.2, 0.25
         same("a long way alone is no brake", (stream.late() < 0.06, stream.room()), (True, True))
     except OSError:

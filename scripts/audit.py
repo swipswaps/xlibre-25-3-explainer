@@ -116,6 +116,39 @@ def radios_now():
     return {c: {k: w[k] for k in ("to", "from", "signal") if k in w} for c, w in out.items() if "to" in w or "from" in w}
 
 
+def pictures(name, called, file=None):
+    """What the history on this computer knows about the live picture of a node: how smooth it was the last times that somebody looked, and
+    what was different on the days when it was better: how much really came over one connection, how long the pings took, and which
+    network cards were connected. The days are those of this computer."""
+    import history
+    says = []
+    months = dict(zip(("%02d" % n for n in range(1, 13)), "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()))
+    day = "strftime('%d.%m', at, 'unixepoch', 'localtime')"
+    named = lambda d: f"{int(d[:2])} {months[d[3:]]}"  # noqa: E731
+    try:
+        db = sqlite3.connect(f"file:{file or history.FILE}?mode=ro", uri=True, timeout=5)
+        try:
+            seen = db.execute("SELECT last, text FROM message WHERE node = ? AND source = 'task manager' AND who = 'live picture' ORDER BY last DESC LIMIT 12", (name,)).fetchall()
+            most = db.execute(f"SELECT {day}, max(max(up, down)) FROM link WHERE node = ? OR other = ? GROUP BY 1 ORDER BY min(at)", (name, name)).fetchall()
+            ways = db.execute(f"SELECT {day}, avg(ms), 100 - 100.0 * sum(got) / sum(sent) FROM way WHERE node = ? AND used = 1 AND got > 0 GROUP BY 1 ORDER BY min(at)", (name,)).fetchall()
+            cards = {}
+            for node, card, when, part, signal, last in db.execute(f"SELECT node, card, {day}, 100.0 * sum(step > 2) / count(*), avg(CASE WHEN step > 2 THEN signal END), max(CASE WHEN step > 2 THEN at END) FROM card WHERE node IN ('here', ?) GROUP BY 1, 2, 3 ORDER BY 1, 2, min(at)", (name,)):
+                cards.setdefault((node, card), []).append((when, part, signal, last))
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        return [f"{called}: the history cannot be read ({exc})"]
+    says.append(f"{called}: " + ("the last times that you looked at its desktop, the newest first" if seen else "nobody has looked at its desktop for 10 s or longer since that is recorded"))
+    says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {re.sub(r', opened in [^)]*[)]', '', text.removeprefix('you looked at this desktop '))}" for at, text in seen]
+    says += ["  The most that one connection with it carried, in Mbit/s: " + ", ".join(f"{named(d)} {n * 8 / 1e6:.1f}" for d, n in most)] if most else []
+    says += ["  The way in use, on average: " + ", ".join(f"{named(d)} {ms:.0f} ms, {lost:.0f} % lost" for d, ms, lost in ways)] if ways else []
+    for (node, card), days in cards.items():
+        last = max((d[3] for d in days if d[3]), default=0)
+        says.append(f"  Network card {card} of {'this computer' if node == 'here' else called} was connected: " + ", ".join(f"{named(d)} {part:.0f} %" + (f" ({signal:.0f} dBm)" if signal else "") for d, part, signal, _ in days)
+                    + ("" if not last or time.time() - last < 900 else f". Not since {time.strftime('%d %b, %H:%M', time.localtime(last))}"))
+    return says
+
+
 def past(name, hours=24, file=None):
     """What the history on this computer says about the way to this node: how many pings to the way in use were answered and how
     fast, the worst hour, how often another way was taken, and for how long it led through another node."""

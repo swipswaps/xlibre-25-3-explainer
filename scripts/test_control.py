@@ -43,7 +43,7 @@ def stall_tests():
     far, said, asked, real = control.Far.__new__(control.Far), [], [], nodes.answer
     far.stall, far.asking, far.list, far.news = {}, set(), [], types.SimpleNamespace(tell=lambda: None)
     far.tell = lambda name, at, source, *more: said.append((name, source, more[2]))
-    who = {"name": "opencode", "n": 117.0}
+    who = {"name": "opencode", "pid": 5, "n": 117.0}
     nodes.answer = lambda *words: asked.append(words[1:]) or json.dumps({"took": 6.0, "waits": {"cpu": 90}, "found": [{"what": "cpu", "share": 90, "who": [who], "hurt": []}], "screen": {}, "limited": [], "paused": []})
     try:
         for cpu in (10, 39, 60, 55, 30, 25, 15, 10):
@@ -57,7 +57,7 @@ def stall_tests():
     finally:
         nodes.answer = real
     same("one look for each time", (asked, far.stall), ([("attic", "stalls", "why")], {}))
-    same("its cause and its end are in the history", [(n, s, w in t) for (n, s, t), w in zip(said, ("Used most, in % of one processor: opencode 117", "nothing is held up any more"))] + [len(said)], [("attic", "stall", True)] * 2 + [2])
+    same("its cause and its end are in the history", [(n, s, w in t) for (n, s, t), w in zip(said, ("Used most, in % of one processor: opencode[5] 117", "nothing is held up any more"))] + [len(said)], [("attic", "stall", True)] * 2 + [2])
 
 
 def opened_tests():
@@ -233,7 +233,7 @@ def check(me, card, work):
     same("and not to another site", call("/key", {"code": call("/code", {})[1]["code"]}, Authorization="", Origin="https://evil.example")[0], 403)
 
     ask = urllib.request.Request(f"http://127.0.0.1:{me['port']}/tasks?nodes=here", headers={"Origin": me["page"], "Authorization": "Bearer " + me["key"]})
-    with subprocess.Popen(["sleep", "60"]) as child, urllib.request.urlopen(ask, timeout=20) as res:
+    with subprocess.Popen(["sleep", "60"], start_new_session=True) as child, urllib.request.urlopen(ask, timeout=20) as res:
         rows = {r["pid"]: r for r in json.loads(res.readline())["new"]}
         same("the task manager sees it", rows[child.pid]["name"], "sleep")
         item = f"{child.pid}:{rows[child.pid]['start']}"

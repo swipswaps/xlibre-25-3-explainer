@@ -204,7 +204,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       if (want.do === 'why') {
         const p = { name: 'kate', pid: 7, start: 70, user: 'me', mine: true, needed: false, items: ['7:70', '8:70'], unit: '', scope: '', calls: '' };
         const cpu = (asked as { do: string }[]).filter((a) => a.do === 'why').length > 1 ? 12 : 89;
-        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2 }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
+        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2, for: [['its cache of web pages (Cache2 I/O)', 1.1]], files: [['~/<b>film</b>', 0.4]] }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
         return;
       }
       const words: Record<string, object | string> = { prove: { proven: true, text: 'Proven: <b>kate</b> is a cause' }, wake: 'is on now', package: 'It opened in a terminal', about: { exe: '/usr/bin/kate', package: 'kate', version: '1-2', old: true, libraries: ['libQt6Core.so.6'], damaged: [], unit: '' } };
@@ -378,7 +378,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => (asked as { seen?: number }[]).filter((a) => a.seen && 'ms' in a).at(-1)?.seen).toBe(2); // the brake is told
   await expect.poll(() => asked).toContainEqual(expect.objectContaining({ do: 'input', seen: 10, events: [] })); // and how much of the sound has arrived
   expect(sounds).toEqual(['opus']);
-  expect(asked).toContainEqual(expect.objectContaining({ film: true })); // this browser can play one
+  expect(asked).toContainEqual(expect.objectContaining({ film: ['vp9', 'vp8'] })); // this browser can play both
   expect(await canvas.evaluate((c: HTMLCanvasElement) => [[70, 70], [520, 300], [200, 200]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200))).toEqual([true, true, false]);
   // It says how long its own work took, so that the node does not take a slow browser for a slow way. And it can say why it is slow.
   expect((asked as { seen?: number, ms?: number, work?: number, waited?: boolean }[]).filter((a) => a.seen && 'ms' in a).every((a) => a.ms! >= 0 && a.work! >= 0 && typeof a.waited === 'boolean')).toBe(true);
@@ -520,6 +520,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(stalls.getByTestId('stall').first()).toContainText('Programs waited for a processor in 89 % of 6 s');
   await expect(stalls.getByTestId('stall-who')).toHaveCount(2);
   await expect(stalls.getByTestId('stall-who').nth(1).getByRole('button')).toHaveCount(0);
+  await expect(stalls.getByTestId('stall-who').first()).toContainText('It used the disk for its cache of web pages (Cache2 I/O) 1.1 MB/s.It went through ~/<b>film</b> 0.4 MB/s.');
   await stalls.getByRole('button', { name: 'Prove it' }).click();
   await expect(stalls.getByTestId('stall-proof')).toHaveText('✔ Proven: <b>kate</b> is a cause.');
   await stalls.getByLabel('Limit kate').selectOption('limit50');

@@ -469,6 +469,7 @@ class Look:
     def __init__(self, node, every, op, way=None, tell=None, words=()):
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
         self.how, self.tell = [], tell  # what the node said about the picture, once in a second
+        self.still = [0, 0]  # how often the page stood still for more than 0.2 s while the screen there changed, and for how many ms at most
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
         argv, text = nodes.agent(node, every, op, *words, share=False, way=way)
@@ -544,13 +545,19 @@ class Look:
             n.clear()
         if self.op == "view" and n["pictures"]:
             print(f"{self.name}: opened in {self.opened()}. Live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
-                  f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}{self.held(self.how)}", flush=True)
+                  f"parts as film {n['vp9'] + n['vp8']}{' (VP9)' if n['vp9'] else ''}, JPEG {n['jpeg']}, PNG {n['png']}{self.smooth()}{self.held(self.how)}", flush=True)
             if self.tell and took >= 10:  # so that the next time that it is slow, there is something to compare it with
-                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.held(self.how)}", 6)
+                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}", 6)
             n.clear()
 
     def opened(self):
         return f"{sum(self.steps.values()):.1f} s ({', '.join(f'{k} {v:.1f}' for k, v in self.steps.items())})"
+
+    def smooth(self):
+        """Many pictures on average can still stutter, so this counts the stops, as they were on the page."""
+        times, worst = self.still
+        moved = sum(h.get("changes", 0) >= 10 for h in self.how)
+        return f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}" if moved else ""
 
     @staticmethod
     def held(how):
@@ -559,11 +566,13 @@ class Look:
             return ""
         part = collections.Counter(h["limit"] for h in how)
         flow, way = sorted(h["flow"] for h in how)[len(how) // 2], sorted(h["way"] for h in how)[len(how) // 2]
+        film = [h for h in how if h.get("film")]
+        kinds = "" if not film else f". A film in {100 * len(film) // len(how)} % of the time" + "".join(f", {word} in {100 * n // len(how)} %" for word, n in (("as VP8", sum(h.get("kind") == "vp8" for h in film)), ("with half the size", sum(bool(h.get("half")) for h in film))) if n)
         said = ", ".join(f"{word} {100 * part[k] // len(how)} %" for k, word in (("way", "the way"), ("node", "that computer"), ("browser", "the browser here")) if part[k])
         asleep = 100 * sum(h.get("monitor") == "standby" for h in how) // len(how)
         waits = {k: sorted(h.get(k, 0) for h in how)[len(how) // 2] for k in ("cpu", "io", "memory")}
         short = ", ".join(f"{word} {waits[k]} %" for k, word in (("cpu", "a processor"), ("io", "the disk"), ("memory", "memory")) if waits[k] >= 20)
-        return (f". The way took about {flow} Mbit/s and {way} ms. Held back by: {said or 'nothing'}" + (" of the time" if said else "") + (f". Programs there waited for {short} of the time" if short else "")
+        return (f"{kinds}. The way took about {flow} Mbit/s and {way} ms. Held back by: {said or 'nothing'}" + (" of the time" if said else "") + (f". Programs there waited for {short} of the time" if short else "")
                 + (f". Its monitor was in standby in {asleep} % of the time" if asleep else ""))
 
 
@@ -992,7 +1001,10 @@ class Control:
             if not look or not isinstance(events, list) or not all(isinstance(e, list) and e and isinstance(e[0], str) for e in events):
                 raise Refused("that desktop is not shown any more")
             if "film" in want:  # the page can play one, or could not
-                look.write(json.dumps({"film": bool(want["film"])}).encode() + b"\n")
+                can = want["film"] if isinstance(want["film"], list) else ["vp8"] if want["film"] else []  # a page from before 30 Dec 2026 says true
+                look.write(json.dumps({"film": [k for k in ("vp9", "vp8") if k in can]}).encode() + b"\n")
+            if isinstance(want.get("still"), list) and len(want["still"]) == 2:
+                look.still = [min(100000, max(0, int(v or 0))) for v in want["still"]]
             if want.get("wake") is True:
                 look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?

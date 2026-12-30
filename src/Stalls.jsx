@@ -61,7 +61,9 @@ export default function Stalls({ link, ask, node, called, waits, stall, sudden }
         <button type="button" className="small" disabled={Boolean(busy)} onClick={() => act(p, 'pause')}>Pause</button>
         <button type="button" className="small" disabled={Boolean(busy)} onClick={() => act(p, 'restart')}>Restart</button>
         <button type="button" className="small" disabled={Boolean(busy)} onClick={() => act(p, 'end')}>End</button></span>}</div>
-      {seen && <p className={seen.proven ? 'ok' : 'warn'} data-testid="stall-proof">{seen.proven ? '✔' : '·'} {seen.text}.</p>}</li>;
+      {seen && <p className={seen.proven ? 'ok' : 'warn'} data-testid="stall-proof">{seen.proven ? '✔' : '·'} {seen.text}.</p>}
+      {p.for?.length > 0 && <p className="dim" data-testid="stall-for">It used the disk for {p.for.map(([what, n]) => `${what} ${n} MB/s`).join(', ')}.</p>}
+      {p.files?.length > 0 && <p className="dim">It went through {p.files.map(([file, n], i) => <React.Fragment key={file}>{i > 0 && ', '}<code>{file}</code> {n} MB/s</React.Fragment>)}.</p>}</li>;
   };
 
   const now = waiting(waits);

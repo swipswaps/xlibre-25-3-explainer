@@ -14,9 +14,10 @@
   node window NAME front|back|hide|zoom|close ID
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
   node speed [NAME]                           what limits the live picture of its desktop: processor or connection
+  node picture [NAME]                         how smooth its picture was the last times, and what was different on better days
   node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
   node why [NAME]                             what holds it up now: who uses the processor, the disk and the memory, and who waits
-  node prove NAME PID ...                     pause these for 4 s, and say whether the waiting stopped. Then they go on
+  node prove [NAME [PID ...]]                 pause these programs, or those that use most, for 4 s, and say whether the waiting stopped. Then they go on
   node wake NAME                              switch its monitor on
   node package NAME upgrade|reinstall PACKAGE its package manager does it and asks you, in this terminal
   node tasks [NAME]                           its busiest programs, with processor, memory and graphics card
@@ -610,7 +611,7 @@ def speed(node, nodes):
         said = err.read().decode(errors="replace").strip()
     if not found:
         raise Problem(f"{node['name']}: {why(said)[1] if proc.returncode == 255 else said[-250:] or 'the connection ended'}")
-    names = {"film": "a film" + ("" if found.get("libyuv") else " (quicker with libyuv)"), "jpeg": "a JPEG", "png": "a PNG"}
+    names = {"film": "a film" + ("" if found.get("libyuv") else " (quicker with libyuv)"), "vp9": "a better film (VP9)", "jpeg": "a JPEG", "png": "a PNG"}
     packs = [(names[k], found[k], min(60, 1000 / max(1, found["read"] + found[k]))) for k in names if k in found]
     print(f"[INFO] {node['name']}: connection {size * 8 / 1e6 / max(seconds, 0.001):.1f} Mbit/s, there and back {min(way) * 1000:.0f} ms. "
           f"Its processor (load {found['load']} on {found['cores']} cores) reads the whole desktop, {found['size'][0]}x{found['size'][1]}, in {found['read']} ms"
@@ -868,6 +869,11 @@ def main(args):
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)
         return 1 if bad else 0
+    elif op == "picture" and len(rest) < 2:
+        import audit
+        nodes = load()
+        for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
+            print("\n".join(audit.pictures(node["name"], node["name"])), flush=True)
     elif op == "audit" and len(rest) < 2:
         return 1 if audited(rest, load()) else 0
     elif op == "ways" and len(rest) < 2:
@@ -880,15 +886,25 @@ def main(args):
         for name in rest or ["here", *(n["name"] for n in nodes if not is_here(n))]:
             import stalls
             try:
-                lines = stalls.told(json.loads(answer(nodes, name, "stalls", "why")), "this computer" if is_local(name, nodes) else name)
-                print("\n  ".join(lines), flush=True)
+                found = json.loads(answer(nodes, name, "stalls", "why"))
+                print("\n  ".join([*stalls.told(found, "this computer" if is_local(name, nodes) else name), *stalls.steps(found, name)]), flush=True)
             except (Problem, ValueError) as problem:
                 import paths
                 print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
-    elif op == "prove" and len(rest) > 1 and all(re.fullmatch(r"\d{1,9}", w) for w in rest[1:]):
+    elif op == "prove" and all(re.fullmatch(r"\d{1,9}", w) for w in rest[1:]):
+        import stalls
         nodes = load()
-        rows = json.loads(answer(nodes, rest[0], "starts", *rest[1:]))
-        print(json.loads(answer(nodes, rest[0], "stalls", "prove", *rows))["text"])
+        for name in rest[:1] or ["here", *(n["name"] for n in nodes if not is_here(n))]:
+            called = "this computer" if is_local(name, nodes) else name
+            try:
+                whom = [json.loads(answer(nodes, name, "starts", *rest[1:]))] if rest[1:] else [p["items"] for p in stalls.suspects(json.loads(answer(nodes, name, "stalls", "why")))]
+                for items in whom:
+                    print(f"{called}: " + json.loads(answer(nodes, name, "stalls", "prove", *items))["text"], flush=True)
+                if not whom:
+                    print(f"{called}: nothing held it up just now, or only what belongs to others or to your session. So there was nothing to prove", flush=True)
+            except (Problem, ValueError) as problem:
+                import paths
+                print(f"[FAILURE] {called}: {paths.PLACES.sub('(address)', str(problem))}", flush=True)
     elif op == "wake" and len(rest) == 1:
         print(answer(load(), rest[0], "wake").strip())
     elif op == "package" and len(rest) == 3:

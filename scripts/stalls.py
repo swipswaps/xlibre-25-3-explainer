@@ -16,6 +16,7 @@ Ref: https://lkml.iu.edu/2607.0/04766.html ("PSI intentionally does not attribut
 Ref: https://www.brendangregg.com/usemethod.html (for every resource: how much is used, what waits, what fails)
 Ref: https://arxiv.org/abs/1608.03676 (Coz: find out what matters by experiments, not by who is busiest)
 """
+import contextlib
 import json
 import os
 import re
@@ -33,6 +34,12 @@ LOOKS = 0.25  # seconds between two looks at who stands still
 # What a program that stands still waits for, in the words of the kernel, and in plain ones.
 CALLS = (("folio_wait|wait_on_page|io_schedule|filemap", "a piece of a file from the disk"), ("jbd2|log_wait|fsync|sync_|btrfs_wait|wait_current_trans|xlog", "the file system, until it has written everything down"),
          ("blk_|rq_qos|bio_|submit_bio", "its turn at the disk"), ("swap", "memory that was moved to the disk"), ("mmap|rwsem|down_", "another part of the same program"), ("i915|amdgpu|drm|dma_fence", "the graphics card"), ("nfs|rpc", "a disk on the network"))
+
+
+# What the threads of a program that read and write are for. The names of Firefox are in its source:
+# Ref: https://github.com/mozilla-firefox/firefox/blob/main/netwerk/cache2/CacheIOThread.cpp and
+# https://github.com/mozilla-firefox/firefox/blob/main/storage/mozStorageConnection.cpp ("sqldb:"), and MediaCache.cpp, dom/indexedDB, dom/localstorage
+THREADS = (("Cache2 I/O", "its cache of web pages"), ("MediaCache", "video and sound that it keeps for a while"), ("sqldb:|mozStorage", "its databases"), ("IndexedDB|LS Thread|QuotaManager", "what web sites have stored"), ("StreamTrans", "files that it loads"))
 
 
 def text(path, most=65536):
@@ -80,6 +87,12 @@ def unit_of(place):
     return ("user" if "/user@" in place else "system"), name.replace("\\x2d", "-") if name.endswith(".scope") else name
 
 
+def moved(path):
+    """Bytes that really came from the disk and went to it, of a process or of one of its threads. Nothing when it is not yours."""
+    found = dict(re.findall(r"^(read_bytes|write_bytes): (\d+)$", text(path), re.M))
+    return (int(found["read_bytes"]), int(found["write_bytes"])) if len(found) == 2 else ()
+
+
 class Look:
     """Everything that the kernel counts for each process, added up over its threads."""
 
@@ -95,9 +108,13 @@ class Look:
             except (OSError, ValueError, IndexError):
                 if start is None:
                     continue
-            io = dict(re.findall(r"^(read_bytes|write_bytes): (\d+)$", text(f"/proc/{pid}/io"), re.M))
+            io = moved(f"/proc/{pid}/io")
             if io:
-                row["read"], row["wrote"] = int(io["read_bytes"]), int(io["write_bytes"])
+                row["read"], row["wrote"] = io
+                row["threads"] = {}
+                with contextlib.suppress(OSError):
+                    for thread in os.listdir(f"/proc/{pid}/task") if sum(io) else ():
+                        row["threads"][thread] = moved(f"/proc/{pid}/task/{thread}/io") or (0, 0)
             self.rows[int(pid), start] = row
 
 
@@ -112,6 +129,44 @@ def standing(seen):
                     seen.setdefault(int(pid), []).append(at if at != "0" else "")
         except (OSError, ValueError):
             continue
+
+
+def purposes(pids, first, second, took):
+    """Which threads of a program read and wrote: [(what for, MB/s)]. A thread is named after its work, and that says more than the program."""
+    sums = {}
+    for key, b in second.items():
+        a = first.get(key)
+        for thread, now in (b.get("threads") or {}).items() if a and key[0] in pids else ():
+            old = (a.get("threads") or {}).get(thread, (0, 0))
+            if sum(now) > sum(old):
+                name = re.sub(r"[\s#~]*\d*$", "", text(f"/proc/{key[0]}/task/{thread}/comm", 100).strip()) or "a thread that has ended"
+                name = next((f"{words} ({name})" for form, words in THREADS if re.search(form, name)), name)
+                sums[name] = sums.get(name, 0) + sum(now) - sum(old)
+    return [(k, round(v / 1e6 / took, 1)) for k, v in sorted(sums.items(), key=lambda s: -s[1]) if v / 1e6 / took >= 0.05][:4]
+
+
+def files(pids, seconds=1.0):
+    """Which files these processes read or write now, as far as they do it from one end to the other: the place in an open file moves then.
+    [(file, MB/s)]. Ref: https://docs.kernel.org/filesystems/proc.html (fdinfo, pos)"""
+    def places():
+        out = {}
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                for handle in os.listdir(f"/proc/{pid}/fd"):
+                    with contextlib.suppress(OSError):
+                        path = os.readlink(f"/proc/{pid}/fd/{handle}")
+                        if path.startswith("/") and not path.startswith(("/dev/", "/proc/", "/sys/", "/memfd:")):
+                            found = re.search(r"^pos:\s+(\d+)", text(f"/proc/{pid}/fdinfo/{handle}", 200), re.M)
+                            out[pid, handle, path] = int(found[1]) if found else 0
+        return out
+    a, begun = places(), time.monotonic()
+    time.sleep(seconds)
+    b, took, sums = places(), time.monotonic() - begun, {}
+    for key, now in b.items():
+        if now > a.get(key, now):
+            sums[key[2]] = sums.get(key[2], 0) + now - a[key]
+    home = os.path.expanduser("~")
+    return [(("~" + k[len(home):]) if k.startswith(home + "/") else k, round(v / 1e6 / took, 1)) for k, v in sorted(sums.items(), key=lambda s: -s[1]) if v / 1e6 / took >= 0.05][:3]
 
 
 def groups_io(folder="/sys/fs/cgroup"):
@@ -248,7 +303,7 @@ def why(seconds=6):
         time.sleep(max(0.02, min(max(LOOKS, 9 * (time.monotonic() - begun)), until - time.monotonic())))  # at most a tenth of one processor
     second, rows, after = Look(), table.read(), groups_io()
     took = second.at - first.at
-    moved = sorted(((k, (after[k][0] - disks[k][0]) / 1e6 / took, (after[k][1] - disks[k][1]) / 1e6 / took) for k in after if k in disks), key=lambda m: -m[1] - m[2])
+    changed = sorted(((k, (after[k][0] - disks[k][0]) / 1e6 / took, (after[k][1] - disks[k][1]) / 1e6 / took) for k in after if k in disks), key=lambda m: -m[1] - m[2])
     now, kernel, bad = counted(), {}, {}
     waits = shares(first.waits, second.waits, took)
     if waits.get("io", 0) >= SHORT["io"]:
@@ -266,8 +321,19 @@ def why(seconds=6):
         screen = monitor()
     except (OSError, subprocess.SubprocessError, KeyError) as exc:
         screen = {"why": str(exc)[:200]}
-    return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": judge(took, waits, rows, first.rows, second.rows, still, looks, moved, places, drives, sorted(kernel.items(), key=lambda k: -k[1])), "screen": screen,
-            "limited": [{"name": name, **now} for name, now in held().items()], "paused": paused(rows)}
+    found, groups = judge(took, waits, rows, first.rows, second.rows, still, looks, changed, places, drives, sorted(kernel.items(), key=lambda k: -k[1])), held()
+    for p in next((f["who"] for f in found if f["what"] == "io"), []):
+        pids = {int(i.split(":")[0]) for i in p["items"]}
+        p["for"], p["files"] = purposes(pids, first.rows, second.rows, took), files(pids) if p["mine"] else []
+    return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": found, "screen": screen,
+            "limited": [{"name": name, **now} for name, now in groups.items() if now["most"]], "paused": paused(rows) + [holding(rows, now) for now in groups.values() if now["held"]]}
+
+
+def holding(rows, group):
+    """One that is held without a signal looks to the kernel like any other that waits."""
+    pid, _, start = (group["items"] or ["0:0"])[0].partition(":")
+    top = rows.get(rows[int(pid)]["group"]) if int(pid) in rows else None
+    return {"name": top["name"] if top else group["about"].split(",")[0], "pid": int(pid), "start": int(start or 0), "items": group["items"]}
 
 
 def paused(rows):
@@ -282,20 +348,22 @@ def paused(rows):
 def drive(d):
     """One disk in words. A hard disk needs about 5 to 15 ms for a request, an SSD less than 1 (general knowledge -- not retrieved)."""
     about = [w for w in (d["model"], d["kind"]) if w]
-    slow = d["each"] >= (30 if d["kind"] == "hard disk" else 10)
+    slow, full = d["each"] >= (30 if d["kind"] == "hard disk" else 10), d["kind"] == "hard disk" and d["busy"] >= 80 and d["size"] <= 64
     return (f"The disk {d['name']}{' (' + ', '.join(about) + ')' if about else ''} was busy {d['busy']} % of the time with {d['times']} requests a second of {d['size']} kB, {d['moved']:g} MB/s; each took {d['each']:g} ms"
-            + (", which is long: they stand in a queue, or the disk is failing" if slow else "") + (f". The kernel says that {d['failed']} requests failed in the last 24 hours: save what matters, and look with sudo smartctl -a /dev/{d['name']}" if d["failed"] else ""))
+            + (", which is long: they stand in a queue, or the disk is failing" if slow else ", and that is about the most that a hard disk can do with small pieces all over it" if full else "") + (f". The kernel says that {d['failed']} requests failed in the last 24 hours: save what matters, and look with sudo smartctl -a /dev/{d['name']}" if d["failed"] else ""))
 
 
 def in_words(row):
     """One thing that was waited for, in one sentence after the other."""
-    many = lambda rows, unit: ", ".join(f"{r['name']} {r['n']:g}{unit}" for r in rows)  # noqa: E731
+    many = lambda rows, unit: ", ".join(f"{r['name']}{'' if unit else '[' + str(r['pid']) + ']'} {r['n']:g}{unit}" for r in rows)  # noqa: E731
     said = [f"Programs waited for {WAITS[row['what']]} in {row['share']} % of the time"]
     if row["what"] == "cpu":
         said += [f"Used most, in % of one processor: {many(row['who'], '')}"] if row["who"] else ["No single program used much"]
-        said += [f"Ready to go on, but not their turn, in % of the time, all their threads together: {many(row['hurt'], '')}"] if row["hurt"] else []
+        said += [f"Ready to go on, but not their turn, all their threads together: {many(row['hurt'], ' %')}"] if row["hurt"] else []
     elif row["what"] == "io":
         said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
+        said += [f"{r['name']} used it for: " + ", ".join(f"{what} {n:g} MB/s" for what, n in r["for"]) for r in row["who"] if r.get("for")]
+        said += ["Files that " + r["name"] + " went through meanwhile: " + ", ".join(f"{path} {n:g} MB/s" for path, n in r["files"]) for r in row["who"] if r.get("files")]
         said += ["By service, in MB/s: " + ", ".join(f"{s['name']} {s['read']:g} read, {s['wrote']:g} written" for s in row["services"])] if row["services"] else []
         said += row["words"]
         said += ["Stood still for it: " + ", ".join(f"{r['name']} {r['n']:g} % of the time" + (f", waiting for {r['calls']}" if r["calls"] else "") for r in row["hurt"])] if row["hurt"] else []
@@ -318,15 +386,39 @@ def told(found, name):
 
 
 def held(folder="/sys/fs/cgroup"):
-    """Programs of yours that were given a limit here before: {unit: {"most": percent of one processor}}."""
+    """Programs of yours that were given a limit here before, or are held: {unit: {"most": percent of one processor, "held": ...}}."""
     out = {}
     code, said = run("systemctl", "--user", "--no-pager", "--no-legend", "--plain", "list-units", "xlab-limit-*.scope")
     for name in re.findall(r"^(xlab-limit-\S+\.scope)", said, re.M) if not code else ():
         place = run("systemctl", "--user", "show", "--property=ControlGroup", "--value", name)[1]
         found = re.match(r"(\d+) (\d+)", text(f"{folder}{place}/cpu.max"))
         about = run("systemctl", "--user", "show", "--property=Description", "--value", name)[1]
-        out[name] = {"most": round(100 * int(found[1]) / int(found[2])) if found else 0, "about": about, "items": [f"{p}:{tasks.begun_at(int(p))}" for p in text(f"{folder}{place}/cgroup.procs").split()][:300]}
+        out[name] = {"most": round(100 * int(found[1]) / int(found[2])) if found else 0, "held": text(f"{folder}{place}/cgroup.freeze").strip() == "1", "about": about.replace("held by", "limited by"), "items": [f"{p}:{tasks.begun_at(int(p))}" for p in text(f"{folder}{place}/cgroup.procs").split()][:300]}
     return out
+
+
+def whole(pids):
+    """All your processes of the programs that these belong to. To pause only the first one of a browser would prove nothing."""
+    rows = tasks.Table().read()
+    groups = [rows[p]["group"] for p in pids if p in rows]
+    if not groups:
+        raise SystemExit("none of these runs any more")
+    return [f"{r['pid']}:{r['start']}" for r in sorted(rows.values(), key=lambda r: r["pid"] not in pids) if r["group"] in groups and r["mine"]]
+
+
+def suspects(found, most=2):
+    """Who to try the experiment with: for each thing that was waited for, the one of yours that used it most, and then the next one if it
+    used at least half as much."""
+    lists, out = [[p for p in f["who"] if p["mine"] and not p["needed"]] for f in found["found"]], {}
+    for p in [*(who[0] for who in lists if who), *(who[1] for who in lists if len(who) > 1 and who[1]["n"] * 2 >= who[0]["n"])]:
+        out.setdefault(p["pid"], p)
+    return list(out.values())[:most]
+
+
+def steps(found, node):
+    """What can be typed next, ready to be copied."""
+    out = [f"To have that proven ({' and '.join(p['name'] for p in who)}: 4 s paused, then on as before): scripts/xlab.sh node prove {node}"] if (who := suspects(found)) else []
+    return out + ([f"To switch its monitor on: scripts/xlab.sh node wake {node}"] if found["screen"].get("standby") else [])
 
 
 def pairs_of(targets):
@@ -352,13 +444,20 @@ def prove(targets, seconds=4, measure=None, pause=time.sleep):
         if row["needed"] or pid in table.above:
             raise SystemExit(f"{row['name']} keeps your session or this connection running, so it is not paused")
     name, handles = rows[pairs[0][0]]["name"], [os.pidfd_open(pid) for pid, _ in pairs]
+    quiet = tasks.in_terminal([pid for pid, _ in pairs])  # its shell must not notice: see there
+    if quiet:  # try it once before anything is measured: here it can still say why it does not work
+        tasks.freeze([rows[pid] for pid, _ in pairs])
+        tasks.thaw([pairs[0][0]])
 
     def tell(what):
+        if quiet:
+            return tasks.freeze([rows[pid] for pid, _ in pairs]) if what == signal.SIGSTOP else tasks.thaw([pid for pid, _ in pairs])
         for handle in handles:
             try:
                 signal.pidfd_send_signal(handle, what)
             except OSError:
                 pass
+        return None
     # A second process wakes them if this one is killed or the connection breaks: it only waits until this one is gone.
     ours, theirs = os.pipe()
     keeper = os.fork()

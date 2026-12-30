@@ -1,27 +1,40 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { evenly, stops } from './even.js';
 import { follow, newName } from './stream.js';
 
 // The desktop of another node, live, with mouse and keyboard. scripts/screen.py on that node makes the pictures and
 // presses the keys; they come through ssh and the helper on this computer.
-// The page says which picture it has drawn. The node waits when too many are on their way, so a slow connection skips
+// The page says which picture it has. The node waits when too many are on their way, so a slow connection skips
 // pictures and does not lag. Only one message goes there at a time; what happens meanwhile is collected for the next.
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta'];
 
-// Large moving parts come as a film (VP8), if this browser can play one; it shows each piece at once.
+// Large moving parts come as a film (VP9 or VP8), if this browser can play one.
 // Ref: https://developer.mozilla.org/en-US/docs/Web/API/VideoDecoder
 // The colours are mixed as in BT.601 (smpte170m), which Chromium would not guess.
-const FILM = { codec: 'vp8', optimizeForLatency: true, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'smpte170m', fullRange: false } };
-const canPlay = async () => { try { return (await window.VideoDecoder.isConfigSupported(FILM)).supported; } catch { return false; } };
+const FILMS = { vp9: 'vp09.00.51.08', vp8: 'vp8' }; // the best one first
+const film = (kind) => ({ codec: FILMS[kind], optimizeForLatency: true, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'smpte170m', fullRange: false } });
+const canPlay = async () => {
+  const can = await Promise.all(Object.keys(FILMS).map(async (kind) => { try { return (await window.VideoDecoder.isConfigSupported(film(kind))).supported && kind; } catch { return false; } }));
+  return can.filter(Boolean);
+};
 function player() {
   let next;
-  const decoder = new window.VideoDecoder({ output: (picture) => next.ok(picture), error: (e) => next?.no(e) });
-  decoder.configure(FILM);
+  let decoder;
+  let playing;
+  const end = () => { if (decoder && decoder.state !== 'closed') decoder.close(); };
   return {
-    show: (data) => new Promise((ok, no) => {
+    show: (data, kind) => new Promise((ok, no) => {
       next = { ok, no };
-      decoder.decode(new window.EncodedVideoChunk({ type: data[0] & 1 ? 'delta' : 'key', timestamp: performance.now() * 1000, data }));
+      if (kind !== playing) { // the node changes to VP8 when VP9 is too much work for it
+        end();
+        decoder = new window.VideoDecoder({ output: (picture) => next.ok(picture), error: (e) => next?.no(e) });
+        decoder.configure(film(kind)); playing = kind;
+      }
+      // One bit in the first byte says whether it needs the pictures before it. Ref: https://www.rfc-editor.org/rfc/rfc6386#section-9.1
+      // and https://storage.googleapis.com/downloads.webmproject.org/docs/vp9/vp9-bitstream-specification-v0.7-20170222-draft.pdf (6.2)
+      decoder.decode(new window.EncodedVideoChunk({ type: data[0] & (kind === 'vp9' ? 4 : 1) ? 'delta' : 'key', timestamp: performance.now() * 1000, data }));
     }),
-    end: () => { if (decoder.state !== 'closed') decoder.close(); },
+    end,
   };
 }
 
@@ -41,7 +54,7 @@ function copyOld(text) {
 // What the node says once in a second about its picture, in words.
 const SHORT = { cpu: 'a processor', io: 'the disk', memory: 'memory' };
 const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
-export const inWords = (how, node) => (how ? ` ${how.film ? `Film with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
 const seconds = (steps) => `Opened in ${Object.values(steps).reduce((a, b) => a + b, 0).toFixed(1)} s: ${Object.entries(steps).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', ')}.`;
 
 export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
@@ -61,6 +74,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
   const by = useRef('');
   const queue = useRef([]);
   const sending = useRef(false);
+  const still = useRef(stops()); // how often the picture stood still
   const noFilm = useRef(false); // it said that it can, and then could not
   const [copied, setCopied] = useState(null); // what was copied there last: its text, and whether it is here already
   const mine = useRef(null); // the text from here that was pasted there last
@@ -74,21 +88,42 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     let there = 0; // milliseconds that the node and this browser worked
     let here = 0;
     let how;
+    let ready = []; // pictures that are here and wait for their time
+    let frameAsked = 0;
     queue.current = [];
     setState(`Connecting to ${node}…`);
     setOpened(''); setAsleep(false);
     setReady(false);
-    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
+    const draw = ({ n, w, h, rects, done, ms, took }) => {
+      const to = canvas.current;
+      if (to) {
+        if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
+        const on = to.getContext('2d', { alpha: false });
+        rects.forEach(([x, y, wide, high, , kind], i) => { if (FILMS[kind]) { const s = done[i].displayWidth / w; on.drawImage(done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); } else on.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
+      }
+      new Set(done).forEach((picture) => picture.close());
+      if (n === 1) { setState(''); setReady(true); }
+      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 10); count += 1; there += ms || 0; here += took; }
+    };
+    const drawDue = () => {
+      frameAsked = 0;
+      const now = performance.now() + 4; // the screen here changes a few ms later
+      while (ready.length && (ready[0].due <= now || ready.length > 10 || live.current)) draw(ready.shift());
+      if (ready.length) frameAsked = requestAnimationFrame(drawDue);
+    };
     const show = async (one) => {
+      still.current = stops();
+      const even = evenly();
       by.current = newName(); drawn.current = 0; pace.current = { came: 0, work: 0, waited: false };
       const stream = await follow(link, `/screen?node=${node}&by=${by.current}`, one);
-      const film = !noFilm.current && await canPlay() ? player() : null;
-      one.addEventListener('abort', () => film?.end());
-      // A helper from before this version does not know this; it sends single pictures.
-      if (film) ask(link, '/do', { do: 'input', by: by.current, film: true, events: [] }).catch(() => {});
+      const can = noFilm.current ? [] : await canPlay();
+      const films = can.length ? player() : null;
+      one.addEventListener('abort', () => { films?.end(); cancelAnimationFrame(frameAsked); frameAsked = 0; ready.forEach(({ done }) => new Set(done).forEach((picture) => picture.close())); ready = []; });
+      if (films) ask(link, '/do', { do: 'input', by: by.current, film: can, events: [] }).catch(() => {});
       for (;;) {
         const free = performance.now();
-        const { n, w, h, rects, end, ms, clip, why: not, how: said, opened: steps } = await stream.line();
+        const { n, at, w, h, rects, end, ms, clip, why: not, how: said, opened: steps } = await stream.line();
         if (end) throw new Error(end);
         if (clip !== undefined) { arrived(clip, not); continue; }
         if (steps) setOpened(seconds(steps));
@@ -102,18 +137,15 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
           size += length;
           all = performance.now();
           if (since === undefined) since = performance.now();
-          if (kind !== 'vp8') pictures.push(createImageBitmap(new Blob([data], { type: `image/${kind}` })));
-          else pictures.push(length ? film.show(data).catch((e) => { noFilm.current = true; throw e; }) : pictures.at(-1)); // the same piece, another part of it
+          if (!FILMS[kind]) pictures.push(createImageBitmap(new Blob([data], { type: `image/${kind}` })));
+          else pictures.push(length ? films.show(data, kind).catch((e) => { noFilm.current = true; throw e; }) : pictures.at(-1)); // the same piece, another part of it
         }
         const done = await Promise.all(pictures);
-        const to = canvas.current;
-        if (!to || one.aborted) return;
-        if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
-        const draw = to.getContext('2d', { alpha: false });
-        rects.forEach(([x, y, wide, high, , kind], i) => { if (kind === 'vp8') { const s = done[i].displayWidth / w; draw.drawImage(done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); } else draw.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
-        new Set(done).forEach((picture) => picture.close());
-        if (n === 1) { setState(''); setReady(true); }
-        if (rects.length) { count += 1; there += ms || 0; here += performance.now() - since; }
+        if (one.aborted) { new Set(done).forEach((picture) => picture.close()); return; }
+        const now = performance.now();
+        const due = rects.length && at !== undefined ? even.plan(at, now, live.current) : now;
+        ready.push({ n, w, h, rects, done, ms, due, took: now - (since ?? now) });
+        if (!frameAsked) drawDue();
         pace.current = { came: all, work: pace.current.work + performance.now() - all, waited: pace.current.waited || all - free > 2 };
         drawn.current = n;
         flush();
@@ -160,7 +192,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       const seen = drawn.current;
       const { came, work, waited } = pace.current;
       drawn.current = 0; pace.current = { came, work: 0, waited: false };
-      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
+      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, still: still.current.sum, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
     }
     sending.current = false;
   };

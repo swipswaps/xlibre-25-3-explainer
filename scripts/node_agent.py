@@ -290,7 +290,7 @@ def main(op, rest):
     elif op == "audit" and rest:
         audit.main(rest)
     elif op == "starts" and rest:
-        print(json.dumps([f"{p}:{tasks.begun_at(int(p))}" for p in rest]))
+        print(json.dumps(stalls.whole([int(p) for p in rest])))
     elif op == "wake" and not rest:
         env = desktop()
         if not env:

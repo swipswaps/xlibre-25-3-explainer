@@ -63,8 +63,13 @@ def stat_of(pid, proc="/proc"):
     return text[end + 2:].split(), text[text.index("(") + 1:end]
 
 
+OURS = {"view": "live picture", "listen": "sound", "watch": "watches this computer", "windows": "lists the windows", "tasks": "task manager", "stalls": "this look", "audit": "measures"}
+
+
 def title(comm, words):
     """A name that says more than the 15 letters that the kernel keeps: the whole one, or the script that a language runs."""
+    if len(words) > 4 and words[1] == "-c" and "_own=sys.stdin.buffer.read(" in words[2]:  # what nodes.py runs here: it must not hide behind "python3"
+        return f"this desk: {OURS.get(words[4], words[4][:20])}"
     first = os.path.basename(words[0].split(" ")[0]) if words else ""
     name = comm
     if len(comm) >= 15:  # "npm exec playwright test" is one word there
@@ -264,6 +269,60 @@ def parts_of(pids):
     return out
 
 
+def in_terminal(pids):
+    """Does one of them read the keys of a terminal now? Its shell notices when it is stopped with a signal, takes the terminal back, and
+    after that it stops at the next key until somebody types fg. Ref: https://www.gnu.org/software/bash/manual/html_node/Job-Control-Basics.html"""
+    for pid in pids:
+        with contextlib.suppress(OSError, ValueError):
+            f = stat_of(pid)[0]
+            if f[4] != "0" and f[2] == f[5]:
+                return True
+    return False
+
+
+def scope_of(rows, *more):
+    """A group of their own for the processes of one program, made by the systemd that runs as you. The one that they are in, if it was made
+    here before. Gives its name, and what systemd said when it did not work."""
+    unit = place_of(rows[0]["pid"]).rsplit("/", 1)[-1]
+    if unit.startswith("xlab-limit-"):
+        return unit, ""
+    unit, pids = f"xlab-limit-{rows[0]['pid']}-{rows[0]['start']}.scope", [str(r["pid"]) for r in rows]
+    code, said = bus("busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail", str(2 + len(more) // 3),
+                     "Description", "s", f"{rows[0]['name']}, held by the control desk", "PIDs", "au", str(len(pids)), *pids, *more, "0")
+    for _ in range(20 if not code else 0):  # systemd does it a moment later
+        if place_of(rows[0]["pid"]).endswith(unit):
+            return unit, ""
+        time.sleep(0.1)
+    return unit, said[-300:] or "it did not say why"
+
+
+def frozen(pid, folder="/sys/fs/cgroup"):
+    """The group in which this process is held, or nothing."""
+    place = place_of(pid)
+    with contextlib.suppress(OSError):
+        if "/xlab-limit-" in place and small(f"{folder}{place}/cgroup.freeze").strip() == b"1":
+            return place.rsplit("/", 1)[-1]
+    return ""
+
+
+def freeze(rows):
+    """Hold a program without a signal, so that its shell does not notice. Only force can end it then; everything else waits.
+    Ref: https://docs.kernel.org/admin-guide/cgroup-v2.html (cgroup.freeze) and
+    https://www.freedesktop.org/software/systemd/man/latest/systemctl.html (freeze)"""
+    unit, bad = scope_of(rows)
+    if not bad:
+        code, bad = bus("systemctl", "--user", "freeze", unit)
+        if not code and frozen(rows[0]["pid"]):
+            return unit
+        thaw([rows[0]["pid"]])
+    raise SystemExit(f"{rows[0]['name']} runs in a terminal. A pause with a signal would take that terminal away from it, and the way without one does not work here: {bad or 'the kernel did not do it'}")
+
+
+def thaw(pids):
+    for unit in {frozen(p) for p in pids} - {""}:
+        bus("systemctl", "--user", "thaw", unit)
+
+
 def ask_to_end(handle):
     """A paused one would never hear it, so it is told to go on as well. By then it can have ended: that is what was asked for, and no
     error. Until 30 Dec 2026 that counted as "has ended already", in 4 of 25 tries, and its other processes stayed."""
@@ -302,6 +361,12 @@ def act(action, targets):
     pairs = [(int(p), int(s) if s else None) for p, _, s in (t.partition(":") for t in targets)]
     if action == "restart" or "limit" in action:
         return restart(pairs) if action == "restart" else limit(pairs, int(action[5:]) if action[5:].isdigit() else 0)
+    if action == "pause" and in_terminal([p for p, _ in pairs]):
+        rows = yours(pairs, "paused")
+        freeze(rows)
+        return f"{rows[0]['name']}: {DONE['pause']}"
+    if action in ("continue", "end"):  # one that is held hears nothing
+        thaw([p for p, start in pairs if start is None or begun_at(p) == start])
     held, bad = [], []
     parts = parts_of({p for p, _ in pairs}) if action == "end" else []
     for pid, start in pairs:
@@ -401,10 +466,8 @@ def limit(pairs, percent, folder="/sys/fs/cgroup"):
     if not unit.startswith("xlab-limit-"):
         if not percent:
             return f"{name}: has no limit that was given here"
-        unit = f"xlab-limit-{rows[0]['pid']}-{rows[0]['start']}.scope"
-        pids = [str(r["pid"]) for r in rows]
-        code, said = bus("busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail", "3",
-                         "Description", "s", f"{name}, limited by the control desk", "PIDs", "au", str(len(pids)), *pids, "CPUQuotaPerSecUSec", "t", str(percent * 10000), "0")
+        unit, said = scope_of(rows, "CPUQuotaPerSecUSec", "t", str(percent * 10000))
+        code = bool(said)
     else:
         code, said = bus("systemctl", "--user", "set-property", "--runtime", unit, f"CPUQuota={percent}%" if percent else "CPUQuota=")
     if code:
@@ -461,6 +524,7 @@ def restart(pairs):
     program = shutil.which(words[0], path=env.get("PATH")) or (exe if os.access(exe, os.X_OK) else "")
     if not program:
         raise SystemExit(f"{name}: its program {exe} is not there any more, so it was not ended")
+    thaw([pid])
     handle, parts = os.pidfd_open(pid), parts_of({pid})
     ask_to_end(handle)
     if not select.select([handle], [], [], 12)[0]:

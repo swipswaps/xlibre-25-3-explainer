@@ -74,10 +74,13 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node audit [NAME]                why the live picture is slow:
                                                    both computers and every way
                                                    between them
+  scripts/xlab.sh node picture [NAME]              how smooth it was the last times,
+                                                   and what was different on days
+                                                   when it was better
   scripts/xlab.sh node speed [NAME]                only how fast it could be
   scripts/xlab.sh node why [NAME]                  what holds a computer up: which
                                                    program, what it waits for
-  scripts/xlab.sh node prove NAME PID              pauses it for 4 s and measures
+  scripts/xlab.sh node prove [NAME [PID]]          pauses it for 4 s and measures
                                                    whether the waiting stops
   scripts/xlab.sh node wake NAME                   switches its monitor on
   scripts/xlab.sh node package NAME reinstall X    or upgrade; asks before
