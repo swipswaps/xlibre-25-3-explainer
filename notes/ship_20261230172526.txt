@@ -1,0 +1,344 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md README.txt scripts/audit.py scripts/control.py scripts/node_agent.py scripts/nodes.py scripts/screen.py scripts/stalls.py scripts/tasks.py scripts/test_control.py scripts/test_nodes.py src/App.jsx src/Screen.jsx src/Stalls.jsx src/Tasks.jsx src/attention.js tests/xnamespace.spec.ts
+before
+[PASS] 2026-12-30T17:25:28Z preflight: exit 0, 2 s
+
+--- backup
+[PASS] 2026-12-30T17:25:29Z backup: exit 0, 1 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-30T17:25:29Z patch: exit 0, 0 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-30T17:25:30Z dependencies: exit 0, 1 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 7.742024
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.620247
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 106.683186
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 28.226248
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 2.200054
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 26.96272
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 206.370547
+ok 1 - dnfdragora: the reason is not the last line
+ok 2 - mpv: its own settings are not a reason
+ok 3 - a Python error is a reason
+ok 4 - a crash is named
+ok 5 - being stopped is not a crash
+ok 6 - a crash trace, first thread only
+ok 7 - idle bus helpers are not the program
+ok 8 - the program itself is found
+ok 9 - mpv never looks for a graphics card here
+ok 10 - kate gets no options
+ok 11 - keys: a menu opens
+ok 12 - keys: a blinking cursor is not an answer
+ok 13 - keys: a clock tells nothing
+ok 14 - keys: and nothing is pressed then
+ok 15 - keys: nothing that an editor would write down
+ok 16 - typing: good
+ok 17 - typing: layout
+ok 18 - typing: deaf
+ok 19 - typing: never into another file
+ok 20 - typing: kate is an editor
+ok 21 - typing: LibreOffice needs --writer
+ok 22 - typing: LibreOffice marks up the text
+ok 23 - typing: not when you name a file
+ok 24 - htop needs a terminal
+ok 25 - kate does not
+ok 26 - a program is found by its mark
+ok 27 - and is gone when it has ended
+ok 28 - a sign-in link is logged without its secret
+ok 29 - compare: works there, failed twice here
+ok 30 - compare: one failure can be chance
+ok 31 - compare: works only with normal settings
+ok 32 - compare: chance with normal settings
+ok 33 - compare: works nowhere
+ok 34 - compare: open on the desktop already
+ok 35 - compare: no password
+ok 36 - its service answers: a second try
+ok 37 - its service is broken: no second try
+ok 38 - but its reason
+ok 39 - its service is switched off: no second try
+ok 40 - but the way to switch it on
+ok 41 - still no second try
+ok 42 - and since when
+ok 43 - other programs have no such service
+ok 44 - and only what matters is said
+ok 45 - a second try, and it opens
+ok 46 - only one try without its service
+ok 47 - ship.sh: an error that nothing caught: Traceback
+ok 48 - ship.sh: an error that nothing caught: Exception in thread Thread-73
+ok 49 - ship.sh: an error that nothing caught: Exception ignored in: <function f>
+ok 50 - ship.sh: an error that nothing caught: scripts/xlab.sh: line 7: foo: command not found
+ok 51 - ship.sh: not an error: ok 3 - a Python error is
+ok 52 - ship.sh: not an error:   ✓  1 tests/x.spec.ts:6
+ok 53 - ship.sh: not an error: [INFO] this took 47 s
+ok 54 - ship.sh: not an error: Skipped exception: <[Err
+ok 55 - control: obeys only your page
+ok 56 - nodes: ssh gets words, never options or commands
+1..56
+ok 1 - nothing is there: code 2
+ok 2 - it says: MISSING  git
+ok 3 - it says: MISSING  docker
+ok 4 - it says: Nothing was changed
+ok 5 - it says: log out and in again
+ok 6 - and no folder was made
+ok 7 - but a log was
+ok 8 - and nothing else is left there
+ok 9 - it says: MISSING  the right to use Docker
+ok 10 - it does not say: systemctl enable
+ok 11 - it says: MISSING  a running Docker
+ok 12 - it does not say: usermod
+ok 13 - it says: MISSING  Docker's Compose plugin
+ok 14 - it says: docker-compose
+ok 15 - it says: this is Podman under the name of Docker
+ok 16 - an unknown word is refused
+ok 17 - a word without its value is refused
+ok 18 - an address cannot be an option for git
+ok 19 - help
+ok 20 - help, as with curl
+ok 21 - another shell than bash is refused
+ok 22 - it says: this needs bash
+ok 23 - cut off at 22 places, it never does anything
+ok 24 - page and storage keep their ports, avoid taken ones and say who has them, and .env keeps its other lines
+ok 25 - a slow step is explained by what the kernel counted
+ok 26 - about a quick one it says nothing
+1..26
+# all 26 passed
+[INFO] of that time, something waited for the disk in 16 %, for memory in 0 %, for a processor in 6 %: so it waited for the network, or on purpose
+[PASS] 2026-12-30T17:26:10Z unit tests: exit 0, 40 s
+
+--- syntax
+[PASS] 2026-12-30T17:26:14Z syntax: exit 0, 4 s
+
+--- build
+vite v6.4.6 building for production...
+transforming...
+✓ 78 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                         1.01 kB │ gzip:   0.64 kB
+dist/assets/Buffers3D-D5WiBCts.js       1.75 kB │ gzip:   1.04 kB
+dist/assets/City-DsWWwqY3.js           35.49 kB │ gzip:  11.41 kB
+dist/assets/index-Bydjxmwr.js         437.47 kB │ gzip: 143.54 kB
+dist/assets/three.module-Ck4MsmO0.js  484.79 kB │ gzip: 122.66 kB
+✓ built in 7.23s
+[PASS] 2026-12-30T17:26:23Z build: exit 0, 9 s
+
+--- page port
+the page: port 8081
+[PASS] 2026-12-30T17:26:25Z page port: exit 0, 2 s
+
+--- host probe
+[PASS] 2026-12-30T17:26:25Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+frontend image: not changed, so not built
+ Container xlibre-25-3-explainer-frontend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-frontend-1 Waiting 
+ Container xlibre-25-3-explainer-frontend-1 Healthy 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+local page: assets/index-Bydjxmwr.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[PASS] 2026-12-30T17:26:28Z docker stack: exit 0, 3 s
+
+--- notes API
+save 348 ms, search 6 ms, mode fts5, found 1, after delete 0
+under another name: refused with 400
+[PASS] 2026-12-30T17:26:29Z notes API: exit 0, 1 s
+
+--- test browser
+the browser for the tests is here
+[PASS] 2026-12-30T17:26:31Z test browser: exit 0, 2 s
+
+--- e2e local
+
+Running 6 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:60:1 › local: full tour, notes and self-check against the backend (5.5s)
+  ✓  2 tests/xnamespace.spec.ts:86:1 › local: the page leads you through every task (10.4s)
+  ✓  3 tests/xnamespace.spec.ts:162:1 › local: the control desk asks its helper, and copies commands without one (19.3s)
+  ✓  4 tests/xnamespace.spec.ts:587:1 › local: an outdated copy of the page fetches the new one (318ms)
+  ✓  5 tests/xnamespace.spec.ts:596:1 › local: notes written offline reach the backend later (1.7s)
+  ✓  6 tests/xnamespace.spec.ts:612:1 › local: one failed request does not leave the page offline (2.6s)
+
+  6 passed (43.8s)
+[INFO] of that time, something waited for the disk in 18 %, for memory in 0 %, for a processor in 16 %: so it waited for the network, or on purpose
+[PASS] 2026-12-30T17:27:17Z e2e local: exit 0, 46 s
+
+--- commit
+staged files: 17 (at most 17 expected)
+ README.md                |  60 +++++-
+ README.txt               |  10 +-
+ scripts/audit.py         |  50 ++++-
+ scripts/control.py       | 104 ++++++++++-
+ scripts/node_agent.py    |  18 +-
+ scripts/nodes.py         | 103 +++++++++--
+ scripts/screen.py        | 195 +++++++++++++++++--
+ scripts/stalls.py        | 473 +++++++++++++++++++++++++++++++++++++++++++++++
+ scripts/tasks.py         | 203 +++++++++++++++++++-
+ scripts/test_control.py  |  42 +++++
+ scripts/test_nodes.py    | 136 ++++++++++++++
+ src/App.jsx              |   1 +
+ src/Screen.jsx           |  19 +-
+ src/Stalls.jsx           | 103 +++++++++++
+ src/Tasks.jsx            |   8 +-
+ src/attention.js         |   2 +
+ tests/xnamespace.spec.ts |  42 ++++-
+ 17 files changed, 1503 insertions(+), 66 deletions(-)
+[main 9854406] feat: who holds a computer up, the proof, limit and restart; a monitor in standby is switched on; half-size film on a narrow way, quicker start
+ 17 files changed, 1503 insertions(+), 66 deletions(-)
+ create mode 100644 scripts/stalls.py
+ create mode 100644 src/Stalls.jsx
+[PASS] 2026-12-30T17:27:18Z commit: exit 0, 1 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   f9d7949..9854406  main -> main
+[PASS] 2026-12-30T17:27:20Z push: exit 0, 2 s
+
+--- deploy
+17:27:27Z run 52802431664: queued -
+17:27:33Z run 52802431664: in_progress -
+17:28:54Z run 52802431664: completed failure
+build	Test how xlab.sh judges programs	﻿2026-12-30T17:27:35.5141027Z ##[group]Run bash scripts/test_xlab.sh
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5141322Z [36;1mbash scripts/test_xlab.sh[0m
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5175723Z shell: /usr/bin/bash -e {0}
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5175949Z env:
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5176117Z   GITHUB_PAGES: true
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5176301Z ##[endgroup]
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5495725Z ok 1 - dnfdragora: the reason is not the last line
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5607519Z ok 2 - mpv: its own settings are not a reason
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5706888Z ok 3 - a Python error is a reason
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5816459Z ok 4 - a crash is named
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.5916999Z ok 5 - being stopped is not a crash
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.6987100Z ok 6 - a crash trace, first thread only
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7009322Z ok 7 - idle bus helpers are not the program
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7030807Z ok 8 - the program itself is found
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7046033Z ok 9 - mpv never looks for a graphics card here
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7052912Z ok 10 - kate gets no options
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7365907Z ok 11 - keys: a menu opens
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7720009Z ok 12 - keys: a blinking cursor is not an answer
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7972191Z ok 13 - keys: a clock tells nothing
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.7999161Z ok 14 - keys: and nothing is pressed then
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.8020179Z ok 15 - keys: nothing that an editor would write down
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.8135186Z ok 16 - typing: good
+build	Test how xlab.sh judges programs	2026-12-30T17:27:35.9367567Z ok 17 - typing: layout
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.0551617Z ok 18 - typing: deaf
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.0625641Z ok 19 - typing: never into another file
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.0626176Z ok 20 - typing: kate is an editor
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.0626602Z ok 21 - typing: LibreOffice needs --writer
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.1026298Z ok 22 - typing: LibreOffice marks up the text
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.1026900Z ok 23 - typing: not when you name a file
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.1072505Z ok 24 - htop needs a terminal
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.1091094Z ok 25 - kate does not
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.3863278Z ok 26 - a program is found by its mark
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.3953326Z ok 27 - and is gone when it has ended
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4493427Z ok 28 - a sign-in link is logged without its secret
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4499179Z ok 29 - compare: works there, failed twice here
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4505494Z ok 30 - compare: one failure can be chance
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4511746Z ok 31 - compare: works only with normal settings
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4540940Z ok 32 - compare: chance with normal settings
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4541763Z ok 33 - compare: works nowhere
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4542215Z ok 34 - compare: open on the desktop already
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4542697Z ok 35 - compare: no password
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4603801Z ok 36 - its service answers: a second try
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4669599Z ok 37 - its service is broken: no second try
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4670037Z ok 38 - but its reason
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4758896Z ok 39 - its service is switched off: no second try
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4759473Z ok 40 - but the way to switch it on
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4959510Z ok 41 - still no second try
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4959924Z ok 42 - and since when
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4960342Z ok 43 - other programs have no such service
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.4975900Z ok 44 - and only what matters is said
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5108354Z ok 45 - a second try, and it opens
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5209132Z ok 46 - only one try without its service
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5245233Z ok 47 - ship.sh: an error that nothing caught: Traceback
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5259899Z ok 48 - ship.sh: an error that nothing caught: Exception in thread Thread-73
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5274362Z ok 49 - ship.sh: an error that nothing caught: Exception ignored in: <function f>
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5288629Z ok 50 - ship.sh: an error that nothing caught: scripts/xlab.sh: line 7: foo: command not found
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5302221Z ok 51 - ship.sh: not an error: ok 3 - a Python error is
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5316500Z ok 52 - ship.sh: not an error:   ✓  1 tests/x.spec.ts:6
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5330095Z ok 53 - ship.sh: not an error: [INFO] this took 47 s
+build	Test how xlab.sh judges programs	2026-12-30T17:27:36.5343944Z ok 54 - ship.sh: not an error: Skipped exception: <[Err
+build	Test how xlab.sh judges programs	2026-12-30T17:27:43.8011198Z ok 55 - control: obeys only your page
+build	Test how xlab.sh judges programs	2026-12-30T17:27:59.1706972Z not ok 56 - nodes: ssh gets words, never options or commands
+build	Test how xlab.sh judges programs	2026-12-30T17:27:59.1707530Z   got:  started again, and not twice: got (False, 3, {2848, 2846, 2847}), want (True, 3, set())
+build	Test how xlab.sh judges programs	2026-12-30T17:27:59.1707895Z   want: fine
+build	Test how xlab.sh judges programs	2026-12-30T17:27:59.1708072Z 1..56
+build	Test how xlab.sh judges programs	2026-12-30T17:27:59.1798449Z ##[error]Process completed with exit code 1.
+[INFO] of that time, something waited for the disk in 7 %, for memory in 0 %, for a processor in 3 %: so it waited for the network, or on purpose
+[FAIL] 2026-12-30T17:29:04Z deploy: exit 2, 104 s: deploy
+
+Total time: 218 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 2 s
+  rule 21  backup: PASS exit 0, 1 s
+  rule 9   patch: PASS exit 0, 0 s
+  rule 28  dependencies: PASS exit 0, 1 s
+  rule 3   unit tests: PASS exit 0, 40 s
+  rule 20  syntax: PASS exit 0, 4 s
+  rule 4   build: PASS exit 0, 9 s
+  rule 48  page port: PASS exit 0, 2 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 3 s
+  rule 29  notes API: PASS exit 0, 1 s
+  rule 48  test browser: PASS exit 0, 2 s
+  rule 29  e2e local: PASS exit 0, 46 s
+  rule 43  commit: PASS exit 0, 1 s
+  rule 47  push: PASS exit 0, 2 s
+  rule 33  deploy: FAIL exit 2, 104 s: deploy
+NOT DONE. Missing, skipped or failed: deploy, live site, e2e live
