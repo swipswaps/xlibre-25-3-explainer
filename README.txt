@@ -67,7 +67,10 @@ YOUR OTHER COMPUTERS
                                                    slower, normal
   scripts/xlab.sh node check                       can a window go from each
                                                    node to each other one?
-  scripts/xlab.sh node speed [NAME]                what limits the live picture
+  scripts/xlab.sh node audit [NAME]                why the live picture is slow:
+                                                   both computers and every way
+                                                   between them
+  scripts/xlab.sh node speed [NAME]                only how fast it could be
   scripts/xlab.sh node terminal NAME               a shell there; with tmux it
                                                    survives a dropped connection
   scripts/xlab.sh node setup NAME                  put this project there too

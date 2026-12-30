@@ -149,6 +149,7 @@ Everything also works from a terminal:
 | see what happened, and why something failed | `scripts/xlab.sh log` |
 | know whether a window can go from each node to each other one | `scripts/xlab.sh node check` |
 | test every way to my other computers | `scripts/xlab.sh node ways` |
+| know why the live picture of a node is slow | `scripts/xlab.sh node audit` |
 | see which step of a network card fails, on any of them | `scripts/xlab.sh node radios` |
 | connect a card again | `scripts/xlab.sh node radio attic connect wlp1s0` |
 | close the windows; programs may ask to save | `scripts/xlab.sh stop` |
@@ -188,7 +189,9 @@ in windows that are open already. **Copy and paste** then work between both: Ctr
 Ctrl+Shift+C and Ctrl+Shift+V. Text only, up to 1,000,000 bytes. "Get what was copied there" fetches it without mouse and keyboard.
 "Type what I copied" types it instead, for programs that do not paste. **Hear its sound** plays only the sound,
 for example for a window from that node that is open here. On a slow connection, video comes as a film (VP8) instead of single
-pictures; the node chooses. `scripts/xlab.sh node speed` measures what limits each node. **Copy files** copies a file or folder
+pictures; the node chooses. The line below the picture says what holds it back: the way there, that computer, or this browser.
+**Why is it slow?** measures both computers in the same seconds, and then how much each way between them carries; in a terminal
+`scripts/xlab.sh node audit`. If another way carries at least 1.3 times as much, the live picture takes it from then on. **Copy files** copies a file or folder
 between any two nodes, and never replaces one: `scripts/xlab.sh node copy attic:notes.txt here:Documents`. **Terminal
 there** comes back to the same session after a dropped connection, if `tmux` is installed on that node.
 
@@ -526,7 +529,9 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | What you see | Why | What to do |
 | --- | --- | --- |
 | "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
-| the picture is slow | below it: pictures, Mbit/s, and how long the node and this browser work for each one. Both far below 1000 ÷ pictures: the connection is the limit. One of them close to it: that computer is | `scripts/xlab.sh node speed NAME` measures the connection and the processor separately. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the slow computer |
+| the picture is slow or rough | the line below it ends with "Held back by": the way there, that computer, or this browser | press "Why is it slow?", or `scripts/xlab.sh node audit NAME`. It lists what it found, the worst first, and what the measurement before said. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the busy computer |
+| it was good, and stays poor after a short disturbance | until 30 December: the node took a way that only became longer for a full one, sent less and less, and never found out | update this project: `git pull`, then `scripts/xlab.sh control` |
+| "Why is it slow?" says that the journal is flooded | one program writes many lines a second there, and each goes to the disk. It is named | look at what it says: `scripts/xlab.sh node messages NAME` |
 | on a slow connection, video stays below about 13 pictures/s and uses all of it | the node has no `libvpx` (Fedora's Firefox brings it), or this browser cannot play VP8, so there are single pictures only | on the node: `sudo dnf install libvpx`. `libyuv` makes it quicker still |
 | about 10 to 20 pictures/s and very many Mbit/s | that node has no `libjpeg.so.62`, so each picture is a PNG | Fedora: `sudo dnf install libjpeg-turbo` |
 | the picture is rough and never becomes exact | something moves all the time, or the connection is full | stop the video, wait some seconds |
@@ -604,6 +609,7 @@ Step by step, with what each one taught:
 | 29 Dec, after 17:35 (UTC) | Port 8000 no longer matters | The look at the nodes said that Darkhouse cannot have the desk: port 8000 was taken, and "a program of another user" was all it could say about it. It names the container or service now, without administrator's rights. The better question was why this port at all: only because the page asked for its storage there. Now the page asks at its own address and its web server passes it on. And why Docker is slow on lighthouse is settled as far as it can be: Docker Hub answered in 31 ms, while a step that reads 2 bytes from the own disk took up to 3.3 s |
 | 29 Dec, after 18:07 (UTC) | An error that no gate saw | Every gate had passed, but in the middle of the output stood an error of the control desk's helper. It had stood in two evidence files before. A step counted as passed if it ended with 0, and Python ends with 0 when only a side thread breaks. Behind it were three faults. The test of the helper left one setting in place, so on lighthouse it signed in to the real nodes. The helper waited for such sign-ins before it ended, 4 to 6 s in a test. And it kept its port for that long, so after an update the next one got another port and key, and open pages lost it: in a test, 3 times of 3. Now it ends at once, the test knows no real node, and a step that prints an error that nothing caught does not pass |
 | 29 Dec, after 20:21 (UTC) | The reasons behind two short messages | dnfdragora was the only one of 42 programs that did not open, and four earlier runs could only say "an error". Asked directly, the message bus answered in a second: its package service is masked on lighthouse, which means that an administrator switched it off. So the blame moved from the program to the computer, and `xlab.sh` prints the command that switches it on again, but never does that itself. The other message was "the page has not connected yet". 4 of 16 runs ended with it. An updated helper was the first suspect, but the logs cleared it. Nothing had been written down that could tell more, so now the log of the page's own web server says how far the browser came. The first try of this update stopped at its own test and put all files back. The program had found the masked service, and that it is off since 26 April. The test had expected no date, because it looked at the real computer, and where it was written that service is not masked |
+| 30 Dec, after 08:17 (local) | A poor picture that stayed poor | Its owner saw that the live picture had become worse, and asked for an audit of computers and connections. A made-up link that changes showed first that the program itself was one cause: when the way only became longer (5 to 90 ms), the node took the longer trip for a jam, sent less, and took the little that it sent for all that the way can carry. In 8 s it fell from 19 to 0.5 Mbit/s and stayed there. Now it lets the way run empty now and then and measures it anew. Looking for the reason of the last stutters found another fault: every 2 s a notice of the X server could be read and forgotten, and then a film stood still. What else slows the real nodes down is not known yet; `node audit` measures it |
 
 Six rules came out of the mistakes on the way:
 
@@ -616,7 +622,7 @@ Six rules came out of the mistakes on the way:
 
 ## Where we are
 
-As of 2026-12-29. Everything described here is on `main` and on the [live site][live].
+As of 2026-12-30. Everything described here is on `main` and on the [live site][live].
 
 | Part | State | How it was checked |
 | --- | --- | --- |
@@ -633,6 +639,7 @@ As of 2026-12-29. Everything described here is on `main` and on the [live site][
 | Through another node without forwarding; copies that never stay half | new on 28 December | between containers, see [the test](#do-detours-ideas-work-here-a-test). On the real nodes, 28 December 21:01 (UTC): 5 of 8 ways through another node work. Since 21:47 the reasons of the other 3 are known: two lead into a tunnel that Darkhouse is not in, and for one ws24 found nobody at an address in its own Wi-Fi |
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
 | Installation with one command | new on 29 December | 78 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux: Docker on lighthouse does not use it, and on ws24, which does, only `--check` has run |
+| The live picture on a way that changes; `node audit` | new on 30 December | with a made-up link and a real X server, old and new version one after the other, see below; the same decisions with a clock of their own before every update; the page with a node behind a way of 5 and one of 30 Mbit/s. Not yet on the real nodes |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -681,6 +688,19 @@ So each has at least two reserves that need no other node.
   | 25 Mbit/s, 8 ms each way | 15 to 28 pictures/s, 13 Mbit/s | 25 to 34 pictures/s, 5 to 9 Mbit/s |
 
   What stood still was exact, dot by dot, after 9 s at 6 Mbit/s. The same speed was not yet seen on real nodes: `scripts/xlab.sh node speed` prints yours.
+
+  When the way changes. Measured on 30 December with a moving test picture, 1000x600 with noise, at 30 pictures/s, on a made-up link. Each number is the average of the last 12 s:
+
+  | The way | Before | Now |
+  | --- | --- | --- |
+  | 20 Mbit/s, steady | 22 pictures/s, 18.9 Mbit/s, single pictures | 26 pictures/s, 7.4 Mbit/s, mostly film |
+  | the same, but after 12 s it takes 90 ms instead of 5 | 21 pictures/s, **0.5 Mbit/s** | 30 pictures/s, 9.1 Mbit/s |
+  | the same, but only 1.5 Mbit/s for 6 s, then as before | 26 pictures/s, **1.4 Mbit/s** | 26 pictures/s, 7.7 Mbit/s |
+  | the same, but it stands still for 0.4 s every 5 s | 29 pictures/s, 6.6 Mbit/s | 29 pictures/s, 8.0 Mbit/s |
+  | 5 Mbit/s, 20 ms | **6 pictures/s**, 5.0 Mbit/s | 25 pictures/s, 3.6 Mbit/s |
+  | the same, and a browser that needs 50 ms for each picture | **6 pictures/s**, 5.0 Mbit/s | 16 pictures/s, 2.7 Mbit/s |
+
+  A film shows the same detail with fewer Mbit/s than single pictures, so compare those only within one kind.
 - A window from another node: 17 to 18 MB/s and 0.4 to 0.5 ms for a question and its answer, with data that cannot be packed. Through the forwarding of ssh it was 19 MB/s and 0.1 to 0.3 ms. So it is a little slower, but it does not depend on the ssh server's settings. Between containers on one computer.
 - The task manager costs little while it is open, and nothing after, unless "Record all the time" is on. Measured on the real nodes on 28 Dec at 15:00 (UTC) by `scripts/xlab.sh node cost`:
 
@@ -812,6 +832,8 @@ What this project relies on, in the words of those who made it. Each quote was c
 | what a step waited for | [Pressure stall information][s-psi], Linux | "share of time in which at least some tasks are stalled" |
 | what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
 | why reports of a crash were empty | [journalctl][s-jctl], systemd | "Fields larger than 4096 bytes are encoded as" null |
+| a way may have become longer: empty it, and measure again | [BBR][s-bbr], IETF draft, section 4.1.3.3 | "to obtain a timely and accurate BBR.min_rtt sample while the queue is drained" |
+| a full way answers late | [RFC 7567][s-aqm], section 1.2 | "One major source of delay is the buildup of queues in network devices." |
 | how long the way to a node is | [ss][s-ss] | "rtt is the average round trip time" |
 | reading while recording | [Write-Ahead Logging][s-wal], SQLite | "readers do not block writers and a writer does not block readers" |
 | the ground of the towers | [Treemap][s-tree], d3 | "recursively subdivides area into rectangles according to each node’s associated value" |
@@ -903,6 +925,8 @@ container images that are downloaded have licenses of their own.
 [s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
 [s-getdocker]: https://github.com/docker/docker-install/blob/master/install.sh
 [s-psi]: https://docs.kernel.org/accounting/psi.html
+[s-bbr]: https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-07.html
+[s-aqm]: https://www.rfc-editor.org/rfc/rfc7567
 [s-penalty]: https://man.openbsd.org/sshd_config#PerSourcePenalties
 [s-eyeballs]: https://www.rfc-editor.org/rfc/rfc8305
 [s-icccm]: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html#Peer_to_Peer_Communication_by_Means_of_Selections

@@ -364,6 +364,10 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => (asked as { seen?: number }[]).filter((a) => a.seen).at(-1)?.seen).toBe(2); // the brake is told
   expect(asked).toContainEqual(expect.objectContaining({ film: true })); // this browser can play one
   expect(await canvas.evaluate((c: HTMLCanvasElement) => [[70, 70], [520, 300], [200, 200]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200))).toEqual([true, true, false]);
+  // It says how long its own work took, so that the node does not take a slow browser for a slow way. And it can say why it is slow.
+  expect((asked as { seen?: number, ms?: number, work?: number, waited?: boolean }[]).filter((a) => a.seen).every((a) => a.ms! >= 0 && a.work! >= 0 && typeof a.waited === 'boolean')).toBe(true);
+  await view.getByRole('button', { name: 'Why is it slow?' }).click();
+  await expect.poll(() => asked.filter((a) => (a as { do: string }).do === 'audit')).toEqual([{ do: 'audit', node: 'attic' }]);
   const before = (asked as { do: string }[]).findIndex((a) => a.do === 'input');
   asked.splice(before);
   await canvas.click();

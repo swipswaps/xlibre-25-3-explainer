@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Why is the live picture slow? For `scripts/xlab.sh node audit`: who is short of what on this computer and on each node, all
+in the same seconds, and how much each way between them carries. nodes.py sends this file along; nothing is installed there.
+
+What each number is, and why it is asked for:
+  * Pressure: in how much of the time a program had to wait for a processor, for memory or for the disk. A high load alone
+    does not say that anybody waited. Ref: https://docs.kernel.org/accounting/psi.html
+  * The programs that need most of the processor, all their processes together, and this desk itself among them.
+  * Wi-Fi: how loud the access point is heard, the speed that both agreed on, how much had to be sent again, and how much of
+    the time the channel was busy, by anybody. Ref: https://wireless.docs.kernel.org/en/latest/en/users/documentation/iw.html
+    (link and station; the page does not explain the retries and the survey: general knowledge -- not retrieved)
+  * Each way: how much it carries, how long an answer takes on an empty way and on a full one, and what got lost. A sign-in
+    can be quick over a way that carries little. Ref: https://www.rfc-editor.org/rfc/rfc7567 (section 1.2: why a full way answers late)
+No name of a network and no address is printed. To see whether two ends hear the same access point, only a short hash of its
+address is compared.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+MUCH = 1.3  # a way has to carry so much more than the used one before the live picture changes to it
+WAITS = {"cpu": "a processor", "memory": "memory", "io": "the disk"}
+OWN = ("_own=sys.stdin.buffer.read(int(sys.argv[1]))", "/scripts/control.py", "/scripts/tasks.py", "/scripts/windows.py")  # how this desk's programs are recognised
+
+
+def text_of(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def number(path):
+    found = re.match(r"\s*(-?\d+)", text_of(path))
+    return int(found[1]) if found else 0
+
+
+def run(*argv, seconds=10):
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=seconds, check=False, env={**os.environ, "LC_ALL": "C.UTF-8"})
+        return done.stdout.decode(errors="replace") if done.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def radio(card):
+    """What iw says about one Wi-Fi card. What it does not say is left out."""
+    if not shutil.which("iw"):
+        return {"without": "iw"}
+    link, station, air = run("iw", "dev", card, "link"), run("iw", "dev", card, "station", "dump"), run("iw", "dev", card, "survey", "dump")
+    if "Connected to" not in link:
+        return {}
+    channel = next((part for part in air.split("Survey data") if "[in use]" in part), "")
+
+    def of(where, name, kind=float):
+        found = re.search(rf"^\s*{name}:\s*(-?[\d.]+)", where, re.M)
+        return kind(found[1]) if found else None
+    point = re.search(r"Connected to ([0-9a-f:]{17})", link)
+    out = {"point": hashlib.sha256(point[1].encode()).hexdigest()[:8] if point else "", "signal": of(link, "signal"), "to": of(link, "tx bitrate"), "from": of(link, "rx bitrate"), "band": of(link, "freq"),
+           "sent": of(station, "tx packets", int), "again": of(station, "tx retries", int), "active": of(channel, "channel active time", int), "busy": of(channel, "channel busy time", int),
+           "sleeps": "Power save: on" in run("iw", "dev", card, "get", "power_save")}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def counters():
+    """Everything that the kernel only adds up. Two of these give what happened in between."""
+    out = {"at": time.monotonic(), "ticks": [int(v) for v in text_of("/proc/stat").split("\n", 1)[0].split()[1:9]]}
+    for kind in WAITS:
+        found = re.search(r"^some .*total=(\d+)", text_of(f"/proc/pressure/{kind}"), re.M)
+        if found:
+            out[kind] = int(found[1]) / 1e6
+    pages = dict(line.split() for line in text_of("/proc/vmstat").splitlines() if line.startswith("pswp"))
+    out["swap"] = sum(map(int, pages.values())) * os.sysconf("SC_PAGE_SIZE")
+    out["disks"] = {w[2]: int(w[12]) for w in map(str.split, text_of("/proc/diskstats").splitlines()) if len(w) > 12 and re.fullmatch(r"[sv]d[a-z]+|nvme\d+n\d+|mmcblk\d+", w[2])}
+    out["hot"] = sum(number(f"/sys/devices/system/cpu/cpu{n}/thermal_throttle/core_throttle_count") for n in range(os.cpu_count() or 1))
+    out["cards"] = {}
+    for card in sorted(os.listdir("/sys/class/net")) if os.path.isdir("/sys/class/net") else []:
+        base = f"/sys/class/net/{card}"
+        if card == "lo" or text_of(base + "/operstate").strip() == "down":
+            continue
+        wifi = os.path.isdir(base + "/wireless") or os.path.exists(base + "/phy80211")
+        if wifi or os.path.exists(base + "/device") or os.path.exists(base + "/tun_flags"):
+            out["cards"][card] = {"bytes": number(base + "/statistics/rx_bytes") + number(base + "/statistics/tx_bytes"), **({"wifi": radio(card)} if wifi else {})}
+    return out
+
+
+def between(a, b):
+    """From two countings to what they mean."""
+    took = max(b["at"] - a["at"], 0.001)
+    passed = max(1, sum(b["ticks"]) - sum(a["ticks"]))
+    part = [100 * (y - x) / passed for x, y in zip(a["ticks"], b["ticks"])]
+    out = {"cpu": round(100 - part[3] - part[4]), "stolen": round(part[7]), "waits": {k: min(100, round(100 * (b[k] - a[k]) / took)) for k in WAITS if k in a and k in b},
+           "swap": round((b["swap"] - a["swap"]) / took / 1e6, 1), "hot": b["hot"] - a["hot"], "cards": {}}
+    disks = {d: min(100, round((ms - a["disks"].get(d, ms)) / took / 10)) for d, ms in b["disks"].items()}
+    out["disk"] = max(disks.values(), default=0)
+    for card, now in b["cards"].items():
+        old = a["cards"].get(card)
+        if not old:
+            continue
+        row = {"mbit": round((now["bytes"] - old["bytes"]) * 8 / took / 1e6, 1)}
+        if now.get("wifi"):
+            w, o = now["wifi"], old.get("wifi", {})
+            sent, again, active, busy = (w[k] - o[k] if k in w and k in o else None for k in ("sent", "again", "active", "busy"))
+            row["wifi"] = {**{k: w[k] for k in ("point", "signal", "to", "from", "band", "sleeps", "without") if k in w}, **({"again": round(100 * again / (sent + again))} if sent and again is not None and sent + again >= 100 else {}),
+                           **({"air": min(100, round(100 * busy / active))} if active and busy is not None and active > 0 else {})}
+        out["cards"][card] = row
+    return out
+
+
+def look(seconds):
+    """What happens on this computer in the next seconds."""
+    import tasks
+    table = tasks.Table()
+    table.read()
+    first = counters()
+    time.sleep(seconds)
+    second, rows = counters(), table.read()
+    whole, sums, desk, lines = table.all(), {}, 0.0, talkers(20)
+    for row in rows.values():
+        top = rows.get(row["group"]) or row
+        mine = any(mark in row["command"] for mark in OWN)
+        desk += row["cpu"] if mine else 0
+        name = "this desk" if mine else top["name"]
+        old = sums.setdefault(name, [0.0, 0])
+        old[0], old[1] = old[0] + row["cpu"], old[1] + row["mem"]
+    clocks = [(number(f"/sys/devices/system/cpu/cpu{n}/cpufreq/scaling_cur_freq"), number(f"/sys/devices/system/cpu/cpu{n}/cpufreq/cpuinfo_max_freq")) for n in range(os.cpu_count() or 1)]
+    most = max((c[1] for c in clocks), default=0)
+    return {**between(first, second), "cores": whole["cores"], "load": whole["load"], "memory": round(100 * whole["used"] / max(1, whole["total"])), "swapped": whole["swap"], "desk": round(desk, 1), "lines": lines,
+            "programs": [[k, round(v[0]), v[1]] for k, v in sorted(sums.items(), key=lambda i: -i[1][0]) if v[0] >= 3][:5], "largest": [[k, v[1]] for k, v in sorted(sums.items(), key=lambda i: -i[1][1])][:3],
+            **({"clock": [round(max(c[0] for c in clocks) / 1e6, 1), round(most / 1e6, 1)]} if most else {})}
+
+
+def flood(seconds):
+    """As much as the way takes. At the end what the kernel here noted about this very connection."""
+    out, piece, until = sys.stdout.buffer, os.urandom(1 << 16), time.monotonic() + seconds
+    ends, seen = os.environ.get("SSH_CONNECTION", "").split(), {}
+
+    def note():
+        time.sleep(seconds * 0.8)
+        said = run("ss", "-tinHO", "state", "established", f"( sport = :{ends[3]} and dport = :{ends[1]} )") if len(ends) == 4 else ""
+        for name, form in (("rtt", r"\brtt:([\d.]+)"), ("least", r"\bminrtt:([\d.]+)"), ("again", r"\bbytes_retrans:(\d+)"), ("sent", r"\bbytes_sent:(\d+)")):
+            if found := re.search(form, said):
+                seen[name] = float(found[1])
+    other = threading.Thread(target=note)
+    other.start()
+    out.write(b"{}\n")
+    while time.monotonic() < until:
+        out.write(piece)
+    other.join()
+    last = json.dumps(seen).encode()
+    out.write(last + struct.pack(">I", len(last)))
+    out.flush()
+
+
+def talkers(seconds):
+    """Who fills the journal: every line is written to the disk. Only names and numbers, never what was said."""
+    said = run("journalctl", "-q", "--no-pager", "-n", "4000", "--since", f"-{seconds}s", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,_COMM", seconds=8)
+    if not said:
+        return None  # not allowed, too slow, or really nothing: that is not the same as a quiet journal
+    count = {}
+    for line in said.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        name = row.get("SYSLOG_IDENTIFIER") or row.get("_COMM") or "unknown"
+        count[name if isinstance(name, str) else "unknown"] = count.get(name if isinstance(name, str) else "unknown", 0) + 1
+    return [[k, round(v / seconds)] for k, v in sorted(count.items(), key=lambda i: -i[1]) if v >= seconds][:3]
+
+
+def door(address):
+    """The network card that leads to this address."""
+    found = re.search(r"\bdev (\S+)", run("ip", "-o", "route", "get", address)) if address else None
+    return found[1] if found and re.fullmatch(r"[\w.:@-]+", found[1]) else ""
+
+
+def pinged(text):
+    """The end of what ping prints: how long an answer took in the middle, at most, and how many were lost."""
+    lost, times = re.search(r"([\d.]+)% packet loss", text), sorted(float(v) for v in re.findall(r"time[=<]([\d.]+) ms", text))
+    return {"lost": round(float(lost[1])), "ms": times[len(times) // 2], "most": times[-1]} if lost and times else {}
+
+
+def list_of(rows, unit=" %"):
+    return ", ".join(f"{name} {n}{unit}" for name, n, *_ in rows)
+
+
+def short(name, r):
+    """What this computer is short of: (how bad, from 0 to 100; one sentence)."""
+    out, waits = [], r.get("waits", {})
+    busiest = f". Busiest: {list_of(r['programs'])} (100 % is one of its {r['cores']} cores)" if r["programs"] else ""
+    if waits.get("cpu", 0) >= 40 or r["cpu"] >= 85:
+        out.append((max(waits.get("cpu", 0), r["cpu"]), f"{name} has too much to compute: its processor is busy to {r['cpu']} %, and in {waits.get('cpu', '?')} % of the time a program waited for its turn{busiest}"))
+    if waits.get("memory", 0) >= 10 or r["swap"] >= 1:
+        out.append((50 + waits.get("memory", 0), f"{name} is short of memory: programs waited for it in {waits.get('memory', '?')} % of the time, and {r['swap']} MB/s went to or came from the disk. Largest: {list_of(r['largest'], ' MB')}"))
+    if waits.get("io", 0) >= 30:
+        out.append((waits["io"], f"{name} waits for its disk in {waits['io']} % of the time. That slows down programs that start or save, not a picture that runs already"))
+    if any(n >= 20 for _, n in r.get("lines") or []):
+        out.append((25 + waits.get("io", 0), f"the journal of {name} is flooded: " + ", ".join(f"{who} writes {n} lines a second" for who, n in r["lines"] if n >= 20) + ". Each one goes to the disk"))
+    if r.get("hot"):
+        out.append((60, f"{name} slows its processor down because it is too hot ({r['hot']} times while this ran)"))
+    elif r.get("clock") and r["cpu"] >= 50 and r["clock"][0] < r["clock"][1] * 0.65:
+        out.append((55, f"{name} is busy, but its processor runs at {r['clock'][0]} of {r['clock'][1]} GHz: a saving profile, or it is too warm"))
+    if r["desk"] >= 50:
+        out.append((r["desk"] / r["cores"] + 20, f"this desk itself, with the live picture if one is open, takes {r['desk']:.0f} % of one core on {name}"))
+    for card, c in r["cards"].items():
+        w = c.get("wifi") or {}
+        bad = [t for t in (f"it hears the access point only weakly ({w.get('signal', 0):.0f} dBm)" if w.get("signal", 0) <= -70 else "", f"{w.get('again')} of 100 packets had to be sent again" if w.get("again", 0) >= 10 else "",
+                           f"the channel was busy in {w.get('air')} % of the time, with everybody who uses it" if w.get("air", 0) >= 60 else "", f"it agreed on only {min(w.get('to', 999), w.get('from', 999)):.0f} Mbit/s with the access point" if 6 < min(w.get("to", 999), w.get("from", 999)) < 40 else "") if t]
+        if bad:
+            out.append((65, f"the Wi-Fi card {card} of {name}: " + ", and ".join(bad)))
+    return out
+
+
+def same_air(here, there):
+    """Both ends hear the same access point, so each byte goes through the air twice."""
+    points = [{c["wifi"].get("point") for c in r["cards"].values() if c.get("wifi")} - {None, ""} for r in (here, there)]
+    return bool(points[0] & points[1])
+
+
+def told(name, r):
+    """One line with the numbers of one computer."""
+    waits = ", ".join(f"{WAITS[k]} {v} %" for k, v in r["waits"].items()) or "not counted there"
+    line = f"  {name}: processor {r['cpu']} % of {r['cores']} cores" + (f" at {r['clock'][0]} of {r['clock'][1]} GHz" if r.get("clock") else "") + f", memory {r['memory']} %, disk {r['disk']} %. Waited for: {waits}. This desk: {r['desk']} % of one core" + ("" if r["lines"] is not None else ". Its journal gave nothing, so it is not known who writes there")
+    for card, c in r["cards"].items():
+        w = c.get("wifi")
+        said = ", ".join(filter(None, (f"{w['signal']:.0f} dBm" if "signal" in w else "", f"agreed on {w.get('to', 0):.0f} and {w.get('from', 0):.0f} Mbit/s" if "to" in w else "", f"sent again {w['again']} %" if "again" in w else "", f"air busy {w['air']} %" if "air" in w else "",
+                                       "saves power" if w.get("sleeps") else "", "iw is not installed there, so nothing is known about the air" if w.get("without") else ""))) if w else ""
+        line += f"\n    {card}{' (Wi-Fi' + (': ' + said if said else '') + ')' if w is not None else ''}: {c['mbit']} Mbit/s went through"
+    return line + (f"\n    busiest: {list_of(r['programs'])}" if r["programs"] else "")
+
+
+def reasons(name, here, there, ways, found=None):
+    """Everything that slows the live picture of NAME down, the worst first. WAYS: rows of nodes.carries; one of them is used."""
+    out = short("this computer", here) + short(name, there)
+    used = next((w for w in ways if w["used"]), None)
+    if used and "mbit" in used:
+        other = max((w for w in ways if "mbit" in w and not w["used"]), key=lambda w: w["mbit"], default=None)
+        if other and other["mbit"] >= used["mbit"] * MUCH:
+            out.append((85, f"the way that is used to {name} ({used['kind']}) carries {used['mbit']} Mbit/s, another one ({other['kind']}) {other['mbit']}. " + ("From the next time you open it, the live picture takes that one" if other.get("next") else "The live picture does not take that one, because it dropped out again and again lately")))
+        elif used["mbit"] < 12:
+            out.append((80, f"the way to {name} carries only {used['mbit']} Mbit/s. A film of its desktop wants 4 to 8 of them, and there is no better way now"))
+        empty, full, tcp = used.get("empty", {}), used.get("full", {}), used.get("tcp", {})
+        if empty and empty["lost"] >= 5:
+            out.append((70, f"{empty['lost']} of 100 small packets to {name} got lost on an empty way"))
+        if empty and empty["most"] >= 80 and empty["most"] >= 5 * empty["ms"]:
+            out.append((60, f"answers from {name} come unevenly: mostly after {empty['ms']:.0f} ms, but some only after {empty['most']:.0f}" + (". A Wi-Fi card there or here saves power, which does that" if any((c.get("wifi") or {}).get("sleeps") for r in (here, there) for c in r["cards"].values()) else "")))
+        if empty and full and full["ms"] - empty["ms"] >= 100:
+            out.append((45, f"when the way to {name} is full, an answer takes {full['ms']:.0f} instead of {empty['ms']:.0f} ms, so every large transfer delays the picture"))
+        if tcp.get("sent") and tcp.get("again", 0) / tcp["sent"] >= 0.02:
+            out.append((55, f"{100 * tcp['again'] / tcp['sent']:.0f} % of what {name} sent had to be sent again"))
+        if used.get("direct") and same_air(here, there):
+            out.append((40, f"this computer and {name} hear the same Wi-Fi access point, so every byte goes through the air twice and gets half of its speed at most. A cable at one of them would help"))
+    if found and "jpeg" in found:
+        each = found["read"] + min(found["jpeg"], found.get("film", 1e9))
+        if each > 50:
+            out.append((75, f"{name} needs {each:.0f} ms to read and pack one whole picture, so at most {1000 / each:.0f} in a second when everything moves"))
+    return [text for _, text in sorted(out, key=lambda r: -r[0])]
+
+
+def main(words):
+    if words[:1] == ["look"] and len(words) == 2:
+        print(json.dumps(look(min(30.0, float(words[1])))))
+    elif words[:1] == ["flood"] and len(words) == 2:
+        flood(min(10.0, float(words[1])))
+    else:
+        raise SystemExit("unknown operation")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
+# END audit.py

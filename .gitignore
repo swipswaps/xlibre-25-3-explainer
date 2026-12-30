@@ -11,6 +11,7 @@ data/host_probe.json*
 data/program_tests.json*
 data/*.built
 data/page.port
+data/audits.jsonl
 __pycache__/
 test-results/
 playwright-report/

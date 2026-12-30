@@ -165,6 +165,7 @@ class Eyes:
 class Far:
     """Your other nodes. While a page is open, one quiet ssh connection to each tells what changes there."""
 
+    LATER = 1800  # seconds that a test of all ways, up to seven sign-ins at once, waits while the desktop of that node is shown
     WAIT = {"off": 20, "failed": 20}  # seconds until it tries again; longer where only you can change something
 
     def __init__(self, news):
@@ -174,6 +175,7 @@ class Far:
         self.slow = set()  # nodes to which every way is slow now
         self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
         self.store, self.mine, self.keep = None, {"cards": [], "why": ""}, lambda: False
+        self.viewed = set  # nodes whose desktop is shown now
         self.pulse = pulse.Pulse(self.targets, lambda name: paths.now(self.by_name(name)), self.suspect, lambda rows: self.store and self.store.ways(rows))
         threading.Thread(target=self.look, daemon=True).start()
         threading.Thread(target=self.watch, daemon=True).start()
@@ -268,7 +270,7 @@ class Far:
                 if open_page and not node["here"] and name not in self.procs and time.monotonic() >= self.next.get(name, 0):
                     self.procs[name] = None
                     threading.Thread(target=self.follow, args=(node,), daemon=True).start()
-                if open_page and self.rows.get(name, {}).get("state") == "ok" and time.monotonic() >= self.tested.get(name, 0):
+                if open_page and self.rows.get(name, {}).get("state") == "ok" and time.monotonic() >= self.tested.get(name, 0) + self.LATER * (name in self.viewed()):
                     self.test(node, back=bool(paths.now(node)))
             for name, proc in list(self.procs.items()):
                 if proc and (not open_page or all(n["name"] != name for n in self.list)):
@@ -400,11 +402,12 @@ def screen_env(name):
 class Look:
     """The desktop or the sound of a node, for as long as one page has it open."""
 
-    def __init__(self, node, every, op):
+    def __init__(self, node, every, op, way=None, tell=None):
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
+        self.how, self.tell = [], tell  # what the node said about the picture, once in a second
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
-        argv, text = nodes.agent(node, every, op, share=False)
+        argv, text = nodes.agent(node, every, op, share=False, way=way)
         with open(self.note, "wb") as err:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
         self.write(text)
@@ -443,6 +446,8 @@ class Look:
                     yield line
                     continue
                 self.count["pictures"] += bool(head["rects"])
+                if "how" in head:
+                    self.how = [*self.how[-3599:], head["how"]]
                 for r in head["rects"]:
                     self.count[r[5]] += 1
                     self.count["bytes"] += r[4]
@@ -455,8 +460,20 @@ class Look:
         took, n = time.monotonic() - self.since, self.count
         if self.op == "view" and n["pictures"]:
             print(f"{self.name}: live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
-                  f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}", flush=True)
+                  f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}{self.held(self.how)}", flush=True)
+            if self.tell and took >= 10:  # so that the next time that it is slow, there is something to compare it with
+                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.held(self.how)}", 6)
             n.clear()
+
+    @staticmethod
+    def held(how):
+        """What held the picture back, and in how much of the time."""
+        if not how:
+            return ""
+        part = collections.Counter(h["limit"] for h in how)
+        flow, way = sorted(h["flow"] for h in how)[len(how) // 2], sorted(h["way"] for h in how)[len(how) // 2]
+        said = ", ".join(f"{word} {100 * part[k] // len(how)} %" for k, word in (("way", "the way"), ("node", "that computer"), ("browser", "the browser here")) if part[k])
+        return f". The way took about {flow} Mbit/s and {way} ms. Held back by: {said or 'nothing'}" + (" of the time" if said else "")
 
 
 class Feed:
@@ -715,6 +732,7 @@ class Control:
         self.feeds = Feeds(self.far)
         self.far.tell, self.far.store, self.far.keep = self.feeds.history.tell, self.feeds.history, lambda: self.feeds.keep
         self.looks, self.opening = {}, threading.Lock()
+        self.far.viewed = lambda: {k.name for k in list(self.looks.values()) if k.op == "view" and k.proc.poll() is None}
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
     def menus(self):
@@ -799,7 +817,14 @@ class Control:
         node = self.far.node(name)
         if not re.fullmatch(r"[a-z0-9]{4,40}", by):
             raise Refused("not a request that I know")
-        look = Look(node, self.far.list, op)
+        way, tell = paths.widest(node) if op == "view" else None, self.feeds.history.tell
+        try:
+            look = Look(node, self.far.list, op, way, tell)
+        except Refused as exc:
+            if way is None:
+                raise
+            print(f"{name}: the way that carried most does not work now ({exc}), so the live picture takes the usual choice", flush=True)
+            look = Look(node, self.far.list, op, None, tell)
         with self.opening:
             self.looks = {k: v for k, v in self.looks.items() if v.proc.poll() is None}
             if len(self.looks) > 5:  # the oldest makes room
@@ -872,7 +897,8 @@ class Control:
             if "clip" in want:  # may the page know what is copied there?
                 look.write(json.dumps({"clip": bool(want["clip"])}).encode() + b"\n")
             if want.get("seen"):
-                look.write(json.dumps({"seen": int(want["seen"])}).encode() + b"\n")
+                ms, work = (min(5000, max(0, int(want.get(k) or 0))) for k in ("ms", "work"))
+                look.write(json.dumps({"seen": int(want["seen"]), "ms": ms, "work": work, "waited": want.get("waited") is not False}).encode() + b"\n")
             if not events:
                 return None
             if not look.control:
@@ -883,6 +909,9 @@ class Control:
         if act == "copy":
             ends = [str(want.get(k, "")) for k in ("from", "to")]
             return self.jobs.start(f"copy {ends[0]} → {ends[1]}", [XLAB, "node", "copy", *ends], stoppable=True)
+        if act == "audit":
+            name = self.far.node(str(want.get("node", "")))["name"]
+            return self.jobs.start(f"why is {name} slow", [XLAB, "node", "audit", name], stoppable=True, whole=True)
         if want.get("node"):
             return self.there(act, str(want["node"]), want, size)
         if act == "run":

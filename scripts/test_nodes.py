@@ -31,6 +31,78 @@ def same(name, got, want):
         BAD.append(f"{name}: got {got!r}, want {want!r}")
 
 
+def picture_tests():
+    """The live picture on a way that changes: the real decisions, on a made-up way and with a clock of its own, so it takes no time.
+    Until 30 Dec 2026 the first two ended with a poor picture that did not recover."""
+    import screen
+    clock, real = [100.0], screen.time
+
+    def seen(way, seconds, works=0.0):
+        """Send 30 whole pictures of 60 kB a second, or a film. WAY(second) says how long it is and how many Mbit/s it takes."""
+        still = types.SimpleNamespace(watch=lambda: True, size=(1280, 720))
+        stream, begun, free, idle, due, coming = screen.Stream(still), clock[0], 0.0, 0.0, 0.0, []
+        stream.size, stream.wanted, stream.heavy, stream.cost, count = (1280, 720), True, 60000, 0.012, 0
+        while clock[0] < begun + seconds:
+            now = clock[0]
+            for ready, number, ms in [c for c in coming if c[0] <= now]:
+                stream.drawn(number, ms)
+            coming = [c for c in coming if c[0] > now]
+            size = [0] if stream.doubt() else []
+            if not size and now >= due and stream.room():
+                film = stream.better()
+                stream.heavy, due = 60000 * (0.3 + 0.7 * stream.quality / 80), now + 1 / 30
+                size, count = [int(min(stream.rate, stream.most()) * 125 / 30) if film else int(stream.heavy)], count + (now > begun + seconds - 5)
+            for some in size:
+                long, mbit = way(now - begun)
+                number = stream.head([((0, 0, 1, 1), b"x" * some, "jpeg")] if some else [])["n"]
+                free = max(now, free) + (some + 150) * 8 / mbit / 1e6
+                idle = max(idle, free + long) + works  # the browser draws one after another
+                coming.append((idle + long, number, works * 1000))
+            clock[0] += 0.004
+        return stream, count / 5
+    screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    try:
+        for name, way, works in (("a way that becomes longer", lambda s: (0.01 if s < 10 else 0.18, 20), 0), ("a way that was slow for 6 s", lambda s: (0.01, 1.5 if 10 < s < 16 else 20), 0),
+                                 ("a slow browser", lambda s: (0.005, 20), 0.03)):
+            stream, each = seen(way, 32, works)
+            same(f"{name} does not keep the picture poor", (each > 22, stream.rate > 5000 if stream.playing else stream.quality >= 75, stream.flow * 8 / 1e6 > 8), (True, True, True))
+        stream, each = seen(lambda s: (0.005, 20 if s < 10 else 3), 32)
+        stream.told = 0.0
+        same("a way that stays slow gets less, and it comes in time", (each > 22, stream.playing, 1000 < min(stream.rate, stream.most()) < 3400, stream.late() < 0.25, stream.how()["how"]["limit"]), (True, True, True, True, "way"))
+    finally:
+        screen.time = real
+
+
+def audit_tests():
+    """Why is it slow? Made-up countings with one thing wrong in each, and what the audit has to say then."""
+    import audit
+    first = {"at": 100.0, "ticks": [0] * 8, "cpu": 0.0, "memory": 0.0, "io": 0.0, "swap": 0, "disks": {"sda": 0}, "hot": 0, "cards": {"wlan0": {"bytes": 0, "wifi": {"sent": 0, "again": 0, "active": 0, "busy": 0}}}}
+    wifi = {"point": "ab", "signal": -58.0, "to": 300.0, "from": 270.0, "sent": 9500, "again": 500, "active": 8000, "busy": 2000, "sleeps": False}
+    second = {**first, "at": 108.0, "ticks": [1600, 0, 0, 1500, 100, 0, 0, 0], "cpu": 0.8, "io": 0.4, "disks": {"sda": 800}, "cards": {"wlan0": {"bytes": 8_000_000, "wifi": wifi}}}
+    whole = {"cores": 4, "load": 1.0, "memory": 40, "swapped": 0, "desk": 3.0, "programs": [["vlc", 90, 200]], "largest": [["vlc", 200]], "lines": []}
+
+    def seen(**more):
+        return {**audit.between(first, {**second, **more}), **whole}
+    good = seen()
+    same("what the kernel counted", (good["cpu"], good["waits"], good["disk"], good["cards"]["wlan0"]), (50, {"cpu": 10, "memory": 0, "io": 5}, 10, {"mbit": 8.0, "wifi": {"point": "ab", "signal": -58.0, "to": 300.0, "from": 270.0, "sleeps": False, "again": 5, "air": 25}}))
+    same("nothing wrong", audit.short("attic", good), [])
+    fine = {"kind": "the usual address", "used": True, "mbit": 60.0, "direct": True, "empty": {"lost": 0, "ms": 4.0, "most": 9.0}, "full": {"lost": 0, "ms": 30.0, "most": 50.0}}
+    here = {**good, "cards": {}}
+    same("a good way", audit.reasons("attic", here, good, [fine]), [])
+    for name, row, ways, word in (
+            ("too much to compute", {**good, "waits": {"cpu": 61}, "cpu": 97}, [fine], "too much to compute"), ("no memory", {**good, "waits": {"memory": 30}}, [fine], "short of memory"),
+            ("a flooded journal", {**good, "lines": [["chatty", 400]]}, [fine], "chatty writes 400 lines a second"), ("this desk", {**good, "desk": 80.0}, [fine], "this desk itself"), ("too hot", {**good, "hot": 9}, [fine], "too hot"),
+            ("weak Wi-Fi", {**good, "cards": {"wlan0": {"mbit": 1, "wifi": {**wifi, "signal": -79.0}}}}, [fine], "only weakly (-79 dBm)"),
+            ("a narrow way", good, [{**fine, "mbit": 4.0}], "carries only 4.0"), ("a wider way", good, [{**fine, "mbit": 4.0}, {"kind": "Wi-Fi", "used": False, "mbit": 30.0, "next": True}], "the live picture takes that one"),
+            ("a wider way that drops out", good, [{**fine, "mbit": 4.0}, {"kind": "Wi-Fi", "used": False, "mbit": 30.0, "next": False}], "does not take that one"), ("packets get lost", good, [{**fine, "empty": {"lost": 17, "ms": 4.0, "most": 9.0}}], "17 of 100"),
+            ("a card that sleeps", {**good, "cards": {"wlan0": {"mbit": 1, "wifi": {**wifi, "again": 5, "air": 20, "sleeps": True}}}}, [{**fine, "empty": {"lost": 0, "ms": 5.0, "most": 190.0}}], "saves power"), ("sent again", good, [{**fine, "tcp": {"sent": 1000.0, "again": 60.0}}], "6 %")):
+        said = audit.reasons("attic", here, row, ways)
+        same(name, (len(said), word in said[0] if said else said), (1, True))
+    same("through the air twice", "twice" in audit.reasons("attic", good, good, [fine])[0], True)
+    same("what ping says", (audit.pinged("64 bytes from x: icmp_seq=1 ttl=64 time=3.10 ms\n64 bytes from x: icmp_seq=2 ttl=64 time=9.00 ms\n64 bytes from x: icmp_seq=3 ttl=64 time=4.00 ms\n4 packets transmitted, 3 received, 25% packet loss, time 3003ms\n"), audit.pinged("")), ({"lost": 25, "ms": 4.0, "most": 9.0}, {}))
+    same("no address and no name of a network is told", any(w in audit.told("attic", good) for w in ("ab", "10.")), False)
+
+
 def gpu_tests(work):
     """The graphics card from a made-up /proc: two moments, one second apart."""
     import gpu_use
@@ -377,6 +449,25 @@ def way_tests(nodes, work):
         control.Far.slowly(desk, far, rows)
     same("a slow time is written down once, with its end", (len(wrote), "The load of far: 7.5 on 8." in wrote[0], wrote[1:]), (2, True, ["signing in to far is quick again"]))
     same("slow over every network: the node itself", ["no fault of one network" in paths.verdict("far", rows) for rows in ([slow, slow], [slow, {**slow, "ms": 90}], [slow], [slow, {**slow, "hops": 2, "ms": 9}, slow])], [True, False, False, True])
+    # The live picture takes the way that carried clearly more, but only one that works and is steady.
+    keep = {k: v for k, v in paths.entry(far).items()}
+    fine = {"ok": True, "at": time.time(), "ms": 9}
+
+    def widest(carry, tests, **more):
+        with paths.changing(far) as mine:
+            mine.update({"now": "", "tests": tests, "carry": {k: [v, time.time() - age] for k, (v, age) in carry.items()}, "restless": [], **more})
+        return paths.widest(far)
+    two = {"": fine, "198.51.100.7": fine}
+    same("the wider way", (widest({"": (9.0, 0), "198.51.100.7": (30.0, 0)}, two), widest({"": (9.0, 0), "198.51.100.7": (10.0, 0)}, two)), ("198.51.100.7", None))
+    same("not one that failed, was measured long ago, was never compared, or drops out", (widest({"": (9.0, 0), "198.51.100.7": (30.0, 0)}, {**two, "198.51.100.7": {**fine, "ok": False}}), widest({"": (9.0, 0), "198.51.100.7": (30.0, 9e5)}, two),
+         widest({"198.51.100.7": (30.0, 0)}, two), widest({"": (9.0, 0), "198.51.100.7": (30.0, 0)}, {**two, "198.51.100.7": {**fine, "worn": 9000, "held": True}})), (None, None, None, None))
+    paths.carried(far, "198.51.100.7", 44.0)
+    same("what it carried is kept", paths.entry(far)["carry"]["198.51.100.7"][0], 44.0)
+    with paths.changing(far) as mine:
+        mine.clear()
+        mine.update(keep)
+    said = control.Look.held([{"limit": "way", "flow": 4.0, "way": 20}] * 3 + [{"limit": "", "flow": 5.0, "way": 20}])
+    same("what held the picture back", (said, control.Look.held([])), (". The way took about 4.0 Mbit/s and 20 ms. Held back by: the way 75 % of the time", ""))
     (work / "fails").write_text("REMOTE HOST IDENTIFICATION HAS CHANGED\nHost key verification failed.\n")
     same("somebody else has the address", "another computer answers there" in paths.prove(far, every, "198.51.100.7")["why"], True)
     (work / "fails").unlink()
@@ -752,6 +843,8 @@ def main(folder):
         same("a long way alone is no brake", (stream.late() < 0.06, stream.room()), (True, True))
     except OSError:
         pass  # this computer has no libvpx, so there are single pictures only
+    picture_tests()
+    audit_tests()
     gpu_tests(work)
     card = work / "drm"
     for name, driver in (("card0", "simple-framebuffer"), ("card1", "amdgpu")):

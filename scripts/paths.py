@@ -339,6 +339,24 @@ def test(node, every, first=False):
     return rows, next((r["key"] for w in todo for r in rows if r["key"] == w["key"] and r["ok"]), None)
 
 
+def carried(node, way, mbit):
+    """Keep how much this way carried."""
+    with changing(node) as mine:
+        mine["carry"] = {**{k: v for k, v in mine.get("carry", {}).items() if time.time() - v[1] < KEPT}, way: [mbit, int(time.time())]}
+
+
+def widest(node, much=1.3):
+    """The way for a live picture: another one than the used, if that carried clearly more when it was measured last and still
+    works. The usual choice goes by the sign-in, and that can be quick over a way that carries little."""
+    mine = entry(node)
+    used, tests = mine.get("now", ""), mine.get("tests", {})
+    fresh = {k: v[0] for k, v in mine.get("carry", {}).items() if time.time() - v[1] < KEPT}
+    cards = {a["address"]: a["card"] for a in mine.get("known", [])}
+    fine = [k for k in fresh if k != used and not split(k)[1] and tests.get(k, {}).get("ok") and not held(tests[k]) and cards.get(k.partition("%")[0]) not in mine.get("restless", [])]
+    best = max(fine, key=fresh.get, default=None)
+    return best if best is not None and used in fresh and fresh[best] >= fresh[used] * much else None
+
+
 def held(last, at=None):
     """Did this way come and go too often? Gives the seconds until it counts as steady, or 0."""
     count = radios.faded(last.get("worn", 0), (at or time.time()) - last.get("at", 0))

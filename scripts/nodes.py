@@ -14,6 +14,7 @@
   node window NAME front|back|hide|zoom|close ID
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
   node speed [NAME]                           what limits the live picture of its desktop: processor or connection
+  node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
   node tasks [NAME]                           its busiest programs, with processor, memory and graphics card
   node task NAME ACTION PID ...               end, force, pause, continue, slower or normal
   node cost [NAME]                           what the task manager costs that computer, measured
@@ -54,7 +55,8 @@ FILE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / "
 RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "xlab"
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "node_agent")
+AUDITS = HERE.parent / "data/audits.jsonl"
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "audit", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -153,10 +155,10 @@ def bundle():
     return "\n".join(lines).encode() + b"\n"
 
 
-def agent(node, nodes, op, *rest, share=True):
+def agent(node, nodes, op, *rest, share=True, way=None):
     """The ssh command that runs the agent, and what to write to it first."""
     text = bundle()
-    return ssh(node, nodes, "-T", share=share) + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])], text
+    return ssh(node, nodes, "-T", share=share, way=way) + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])], text
 
 
 def why(text):
@@ -576,6 +578,122 @@ def speed(node, nodes):
           + (f" ({found['socket']} ms without shared memory)" if "socket" in found else " (no shared memory)") + "".join(f", packs it as {name} in {ms} ms" for name, ms, _ in packs)
           + (f". No film: {found['no film']}" if "no film" in found else "") + ("" if found["notice"] else ". Its X server does not say what changed")
           + ". If everything moves, at most " + " or ".join(f"{most:.0f} pictures/s as {name.split(' (')[0]}" for name, _, most in packs), flush=True)
+    return found
+
+
+def carries(node, nodes, way, seconds=3.0):
+    """How much one way carries, how long an answer takes on it when it is empty and when it is full, and what TCP noted there."""
+    import audit
+    import paths
+    address, relay = paths.split(way)
+    direct = not relay and not (not way and node.get("via"))
+    ping = ["ping", "-n", "-c", "12", "-i", "0.2", "-W", "1", address or node["address"]]
+    out = {"direct": direct, "empty": audit.pinged(audit.run(*ping, seconds=20)) if direct else {}}
+    argv, text = agent(node, nodes, "audit", "flood", str(seconds), share=False, way=way)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=RUN) as err, subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=quiet_env()) as proc:
+        with contextlib.suppress(OSError):
+            proc.stdin.write(text)
+            proc.stdin.flush()
+        while (line := proc.stdout.readline()) not in (b"{}\n", b""):
+            pass  # a greeting that the shell there prints
+        busy = threading.Thread(target=lambda: out.update(full=audit.pinged(audit.run(*ping, seconds=20)))) if direct and line else None
+        if busy:
+            busy.start()
+        # What comes in at the card, not only what this test gets: when the live picture runs meanwhile, both share the way.
+        base = f"/sys/class/net/{audit.door(address or node['address'])}/statistics/rx_bytes" if direct else ""
+        begun, size, since, tail, card = time.monotonic(), 0, None, b"", 0
+        while part := proc.stdout.read1(1 << 18):
+            now, tail = time.monotonic(), (tail + part)[-4096:]
+            if since is None and now - begun > 0.7:  # TCP needs a moment to find out how fast it may go
+                since, size, card = now, 0, audit.number(base)
+            size += len(part) if since else 0
+        took, card = time.monotonic() - (since or begun), audit.number(base) - card
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+        proc.wait()
+        if busy:
+            busy.join()
+        err.seek(0)
+        said = err.read().decode(errors="replace").strip()
+    if not line or since is None or took < 0.5:
+        return {**out, "why": why(said)[1] if proc.returncode == 255 else said[-250:] or "the connection ended"}
+    length = int.from_bytes(tail[-4:], "big")
+    with contextlib.suppress(ValueError):
+        out["tcp"] = json.loads(tail[-4 - length:-4])
+    out["mbit"] = round(max(size, card) * 8 / 1e6 / took, 1)
+    paths.carried(node, way, out["mbit"])
+    return out
+
+
+def audited(names, nodes):
+    """Who is short of what, on this computer and on every node in the same seconds, and then how much the ways carry."""
+    import audit
+    import paths
+    chosen = [find(n, nodes) for n in names] if names else [n for n in nodes if not is_here(n)]
+    seconds, seen, failed = 8, {}, {}
+
+    def one(node):
+        try:
+            seen[node["name"]] = json.loads(ask(node, nodes, "audit", "look", str(seconds), seconds=60))
+        except (Problem, ValueError) as problem:
+            failed[node["name"]] = str(problem)
+    print(f"[INFO] measuring this computer{' and ' if chosen else ''}{', '.join(n['name'] for n in chosen)} for {seconds} s, all at once. Let the live picture run if you want to know what happens then", flush=True)
+    threads = [threading.Thread(target=one, args=(n,)) for n in chosen]
+    for thread in threads:
+        thread.start()
+    here = audit.look(seconds)
+    for thread in threads:
+        thread.join()
+    if not shutil.which("ping"):
+        print("[INFO] ping is not installed here, so nothing is said below about how long an answer takes, or what gets lost", flush=True)
+    print(audit.told("this computer", here), flush=True)
+    for name, row in seen.items():
+        print(audit.told(name, row), flush=True)
+    bad, rows = 0, []
+    for node in chosen:
+        name = node["name"]
+        if name in failed:
+            bad += 1
+            print(f"[FAILURE] {paths.PLACES.sub('(address)', failed[name])}", flush=True)
+            continue
+        print(f"[INFO] {name}: how much each direct way carries, one after another", flush=True)
+        try:
+            found = speed(node, nodes)
+        except Problem as problem:
+            found, bad = None, bad + 1
+            print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
+        used, tests, ways = paths.now(node), paths.entry(node).get("tests", {}), []
+        for way in sorted(paths.ways(node, nodes), key=lambda w: w["key"] != used)[:6]:
+            if way["key"] != used and (way["hops"] > 1 or not tests.get(way["key"], {}).get("ok", False)):
+                continue
+            row = {"kind": way["kind"] + (f", {way['card']} there" if way["card"] else ""), "used": way["key"] == used, "key": way["key"], **carries(node, nodes, way["key"])}
+            ways.append(row)
+            print(f"  {'used  ' if row['used'] else '      '} {row['kind']}: " + (f"{row['mbit']} Mbit/s" if "mbit" in row else f"nothing ({paths.PLACES.sub('(address)', row['why'])})")
+                  + (f". An answer takes {row['empty']['ms']:.0f} ms, at most {row['empty']['most']:.0f}, lost {row['empty']['lost']} %" if row["empty"] else "") + (f"; when it is full {row['full']['ms']:.0f} ms" if row.get("full") else ""), flush=True)
+        for row in ways:
+            row["next"] = row["key"] == paths.widest(node, audit.MUCH)
+        texts = audit.reasons(name, here, seen[name], ways, found)
+        rows.append({"at": int(time.time()), "node": name, "ways": [{k: w.get(k) for k in ("kind", "used", "mbit")} for w in ways], **({k: found.get(k) for k in ("read", "jpeg", "film", "load")} if found else {}), "cpu": seen[name]["cpu"], "waits": seen[name]["waits"]})
+        before = earlier(name)
+        print(f"[{'INFO' if texts else 'SUCCESS'}] {name}: " + ("what slows its picture down, the worst first" if texts else "nothing found that would slow its picture down"), flush=True)
+        for n, text in enumerate(texts, 1):
+            print(f"  {n}. {text}", flush=True)
+        if before:
+            print(f"  Before, on {time.strftime('%d %b, %H:%M', time.localtime(before['at']))}: " + ", ".join(f"{w['kind']} {w['mbit']} Mbit/s" for w in before["ways"] if w.get("mbit")) + f"; its processor was busy to {before['cpu']} %", flush=True)
+    if rows:
+        with open(AUDITS, "a") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+    return bad
+
+
+def earlier(name):
+    """The last audit of this node, or nothing."""
+    try:
+        rows = [json.loads(line) for line in AUDITS.read_text().splitlines()[-200:]]
+    except (OSError, ValueError):
+        return None
+    return next((r for r in reversed(rows) if r["node"] == name), None)
 
 
 def cards(nodes, name, *words):
@@ -646,6 +764,8 @@ def main(args):
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)
         return 1 if bad else 0
+    elif op == "audit" and len(rest) < 2:
+        return 1 if audited(rest, load()) else 0
     elif op == "ways" and len(rest) < 2:
         import paths
         nodes = load()

@@ -11,7 +11,7 @@ that a desktop has anyway do the work, and without them it still works, only slo
 A few pictures may be on their way at once. The page says which one it has drawn, and that is the brake: a slow
 connection gets fewer and rougher pictures, not older ones. VNC does the same with its requests.
 Input, one JSON line each:
-  {"seen": N}                            the page has drawn picture N
+  {"seen": N, "ms": MS}                  the page has drawn picture N, and worked so long on what came since it last said so
   {"film": true}                         the page can play VP8. Ref: https://www.w3.org/TR/webcodecs/
   {"clip": true}                         from now on, say what is copied on this desktop; false: no more
   {"input": [["move", X, Y], ["button", N, DOWN], ["hold", MODIFIER, DOWN], ["key", NAME], ["text", WORDS], ["up"],
@@ -180,7 +180,7 @@ class Film:
         self.hold = (ctypes.c_char * len(self.dots)).from_buffer(self.dots)
         if not v.vpx_img_wrap(self.img, 0x102, width, height, 1, self.hold):
             raise OSError("no picture")
-        self.last = -1
+        self.last, self.start_ms = -1, 0
         try:  # quicker with libyuv, which Fedora's camera support uses. Ref: https://chromium.googlesource.com/libyuv/libyuv/+/HEAD/docs/formats.md
             self.quick = ctypes.CDLL("libyuv.so.0").ARGBToI420
             self.quick.argtypes = [ptr, num] * 4 + [num, num]
@@ -228,8 +228,11 @@ class Film:
                 busy[r * columns + x // 16:r * columns + (x + w + 15) // 16] = b"\1" * ((x + w + 15) // 16 - x // 16)
         chart = ctypes.create_string_buffer(struct.pack("=QII", ctypes.addressof(ctypes.c_char.from_buffer(busy)), lines, columns))
         self.v.vpx_codec_control_(self.ctx, 9, ctypes.byref(chart))
-        when = max(self.last + 1, int((time.monotonic() - self.start) * 1000))
-        took, self.last = min(200, max(1, when - self.last)), when
+        # The encoder gives a picture as much as fits into the time since the one before. After a jam that was a whole second, 247 kB
+        # instead of 35, and so the next jam. So its clock never goes on by more than a tenth of a second.
+        now = int((time.monotonic() - self.start) * 1000)
+        took, self.start_ms = min(100, max(1, now - self.start_ms)), now
+        when = self.last = self.last + took
         if self.v.vpx_codec_encode(self.ctx, self.img, when, took, 0, 1):
             raise OSError("libvpx gave up")
         place, piece = ctypes.c_void_p(), b""
@@ -625,46 +628,103 @@ class Stream:
         except (OSError, AttributeError):
             self.jpeg = None
         self.damage = screen.watch()
-        self.quality, self.delay, self.best, self.sent, self.seen, self.times = 80, 0.0, 9.0, 0, 0, {}
+        self.quality, self.delay, self.best, self.sent, self.seen, self.times = 80, 0.0, 0.0, 0, 0, {}
         self.film, self.rate, self.wanted, self.took = None, 3000, False, 0.0
         # Bytes in a second that the way takes when it is full, bytes of a single picture, seconds that a piece of film takes here.
         self.flow, self.heavy, self.cost, self.playing, self.got, self.since = 0, 0, 0.0, False, 0, time.monotonic()
+        # Seconds in which the way was busy with that; when to measure an empty way again, the number of
+        # the few bytes that do it, and since when nothing is sent for that.
+        self.busy, self.again, self.empty, self.hold = 0.0, 0.0, 0, 0.0
+        self.usual, self.first, self.cut = 0.0, (0, 0.0), 0  # the most that the way took lately; bytes and trip of the first picture; the last picture before it stepped back
+        self.eyes, self.work, self.came, self.whole = 0.0, 0.0, 0.0, 0  # how much of its time the browser works on the pictures, 0 to 1
+        self.fine, self.enough = 3.0, 0.0  # bytes for each dot of an exact picture; since when single pictures would do again
         self.rough = {}  # parts that were sent as JPEG: (row, column) of 64 dots: when
-        self.missed = 0
+        self.missed, self.mean, self.told = 0, 0.0, 0.0  # seconds that a picture takes here on average, and when the page heard how it goes
 
-    def drawn(self, number):
-        """The page has drawn this picture. How long that took tells how fast the connection is."""
+    def drawn(self, number, ms=0, work=None, waited=True):
+        """The page has drawn this picture. How long that took tells how fast the connection is. It had all of it MS ago, and worked
+        for WORK ms since it said so last. If it had not WAITED for it, the picture may have been there long before.
+        Until 30 Dec 2026 the quickest trip counted for ever, and what was sent counted as all that the way can take. So when a
+        way only became longer, every picture seemed late, less was sent, and that little seemed to be its limit: from 19 to
+        0.5 Mbit/s in 8 s, and it stayed there. BBR, which has the same two questions, lets the quickest trip expire after 10 s
+        and measures it anew with an empty way, and it does not take a way for slow that was not full.
+        Ref: https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-07.html (sections 2.16, 3.3 and 4.1.1.3)"""
+        now, size, sent = time.monotonic(), 0, 0.0
+        came = now - ms / 1000  # when the browser had it and began to work on it
         for n in [n for n in self.times if n <= number]:
-            when, size = self.times.pop(n)
-            took = time.monotonic() - when
-            self.got += size
-            self.delay, self.best = self.delay * 0.8 + took * 0.2, min(self.best, took)
+            when, some = self.times.pop(n)
+            size, sent = size + some, sent or when
+            if n == self.empty:  # a few bytes on an empty way: this is how long it is
+                if not self.flow and self.first[0]:
+                    self.flow = self.usual = self.first[0] / max(0.001, self.first[1] - (came - when))
+                if came - when > self.best * 1.5 + 0.02:  # it became longer, so it was not full, and what was held back can go
+                    self.flow, self.quality, self.got, self.busy = self.usual, 80, 0, 0.0
+                    self.rate = self.most()
+                self.empty, self.best, self.delay = 0, came - when, came - when
+            else:
+                self.delay = self.delay * 0.8 + (came - when) * 0.2
+                self.best = min(self.best or 9.0, came - when)
+                self.first = self.first if self.first[0] else (some, came - when)
         self.seen = max(self.seen, number)
-        late, now = self.late(), time.monotonic()
+        # The way worked on these since the pictures before them came, or since they went out, whichever was later.
+        took = max(0.001, came - max(self.came, sent + self.best))
+        self.whole += size
+        if size and waited:
+            self.got, self.busy = self.got + size, self.busy + took
+            if size > 4000 and took > size / self.flow + 0.1 if self.flow else False:  # it has just become much slower: do not wait for the next second
+                self.flow = (self.flow + size / took) / 2
+        self.came, self.work = came, self.work + (ms if work is None else work) / 1000
         if now - self.since > 1:
-            if late > 0.1:
-                self.flow = self.got / (now - self.since)
-            elif self.playing:
-                self.flow *= 1.02  # perhaps it is quicker now; if not, the next measurement says so
-            self.got, self.since = 0, now
-        self.quality = max(35, self.quality - 5) if late > 0.15 else min(80, self.quality + 1) if late < 0.06 else self.quality
-        self.rate = max(400, self.rate * 0.93) if late > 0.1 else min(self.most(), self.rate * 1.01) if late < 0.05 else self.rate
+            if self.got > 8000:  # less says nothing about how much it takes
+                found = min(self.got / self.busy, self.flow * 2 or 1e12)  # after a jam several arrive at once
+                self.flow = self.flow * 0.5 + found * 0.5 if self.flow else found
+            self.flow, self.whole = max(self.flow, self.whole / (now - self.since)), 0  # so much came through, whatever else is true
+            self.usual, self.eyes, self.work = max(self.usual * 0.97, self.flow), self.eyes * 0.5 + self.work / (now - self.since) * 0.5, 0.0
+            self.got, self.busy, self.since = 0, 0.0, now
+        late = self.late()
+        if self.eyes > 0.7:  # the browser is the limit: rougher pictures would not help it, but fewer that wait for it do
+            late = 0.0 if self.playing or self.flow and self.heavy / self.flow < 0.06 else 0.1
+        # A step back shows its effect only in what goes out after it. Until then, another one would answer the same lateness again.
+        if late > 0.1 and number > self.cut:
+            self.quality = max(35, self.quality - 8) if late > 0.15 else self.quality
+            self.rate, self.cut = max(400, self.flow * 0.0028, self.rate * 0.85), self.sent
+        elif late < 0.05:
+            self.quality, self.rate = min(80, self.quality + 1), min(self.most(), self.rate * (1.03 if self.rate < self.most() / 2 else 1.01))
 
     def late(self):
         """How much longer than the quickest picture they take now: pictures that wait on the way. A long way alone is no reason to send less."""
         return max(0.0, self.delay - self.best)
 
     def most(self):
-        """A film in kbit/s leaves a quarter of the way free. One that fills it has to stop again and again."""
-        return max(400, min(8000, self.flow * 0.006)) if self.flow else 8000
+        """A film in kbit/s leaves a quarter of the way free: one that fills it has to stop again and again. But while everything comes
+        in time, try a little more than the way seems to take. How much it takes shows only when it is asked for."""
+        return max(400, min(8000, self.flow * (0.006 if self.late() > 0.05 else 0.009))) if self.flow else 8000
 
     def better(self):
-        """Is a film better now? Only where single pictures, although rough already, spend longer on the way than a piece of film takes to make."""
-        if not self.wanted or not self.flow or not self.playing and self.quality > 55:
-            self.playing = False
-        else:
-            self.playing = self.heavy / self.flow > self.cost * (1.1 if self.playing else 1.5)
+        """Is a film better now? Only where single pictures spend longer on the way than a piece of film takes to make, and so long
+        that fewer than 30 arrive in a second."""
+        before, limit = self.playing, max(self.cost, 0.03) * (1.1 if self.playing else 1.5)
+        film, now = bool(self.wanted and self.flow) and self.heavy / self.flow > limit, time.monotonic()
+        self.enough = 0.0 if film or not before else self.enough or now
+        self.playing = film or before and self.wanted and now - self.enough < 5  # not back and forth with every hiccup
+        if self.playing and not before:
+            self.rate = self.most()  # single pictures, always late, had lowered it
         return self.playing
+
+    def doubt(self):
+        """Pictures are late: is the way full, or only longer than before? Let it run empty, at most every 10 s, and then send a few
+        bytes. Says when it is time for them. The first ones go out right after the first picture."""
+        now = time.monotonic()
+        roughest = self.rate < 450 if self.playing else self.quality <= 35  # and still late: then it is hardly the amount
+        if self.empty or now < self.again - 7 * roughest or self.again and self.late() < 0.08:
+            self.hold = 0.0
+        elif self.sent > self.seen and now - (self.hold or now) < 2:
+            self.hold = self.hold or now
+        else:  # it is empty, or the page does not answer now
+            self.hold, self.again = 0.0, now + 10
+            self.empty = 0 if self.sent > self.seen else self.sent + 1
+            return self.empty > 0
+        return False
 
     def play(self, wanted):
         """The page can play a film, or it could not after all."""
@@ -676,7 +736,8 @@ class Stream:
     def room(self):
         """May another picture go out? Several, so that the way there and back does not limit the number for each second."""
         late = self.late()
-        return self.sent - self.seen < (1 if late > 0.5 else 2 if late > 0.2 else 5)
+        some = 1 if late > 0.5 else 2 if late > 0.2 or self.eyes > 0.7 else 5
+        return not self.hold and self.sent - self.seen < some + (min(10, round(self.best * 40)) if late < 0.2 else 0)  # a long way holds more
 
     def look(self, whole=False):
         """Read what changed and say which parts differ from what the page has."""
@@ -740,23 +801,46 @@ class Stream:
                 self.rough.update(dict.fromkeys(places, now))
             else:
                 rows.append((part, png(cut(self.now, self.size[0], part), w, h), "png"))
+                if exact:
+                    self.fine = self.fine * 0.7 + len(rows[-1][1]) / (w * h) * 0.3
                 for p in places:
                     self.rough.pop(p, None)
         return rows
 
     def still(self):
-        """Rough parts that have not changed for 0.4 s, two rows at a time so that nothing else has to wait long."""
-        old, parts = time.monotonic() - 0.4, []
-        for r in sorted({r for (r, c), when in self.rough.items() if when < old})[:2]:
-            columns = [c for (row, c), when in self.rough.items() if row == r and when < old]
+        """Rough parts that have not changed for a while, two rows at a time so that nothing else has to wait long. On a slow way
+        less at a time, as much as it takes in 0.3 s; and nothing while pictures are late: then a film only seems to stand still."""
+        old, parts = time.monotonic() - self.calm(), []
+        some = max(2, int(self.flow * 0.3 / (TILE * TILE * self.fine))) if self.flow else 1000
+        for r in sorted({r for (r, c), when in self.rough.items() if when < old})[:2] if self.late() < 0.2 else ():
+            columns = sorted(c for (row, c), when in self.rough.items() if row == r and when < old)
+            columns = [c for c in columns if c < columns[0] + some]
+            some -= columns[-1] - columns[0] + 1
             x, y = min(columns) * TILE, r * TILE
             parts.append([x, y, min(self.size[0], (max(columns) + 1) * TILE) - x, min(TILE, self.size[1] - y)])
+            if some < 1:
+                break
         return parts
+
+    def calm(self):
+        """How long a part has to stay as it is until it counts as still: longer than the pictures are apart."""
+        return max(0.4, 3 * self.delay)
+
+    def how(self):
+        """Once in a second, for the page: what kind of picture it gets, what the way takes, and what keeps it from getting more."""
+        now = time.monotonic()
+        if now - self.told < 1:
+            return {}
+        self.told = now
+        full = self.late() > 0.1 or self.flow and (self.most() < 6000 if self.playing else self.quality < 65)
+        limit = "browser" if self.eyes > 0.7 else "way" if full else "node" if self.mean > 0.04 else ""
+        return {"how": {"film": self.playing, "fine": round(self.rate if self.playing else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(self.flow / 125000, 1), "limit": limit}}
 
     def head(self, rows):
         self.sent += 1
+        self.mean = self.mean * 0.9 + self.took * 0.1 if rows else self.mean
         self.times[self.sent] = time.monotonic(), sum(len(r[1]) for r in rows)
-        return {"n": self.sent, "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows]}
+        return {"n": self.sent, "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows], **self.how()}
 
 
 def serve():
@@ -774,12 +858,14 @@ def serve():
     send({"ready": 1, "control": bool(screen.t)})
     try:
         while True:
+            if stream.size and stream.doubt():
+                send(stream.head([]))
             now = time.monotonic()
             # Wait for the page, for the X server, or for the next thing that is planned.
-            plan = [spoke + 10]
+            plan = [spoke + 10] + ([now + 0.1] if stream.hold else [])
             if stream.room():
                 plan += [due if dirty or not stream.damage else max(due, full)]
-                plan += [max(due, min(stream.rough.values()) + 0.41)] if stream.rough else []
+                plan += [max(due, min(stream.rough.values()) + stream.calm() + 0.01, now + 0.1 * (stream.late() >= 0.2))] if stream.rough else []
             ready = select.select(ears, [], [], max(0, min(plan) - now) if not screen.x.XPending(ctypes.c_void_p(screen.d)) else 0)[0]
             if 0 in ready:
                 data = os.read(0, 65536)
@@ -788,7 +874,7 @@ def serve():
                 *lines, rest = (rest + data).split(b"\n")
                 for want in map(json.loads, filter(None, lines)):
                     if want.get("seen"):
-                        stream.drawn(int(want["seen"]))
+                        stream.drawn(int(want["seen"]), int(want.get("ms", 0)), want.get("work"), want.get("waited", True))
                     if "clip" in want:
                         screen.clip.on = bool(want["clip"])
                     if "film" in want:
@@ -811,8 +897,11 @@ def serve():
                 dirty, parts = False, stream.look(whole)
                 if whole:
                     full = now + 2  # some programs draw past the X server's notice, so compare everything now and then
-                    if quiet and parts and not screen.told():
-                        stream.missed += 1
+                    if quiet and parts:
+                        # Reading a notice uses it up, and the next one comes only after where(). Until 30 Dec 2026 it was read here and
+                        # forgotten. Then a film stood still for 2 s now and then, and was sent dot by dot meanwhile.
+                        dirty = screen.told()
+                        stream.missed += not dirty
                         if stream.missed > 2:  # it cannot be relied on here
                             stream.damage = False
                 rows = stream.pack(parts)

@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 
+import audit
 import menus
 import screen as screens
 import messages
@@ -285,6 +286,8 @@ def main(op, rest):
         screens.serve() if op == "view" else screens.speed()
     elif op == "tasks" and rest:
         tasks.main(rest)
+    elif op == "audit" and rest:
+        audit.main(rest)
     elif op == "unit" and len(rest) == 3:
         print(json.dumps(units.main(*rest)))
     elif op == "messages" and len(rest) == 1:

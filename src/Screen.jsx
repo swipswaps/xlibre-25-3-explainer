@@ -38,13 +38,20 @@ function copyOld(text) {
   try { return document.execCommand('copy'); } catch { return false; } finally { chosen.removeAllRanges(); document.removeEventListener('copy', give, true); mark.remove(); }
 }
 
-export default function Screen({ link, node, ask, onClose, heard, onHear }) {
+// What the node says once in a second about its picture, in words.
+const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film with ${(how.fine / 1000).toFixed(1)} Mbit/s` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''} Held back by: ${LIMIT[how.limit] || 'nothing'}.` : '');
+
+export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
   const [state, setState] = useState('');
   const [using, setUsing] = useState(false);
   const [round, setRound] = useState(0);
   const [rate, setRate] = useState('');
   const [ready, setReady] = useState(false); // the first picture is there
   const drawn = useRef(0);
+  // The node must not take the work of this browser for a slow way: when the last bytes came, how long this browser worked since it
+  // told the node about that, and whether it had waited for them. If not, they may have been here for a while.
+  const pace = useRef({ came: 0, work: 0, waited: false });
   const canvas = useRef(null);
   const frame = useRef(null);
   const by = useRef('');
@@ -62,26 +69,31 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
     let size = 0;
     let there = 0; // milliseconds that the node and this browser worked
     let here = 0;
+    let how;
     queue.current = [];
     setState(`Connecting to ${node}…`);
     setReady(false);
-    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s. For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
     const show = async (one) => {
-      by.current = newName(); drawn.current = 0;
+      by.current = newName(); drawn.current = 0; pace.current = { came: 0, work: 0, waited: false };
       const stream = await follow(link, `/screen?node=${node}&by=${by.current}`, one);
       const film = !noFilm.current && await canPlay() ? player() : null;
       one.addEventListener('abort', () => film?.end());
       // A helper from before this version does not know this; it sends single pictures.
       if (film) ask(link, '/do', { do: 'input', by: by.current, film: true, events: [] }).catch(() => {});
       for (;;) {
-        const { n, w, h, rects, end, ms, clip, why } = await stream.line();
+        const free = performance.now();
+        const { n, w, h, rects, end, ms, clip, why: not, how: said } = await stream.line();
         if (end) throw new Error(end);
-        if (clip !== undefined) { arrived(clip, why); continue; }
+        if (clip !== undefined) { arrived(clip, not); continue; }
+        how = said || how;
         const pictures = [];
         let since;
+        let all = performance.now(); // when all of it had come
         for (const [, , , , length, kind] of rects) {
           const data = length && await stream.bytes(length);
           size += length;
+          all = performance.now();
           if (since === undefined) since = performance.now();
           if (kind !== 'vp8') pictures.push(createImageBitmap(new Blob([data], { type: `image/${kind}` })));
           else pictures.push(length ? film.show(data).catch((e) => { noFilm.current = true; throw e; }) : pictures.at(-1)); // the same piece, another part of it
@@ -95,6 +107,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
         new Set(done).forEach((picture) => picture.close());
         if (n === 1) { setState(''); setReady(true); }
         if (rects.length) { count += 1; there += ms || 0; here += performance.now() - since; }
+        pace.current = { came: all, work: pace.current.work + performance.now() - all, waited: pace.current.waited || all - free > 2 };
         drawn.current = n;
         flush();
       }
@@ -137,8 +150,9 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
     sending.current = true;
     while (queue.current.length || drawn.current) {
       const seen = drawn.current;
-      drawn.current = 0;
-      try { await ask(link, '/do', { do: 'input', by: by.current, seen, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
+      const { came, work, waited } = pace.current;
+      drawn.current = 0; pace.current = { came, work: 0, waited: false };
+      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
     }
     sending.current = false;
   };
@@ -233,6 +247,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
       <button type="button" className={using ? 'small' : 'small primary'} aria-pressed={using} disabled={!ready} onClick={() => { if (!using) canvas.current.focus({ preventScroll: true }); use(!using); }}>{using ? 'Stop using it' : 'Use mouse and keyboard'}</button>
       {using && <button type="button" className="small" title="Types it there, up to 2000 characters" onClick={paste}>Type what I copied</button>}
       <button type="button" className="small" disabled={!ready} title="What was copied last on that desktop, as text" onClick={() => send('fetch')}>Get what was copied there</button>
+      <button type="button" className="small" disabled={why?.state === 'running'} title="Measures both computers and every way between them, for about a minute" onClick={onWhy}>{why?.state === 'running' ? 'Measuring…' : 'Why is it slow?'}</button>
       <button type="button" className="small" onClick={fill}>{full ? 'Leave full screen' : 'Full screen'}</button>
       <button type="button" className="small" onClick={() => { if (using) use(false); onClose(); }}>Close the view</button></span></div></div>
     {/* One line for all messages. It is there without one too, so that the picture below it stays where it is. */}
@@ -248,5 +263,6 @@ export default function Screen({ link, node, ask, onClose, heard, onHear }) {
       onPointerUp={(e) => { if (using) { move(e); send('button', e.button + 1, 0); } }}
       onContextMenu={(e) => { if (using) e.preventDefault(); }} onKeyDown={(e) => key(e, true)} onKeyUp={(e) => key(e, false)} onBlur={() => { if (using) send('up'); }} />
     <p className={`rate dim${full && !bar ? ' away' : ''}`} data-testid="desk-rate">{rate}</p>
+    {why?.out && !full && <details open className="why" data-testid="desk-why"><summary>{why.state === 'running' ? 'Measuring' : 'What was measured'}</summary><pre className="wrap">{why.out}</pre></details>}
   </div>;
 }

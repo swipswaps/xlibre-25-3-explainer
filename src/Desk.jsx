@@ -301,7 +301,7 @@ export default function Desk({ probe, onLive }) {
       {live && <div className="row viewtabs" role="tablist" aria-label="View" data-testid="desk-views" onKeyDown={tabKeys}>{Object.entries(views).map(([k, label]) => (
         <button key={k} type="button" role="tab" id={`view-${k}`} aria-selected={view === k} aria-controls="desk-view" tabIndex={view === k ? 0 : -1} onClick={() => show(k)}>{label}</button>))}</div>}
       <div id="desk-view" {...(live && { role: 'tabpanel', 'aria-labelledby': `view-${view}` })}>
-      {view === 'desktop' && <Screen key={`screen ${node}`} link={link} node={node} ask={ask} heard={heard === node} onHear={() => setHeard(heard === node ? '' : node)} onClose={() => show('programs')} />}
+      {view === 'desktop' && <Screen key={`screen ${node}`} link={link} node={node} ask={ask} heard={heard === node} onHear={() => setHeard(heard === node ? '' : node)} onClose={() => show('programs')} why={jobs.find((j) => j.label === `why is ${node} slow`)} onWhy={() => act({ do: 'audit', node })} />}
       {view === 'tasks' && <Tasks link={link} ask={ask} node={node} nodes={nodes} screens={screens} windows={state.windows} recording={Boolean(state.recording)} />}
       {view === 'network' && <Network link={link} ask={ask} nodes={nodes} mine={state.radios} focus={focus} hidden={quiet} />}
       {view !== 'programs' && jobs[0] && <p className="dim" data-testid="desk-job">Last button: {jobs[0].label}, {{ done: 'done', failed: 'failed', stopped: 'stopped' }[jobs[0].state] || 'running'}</p>}
