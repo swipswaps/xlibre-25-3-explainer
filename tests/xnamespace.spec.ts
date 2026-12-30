@@ -180,8 +180,8 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (q.url === '/screen') { far = s; s.write(picture.subarray(0, 40)); setTimeout(() => s.write(picture.subarray(40)), 50); } else if (q.url!.startsWith('/tasks')) {
       const row = { pid: 7, start: 70, parent: 1, group: 7, comm: 'kate', name: 'kate', program: 'kate', grew: 0, command: 'kate -b', user: 'me', mine: true, needed: false, state: 'S', nice: 0, threads: 3, cpu: 12, mem: 90, gpu: -1, gmem: -1, engines: {}, exact: true };
       const all = { cpu: 30, cores: 4, load: 1, used: 2000, total: 8000, swap: 0, gpu: { driver: 'i915', busy: null, awake: 40, mhz: 650 } };
-      for (const node of ['here', 'attic']) s.write(`${JSON.stringify({ node, all, new: [row, { ...row, pid: 8, group: 7, cpu: 3 }, { ...row, pid: 9, start: 90, group: 9, name: 'gone soon' }], set: [], gone: [] })}\n`);
-      s.write(`${JSON.stringify({ node: 'attic', all, new: [], set: [{ pid: 7, cpu: 50 }], gone: [9] })}\n`);
+      for (const node of ['here', 'attic']) s.write(`${JSON.stringify({ node, all: { ...all, waits: { cpu: node === 'attic' ? 89 : 1, io: 0, memory: 0 } }, new: [row, { ...row, pid: 8, group: 7, cpu: 3 }, { ...row, pid: 9, start: 90, group: 9, name: 'gone soon' }], set: [], gone: [] })}\n`);
+      s.write(`${JSON.stringify({ node: 'attic', all: { ...all, waits: { cpu: 89, io: 0, memory: 0 } }, new: [], set: [{ pid: 7, cpu: 50 }], gone: [9] })}\n`);
     } else s.write(Buffer.alloc(3840 * 3)); // cut anywhere
   });
   await new Promise<void>((ok) => { endless.listen(0, '127.0.0.1', ok); });
@@ -196,6 +196,14 @@ test('local: the control desk asks its helper, and copies commands without one',
     if (url.pathname === '/do') {
       const want = r.request().postDataJSON();
       asked.push(want);
+      if (want.do === 'why') {
+        const p = { name: 'kate', pid: 7, start: 70, user: 'me', mine: true, needed: false, items: ['7:70', '8:70'], unit: '', scope: '', calls: '' };
+        const cpu = (asked as { do: string }[]).filter((a) => a.do === 'why').length > 1 ? 12 : 89;
+        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2 }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
+        return;
+      }
+      const words: Record<string, object | string> = { prove: { proven: true, text: 'Proven: <b>kate</b> is a cause' }, wake: 'is on now', package: 'It opened in a terminal', about: { exe: '/usr/bin/kate', package: 'kate', version: '1-2', old: true, libraries: ['libQt6Core.so.6'], damaged: [], unit: '' } };
+      if (words[want.do] || want.action === 'limit50') { await answer({ ok: true, said: words[want.do] || 'kate: takes at most half a processor' }); return; }
       await answer({ ok: true, said: want.what === 'look' ? [{ scope: 'user', name: 'watch.service', goal: 'watch.timer', about: 'Watcher', state: 'inactive (dead)', result: 'exit-code', restarts: 0, enabled: 'enabled', file: '/x/watch.service', runs: '/x/watch', commands: {}, text: 'TriggeredBy: <watch.timer>' }] : want.do === 'radio' ? { said: 'wlp2s0 works again: spare' } : 'done' });
       return;
     }
@@ -389,6 +397,16 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => { all.push(...sent()); return all; }).toEqual([['hold', 'Control', 1], ['clip', 'över there'], ['key', 'v'], ['hold', 'Control', 0]]);
   far!.write(`${JSON.stringify({ clip: '', why: 'nothing was copied there' })}\n`);
   await expect(view.getByTestId('desk-copied')).toContainText('attic: nothing was copied there.');
+  // A film with half the size fills the same place, and what the page does not know is no reason to stop.
+  const how = { film: true, fine: 900, way: 8, now: 9, flow: 1.8, limit: 'way', half: true, changes: 1, cpu: 5, io: 66, memory: 0, monitor: 'standby' };
+  far!.write(Buffer.concat([Buffer.from(`${JSON.stringify({ n: 3, w: 2000, h: 1000, ms: 9, rects: [[128, 128, 128, 128, FILM.length, 'vp8']], how, new: 1 })}\n`), FILM]));
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...[[130, 130], [250, 250], [600, 600]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200)])).toEqual([2000, true, true, false]);
+  // A monitor in standby gives everything there one picture a second. It says so, and one button switches it on.
+  await view.getByTestId('desk-asleep').getByRole('button', { name: 'Switch it on' }).click();
+  await expect.poll(() => asked).toContainEqual(expect.objectContaining({ do: 'input', wake: true }));
+  far!.write(`${JSON.stringify({ n: 4, w: 1000, h: 500, rects: [], opened: { 'signing in': 0.4, 'the first picture': 0.2 }, how: { ...how, monitor: '' } })}\n`);
+  await expect(view.getByTestId('desk-asleep')).toHaveCount(0);
+  await expect(view.getByTestId('desk-rate')).toContainText('Opened in 0.6 s: signing in 0.4 s, the first picture 0.2 s.');
   // Full screen is all picture, and no message moves it or changes its size, neither there nor in the page.
   const place = () => view.locator('canvas').evaluate((c) => { const r = c.getBoundingClientRect(); return [r.x, r.y + (document.fullscreenElement ? 0 : scrollY), r.width, r.height].map(Math.round); });
   const before2 = await place();
@@ -478,6 +496,26 @@ test('local: the control desk asks its helper, and copies commands without one',
   await manager.getByRole('button', { name: 'Compare from now' }).click();
   await expect(page.getByTestId('task-compared')).toContainText('0 new programs, 0 ended, 0 changed');
   await manager.getByRole('button', { name: 'Stop comparing' }).click();
+  // What holds a node up: who, the proof, and measured again after each step. Nothing is done to what the session needs.
+  const stalls = manager.getByTestId('stalls').nth(1);
+  await expect(stalls).toContainText('attic: in the last 10 s programs waited for a processor 89 % of the time');
+  await stalls.getByRole('button', { name: 'What holds it up?' }).click();
+  await expect(stalls.getByTestId('stall').first()).toContainText('Programs waited for a processor in 89 % of 6 s');
+  await expect(stalls.getByTestId('stall-who')).toHaveCount(2);
+  await expect(stalls.getByTestId('stall-who').nth(1).getByRole('button')).toHaveCount(0);
+  await stalls.getByRole('button', { name: 'Prove it' }).click();
+  await expect(stalls.getByTestId('stall-proof')).toHaveText('✔ Proven: <b>kate</b> is a cause.');
+  await stalls.getByLabel('Limit kate').selectOption('limit50');
+  await expect(stalls.getByTestId('stall-said')).toHaveText('kate: takes at most half a processor. Programs waited for a processor 89 % of the time before, 12 % now.');
+  await stalls.getByRole('button', { name: 'Switch it on' }).click();
+  await expect(stalls.getByTestId('stall-said')).toHaveText('attic: is on now.');
+  expect((asked as { do: string }[]).filter((a) => ['why', 'prove', 'wake'].includes(a.do) || (a as { action?: string }).action === 'limit50')).toEqual([{ do: 'why', node: 'attic' }, { do: 'prove', node: 'attic', program: 'kate', items: ['7:70', '8:70'] },
+    { do: 'task', node: 'attic', action: 'limit50', program: 'kate', items: ['7:70', '8:70'] }, { do: 'why', node: 'attic' }, { do: 'wake', node: 'attic' }]);
+  await stalls.getByRole('button', { name: 'Close' }).click();
+  await manager.getByRole('button', { name: 'Is it damaged or out of date?' }).click();
+  await expect(manager.getByTestId('origin')).toContainText('It was updated while it ran');
+  await manager.getByRole('button', { name: 'Install it anew' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'package', node: 'attic', action: 'reinstall', package: 'kate' });
   // What was said, word for word, never as HTML; in the row of its program, and in the history.
   await expect(manager.locator('tbody tr').first()).toContainText('✖ 4');
   await expect(manager.getByTestId('messages').locator('pre')).toHaveText('it <b>broke</b>:\n  code 7');

@@ -5,17 +5,21 @@ installed there and nothing listens. It has exactly the rights of your login: pr
   watch [SINCE]               one JSON line every 2 s: the first with everything, then only what changed. "said" holds the
                               messages since then (seconds since 1970): messages.py
   show [COUNT]                the busiest programs as a table, once
-  act ACTION PID[:START] ...  end, force, pause, continue, slower or normal
+  act ACTION PID[:START] ...  end, force, pause, continue, slower, normal, restart, limit25, limit50, limit100 or unlimit
 
 START is the moment when the process began. A number is given to a new process after the old one has ended; with START,
 and with a handle of the process instead of its number, never the wrong one is hit.
 A table of processes with the graphics card in it, that can be sorted, paused and looked into, is gputaskman's idea.
 Ref: https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html and https://man7.org/linux/man-pages/man2/pidfd_open.2.html
 """
+import contextlib
+import ctypes
 import json
 import os
 import pwd
+import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -39,7 +43,8 @@ NEEDED = {"systemd", "init", "Xorg", "X", "Xwayland", "xfce4-session", "xfwm4", 
           "lxqt-session", "openbox", "i3", "lightdm", "gdm", "sddm", "sshd", "sshd-session", "dbus-daemon", "dbus-broker", "dbus-broker-lau", "NetworkManager", "wpa_supplicant"}
 RUNNERS = ("python", "perl", "ruby", "node", "bash", "sh", "gjs", "java")
 SIGNALS = {"end": signal.SIGTERM, "force": signal.SIGKILL, "pause": signal.SIGSTOP, "continue": signal.SIGCONT}
-DONE = {"end": "ended", "force": "ended by force", "pause": "paused", "continue": "running again", "slower": "gives way to others now", "normal": "has normal priority again"}
+DONE = {"end": "ended", "force": "ended by force", "pause": "paused", "continue": "running again", "slower": "gives way to others now, at the processor and at the disk", "normal": "has normal priority again",
+        "restart": "was started again", "limit25": "gets a quarter of one processor at most now", "limit50": "gets half of one processor at most now", "limit100": "gets one processor at most now", "unlimit": "may use all it wants again"}
 
 
 def small(path):
@@ -186,7 +191,7 @@ class Table:
         if card:
             card["yours"] = self.drawn  # what is known of the programs that you may look into: at least this much
         return {"begun": begun, "hertz": HERTZ, "cpu": round(max(0, cpu)), "cores": os.cpu_count(), "load": round(os.getloadavg()[0], 1), "used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"],
-                "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": card}
+                "swap": memory["SwapTotal"] - memory["SwapFree"], "gpu": card, "waits": pressure(self.proc)}
 
 
 def news(old, rows):
@@ -235,12 +240,63 @@ def begun_at(pid):
         return None
 
 
+def parts_of(pids):
+    """The other processes of these programs, held so that their numbers cannot come to mean something else. Only those that run the
+    same file, and the same script: what a program has opened, such as a browser from a file manager, is not a part of it."""
+    rows, out = Table().read(), []
+
+    def runs(pid):
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+    for r in rows.values():
+        first = rows.get(r["group"])
+        if r["group"] in pids and r["pid"] not in pids and r["mine"] and runs(r["pid"]) and runs(r["pid"]) == runs(r["group"]) and (r["name"] == first["name"] or "(" not in first["name"]):
+            try:
+                handle = os.pidfd_open(r["pid"])
+            except OSError:
+                continue
+            if begun_at(r["pid"]) == r["start"]:
+                out.append(handle)
+            else:
+                os.close(handle)
+    return out
+
+
+def gone(handles, seconds):
+    """Wait for them, and say which are still there. A handle can be read when its process has ended."""
+    until, left = time.monotonic() + seconds, list(handles)
+    while left and time.monotonic() < until:
+        for handle in select.select(left, [], [], max(0, until - time.monotonic()))[0]:
+            left.remove(handle)
+            os.close(handle)
+    return left
+
+
+def others_too(parts):
+    """The first process of a program ends the others itself. When it has ended and some go on all the same, they are asked as well:
+    otherwise ending would leave the load there, and starting again would double it."""
+    left = gone(parts, 3)
+    for handle in left:
+        with contextlib.suppress(OSError):
+            signal.pidfd_send_signal(handle, signal.SIGTERM)
+            signal.pidfd_send_signal(handle, signal.SIGCONT)
+    still = gone(left, 3)
+    for handle in still:
+        os.close(handle)
+    return (f". {len(left)} of its processes had to be asked as well" if left else "") + (f", and {len(still)} of them are still there. If they stay: Force" if still else "")
+
+
 def act(action, targets):
     """Do it with each of them, and say what came of it. Raises SystemExit when nothing was done."""
     if action not in DONE or not targets:
         raise SystemExit("unknown action")
     pairs = [(int(p), int(s) if s else None) for p, _, s in (t.partition(":") for t in targets)]
+    if action == "restart" or "limit" in action:
+        return restart(pairs) if action == "restart" else limit(pairs, int(action[5:]) if action[5:].isdigit() else 0)
     held, bad = [], []
+    parts = parts_of({p for p, _ in pairs}) if action == "end" else []
     for pid, start in pairs:
         if pid < 2:
             raise SystemExit("process 1 runs the whole computer")
@@ -261,6 +317,8 @@ def act(action, targets):
                     signal.pidfd_send_signal(handle, signal.SIGCONT)  # a paused one would never hear it
             else:
                 for thread in os.listdir(f"/proc/{pid}/task"):
+                    disk_turn(int(thread), action == "slower")
+                for thread in os.listdir(f"/proc/{pid}/task"):
                     os.setpriority(os.PRIO_PROCESS, int(thread), 10 if action == "slower" else 0)
             held.append((pid, name, handle))
         except PermissionError:
@@ -275,14 +333,139 @@ def act(action, targets):
     names = ", ".join(dict.fromkeys(n for _, n, _ in held))[:80]
     if action not in ("end", "force"):
         return f"{names}: {DONE[action]}"
-    until, left = time.monotonic() + 4, {h: (p, n) for p, n, h in held}
-    while left and time.monotonic() < until:
-        for handle in select.select(list(left), [], [], max(0, until - time.monotonic()))[0]:  # readable: it has ended
-            del left[handle]
-            os.close(handle)
+    left = gone([h for *_, h in held], 4)
     if left:
-        return f"{', '.join(dict.fromkeys(n for _, n in left.values()))[:80]}: still there. It may ask you to save something, or needs more time. If not: Force"
-    return f"{names}: {DONE[action]}"
+        return f"{', '.join(dict.fromkeys(n for _, n, h in held if h in left))[:80]}: still there. It may ask you to save something, or needs more time. If not: Force"
+    return f"{names}: {DONE[action]}{others_too(parts)}"
+
+
+def disk_turn(thread, last):
+    """Its turn at the disk: only when nobody else wants it, or as usual. Not every disk is set up to listen to that; hard disks and
+    slower SSDs on Fedora are. Ref: https://man7.org/linux/man-pages/man2/ioprio_set.2.html"""
+    number = {"x86_64": 251, "aarch64": 30}.get(os.uname().machine)
+    if number:
+        ctypes.CDLL(None, use_errno=True).syscall(number, 1, thread, 3 << 13 if last else 0)
+
+
+def bus(*words):
+    """One question to the systemd that runs as you."""
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
+    try:
+        done = subprocess.run(words, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+    return done.returncode, done.stdout.decode("utf-8", "replace").strip()
+
+
+def place_of(pid):
+    try:
+        return next((line.split("::", 1)[1] for line in small(f"/proc/{pid}/cgroup").decode().splitlines() if line.startswith("0::")), "")
+    except OSError:
+        return ""
+
+
+def yours(pairs, action):
+    """Those that still run, all of them yours and none that your session needs."""
+    table = Table()
+    rows, out = table.read(), []
+    for pid, start in pairs:
+        row = rows.get(pid)
+        if row and (start is None or row["start"] == start):
+            if not row["mine"]:
+                raise SystemExit(f"{row['name']} belongs to {row['user']}, not to you")
+            if row["needed"]:
+                raise SystemExit(f"{row['name']} keeps your session or the connection to it running, so it is not {action}")
+            out.append(row)
+    if not out:
+        raise SystemExit("it has ended already")
+    return out
+
+
+def limit(pairs, percent, folder="/sys/fs/cgroup"):
+    """No more than so much of one processor, or no limit any more. Unlike a lower priority it can be taken back without an
+    administrator, and it also holds for what the program starts later. The systemd that runs as you puts the running processes
+    into a scope of their own. Whether the kernel obeys is read back, not assumed.
+    Ref: https://systemd.io/CONTROL_GROUP_INTERFACE (PIDs of a scope) and
+    https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html (CPUQuota)"""
+    rows = yours(pairs, "limited")
+    name, place = rows[0]["name"], place_of(rows[0]["pid"])
+    unit = place.rsplit("/", 1)[-1]
+    if not unit.startswith("xlab-limit-"):
+        if not percent:
+            return f"{name}: has no limit that was given here"
+        unit = f"xlab-limit-{rows[0]['pid']}-{rows[0]['start']}.scope"
+        pids = [str(r["pid"]) for r in rows]
+        code, said = bus("busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail", "3",
+                         "Description", "s", f"{name}, limited by the control desk", "PIDs", "au", str(len(pids)), *pids, "CPUQuotaPerSecUSec", "t", str(percent * 10000), "0")
+    else:
+        code, said = bus("systemctl", "--user", "set-property", "--runtime", unit, f"CPUQuota={percent}%" if percent else "CPUQuota=")
+    if code:
+        raise SystemExit(f"{name}: no limit is possible here. systemd says: {said[-300:]}")
+    now = ""
+    for _ in range(20):  # systemd does it a moment later
+        time.sleep(0.1)
+        place = place_of(rows[0]["pid"])
+        try:
+            now = small(f"{folder}{place}/cpu.max").decode().split()[0]
+        except (OSError, IndexError):
+            now = ""
+        if place.endswith(unit) and (now != "max" and now if percent else now in ("", "max")):
+            return f"{name}: {DONE[f'limit{percent}' if percent else 'unlimit']}"
+    raise SystemExit(f"{name}: systemd took the order, but the kernel does not limit it (cpu.max says {now or 'nothing'}). Pause it, or let others go first")
+
+
+def restart(pairs):
+    """End a program the way it is meant to end, and start it again with the same words, folder and settings."""
+    rows = yours(pairs, "started again")
+    top = rows[0]
+    pid, name = top["pid"], top["name"]
+    unit = place_of(pid).rsplit("/", 1)[-1]
+    if unit.endswith(".service") and not unit.startswith("user@"):
+        code, said = bus("systemctl", "--user", "restart", unit) if "/user@" in place_of(pid) else (1, f"it is a service of the system. An administrator can, in a terminal: sudo systemctl restart {unit}")
+        if code:
+            raise SystemExit(f"{name}: {said[-300:]}")
+        return f"{name}: the service {unit} was started again"
+    if stat_of(pid)[0][4] != "0":
+        raise SystemExit(f"{name} runs in a terminal, and would come back without one. End it, and start it again in that terminal")
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            words = [os.fsdecode(w) for w in f.read().rstrip(b"\0").split(b"\0")]
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = {os.fsdecode(k): os.fsdecode(v) for k, _, v in (e.partition(b"=") for e in f.read().split(b"\0")) if k}
+        folder, exe = os.readlink(f"/proc/{pid}/cwd"), os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+    except OSError as exc:
+        raise SystemExit(f"{name}: how it was started cannot be read: {exc.strerror}") from None
+    if len(words) == 1 and " " in words[0]:  # it wrote its own title there
+        words = [exe]
+    program = shutil.which(words[0], path=env.get("PATH")) or (exe if os.access(exe, os.X_OK) else "")
+    if not program:
+        raise SystemExit(f"{name}: its program {exe} is not there any more, so it was not ended")
+    handle, parts = os.pidfd_open(pid), parts_of({pid})
+    signal.pidfd_send_signal(handle, signal.SIGTERM)
+    signal.pidfd_send_signal(handle, signal.SIGCONT)
+    if not select.select([handle], [], [], 12)[0]:
+        raise SystemExit(f"{name}: still there after 12 s. It may ask you to save something. Answer it, then start it again")
+    asked = others_too(parts)
+    new = subprocess.Popen(words, executable=program, env=env, cwd=folder if os.path.isdir(folder) else os.path.expanduser("~"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        code = new.wait(3)
+    except subprocess.TimeoutExpired:
+        code = 0
+    if code:
+        raise SystemExit(f"{name}: it ended, but starting it again failed with code {code}: {' '.join(words)[:200]}")
+    return f"{name}: {DONE['restart']}{asked}"
+
+
+def pressure(proc="/proc"):
+    """In how much of the last 10 s something waited for a processor, the disk, memory."""
+    out = {}
+    for kind in ("cpu", "io", "memory"):
+        try:
+            found = re.search(rb"^some avg10=([\d.]+)", small(f"{proc}/pressure/{kind}"), re.M)
+            out[kind] = round(float(found[1])) if found else 0
+        except OSError:
+            pass
+    return out
 
 
 def show(count=25):

@@ -3,6 +3,8 @@
 
   python3 scripts/test_control.py FOLDER      FOLDER must be empty; everything is written there
 """
+import collections
+import io
 import json
 import os
 import pathlib
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,12 +36,51 @@ def port_tests(work):
     same("and stays there while Docker says nothing", file.read_text(), "8123\n")
 
 
+def stall_tests():
+    """A node that is held up: looked at once while it lasts, written down with its cause, and its end as well."""
+    import control
+    import nodes
+    far, said, asked, real = control.Far.__new__(control.Far), [], [], nodes.answer
+    far.stall, far.asking, far.list, far.news = {}, set(), [], types.SimpleNamespace(tell=lambda: None)
+    far.tell = lambda name, at, source, *more: said.append((name, source, more[2]))
+    who = {"name": "opencode", "n": 117.0}
+    nodes.answer = lambda *words: asked.append(words[1:]) or json.dumps({"took": 6.0, "waits": {"cpu": 90}, "found": [{"what": "cpu", "share": 90, "who": [who], "hurt": []}], "screen": {}, "limited": [], "paused": []})
+    try:
+        for cpu in (10, 39, 60, 55, 30, 25, 15, 10):
+            far.pressed("attic", {"cpu": cpu, "io": 3, "memory": 0})
+            for _ in range(100):
+                if not far.asking:
+                    break
+                time.sleep(0.02)
+            if cpu == 55:
+                same("the page hears it", {k: far.stall["attic"][k] for k in ("what", "text", "who")}, {"what": "cpu", "text": "in the last minute programs waited for a processor 55 % of the time", "who": "opencode uses most"})
+    finally:
+        nodes.answer = real
+    same("one look for each time", (asked, far.stall), ([("attic", "stalls", "why")], {}))
+    same("its cause and its end are in the history", [(n, s, w in t) for (n, s, t), w in zip(said, ("Used most, in % of one processor: opencode 117", "nothing is held up any more"))] + [len(said)], [("attic", "stall", True)] * 2 + [2])
+
+
+def opened_tests():
+    """How long the picture took to open comes with a picture. A line of its own stopped pages from before that version."""
+    import control
+    look = control.Look.__new__(control.Look)
+    heads = [{"n": 1, "rects": [[0, 0, 1, 1, 3, "png"]]}, {"n": 2, "rects": []}, {"n": 3, "rects": [[0, 0, 1, 1, 2, "png"]]}]
+    look.op, look.count, look.how, look.news, look.since = "view", collections.Counter(), [], {}, time.monotonic()
+    look.steps, look.why = {"signing in": 0.2}, lambda: "end"
+    look.proc = types.SimpleNamespace(stdout=io.BytesIO(b"".join(json.dumps(h).encode() + b"\n" + b"abc"[:sum(r[4] for r in h["rects"])] for h in heads)))
+    lines = [json.loads(p.partition(b"\n")[0]) for p in look.pieces()]
+    same("every line has parts of a picture, except the last", ["rects" in line for line in lines], [True, True, True, False])
+    same("how long it took comes with the second one", [list(line.get("opened", {})) for line in lines], [[], ["signing in", "the first picture"], [], []])
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
     entries = entries_of(work)
     entries.mkdir(parents=True)
     port_tests(work)
     browser_tests()
+    stall_tests()
+    opened_tests()
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     # Nothing of yours: with XDG_CONFIG_HOME left in here, this test signed in to your real nodes, and wrote among your settings.
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY" and not k.startswith("XDG_")}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),

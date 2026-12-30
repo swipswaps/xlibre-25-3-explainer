@@ -39,8 +39,10 @@ function copyOld(text) {
 }
 
 // What the node says once in a second about its picture, in words.
+const SHORT = { cpu: 'a processor', io: 'the disk', memory: 'memory' };
 const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
-export const inWords = (how, node) => (how ? ` ${how.film ? `Film with ${(how.fine / 1000).toFixed(1)} Mbit/s` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''} Held back by: ${LIMIT[how.limit] || 'nothing'}.` : '');
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
+const seconds = (steps) => `Opened in ${Object.values(steps).reduce((a, b) => a + b, 0).toFixed(1)} s: ${Object.entries(steps).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', ')}.`;
 
 export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
   const [state, setState] = useState('');
@@ -48,6 +50,8 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
   const [round, setRound] = useState(0);
   const [rate, setRate] = useState('');
   const [ready, setReady] = useState(false); // the first picture is there
+  const [asleep, setAsleep] = useState(false); // its monitor is in standby
+  const [opened, setOpened] = useState(''); // how long that took, step by step
   const drawn = useRef(0);
   // The node must not take the work of this browser for a slow way: when the last bytes came, how long this browser worked since it
   // told the node about that, and whether it had waited for them. If not, they may have been here for a while.
@@ -72,6 +76,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     let how;
     queue.current = [];
     setState(`Connecting to ${node}…`);
+    setOpened(''); setAsleep(false);
     setReady(false);
     const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
     const show = async (one) => {
@@ -83,10 +88,12 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       if (film) ask(link, '/do', { do: 'input', by: by.current, film: true, events: [] }).catch(() => {});
       for (;;) {
         const free = performance.now();
-        const { n, w, h, rects, end, ms, clip, why: not, how: said } = await stream.line();
+        const { n, w, h, rects, end, ms, clip, why: not, how: said, opened: steps } = await stream.line();
         if (end) throw new Error(end);
         if (clip !== undefined) { arrived(clip, not); continue; }
+        if (steps) setOpened(seconds(steps));
         how = said || how;
+        if (said) setAsleep(said.monitor === 'standby');
         const pictures = [];
         let since;
         let all = performance.now(); // when all of it had come
@@ -103,7 +110,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
         if (!to || one.aborted) return;
         if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
         const draw = to.getContext('2d', { alpha: false });
-        rects.forEach(([x, y, wide, high, , kind], i) => { if (kind === 'vp8') draw.drawImage(done[i], x, y, wide, high, x, y, wide, high); else draw.drawImage(done[i], x, y); });
+        rects.forEach(([x, y, wide, high, , kind], i) => { if (kind === 'vp8') { const s = done[i].displayWidth / w; draw.drawImage(done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); } else draw.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
         new Set(done).forEach((picture) => picture.close());
         if (n === 1) { setState(''); setReady(true); }
         if (rects.length) { count += 1; there += ms || 0; here += performance.now() - since; }
@@ -143,6 +150,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     setCopied({ text, here });
   };
   const arrived = (text, why) => { if (why) setCopied({ why }); else bring(text); };
+  const wake = () => ask(link, '/do', { do: 'input', by: by.current, wake: true, events: [] }).catch((e) => setState(e.message));
   const use = (on) => { if (!on) send('up'); setUsing(on); ask(link, '/do', { do: 'input', by: by.current, clip: on, events: [] }).catch(() => {}); };
 
   const flush = async () => {
@@ -253,7 +261,8 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     {/* One line for all messages. It is there without one too, so that the picture below it stays where it is. */}
     <div className={`note${full && !bar && !ask4 ? ' away' : ''}`}>
       {state ? <p role="status" className="warn">{state} {!state.startsWith('Connecting') && <button type="button" className="small" onClick={() => setRound(round + 1)}>Try again</button>}</p>
-        : copied ? <p role="status" className="dim" data-testid="desk-copied">{copied.why ? `${node}: ${copied.why}.` : copied.here ? `Copied from ${node}: ${copied.text.length.toLocaleString()} characters. Paste them here with Ctrl+V.`
+        : asleep ? <p role="status" className="warn" data-testid="desk-asleep">Its monitor is in standby. Until it is on, programs there draw about once a second. <button type="button" className="small primary" onClick={wake}>Switch it on</button></p>
+          : copied ? <p role="status" className="dim" data-testid="desk-copied">{copied.why ? `${node}: ${copied.why}.` : copied.here ? `Copied from ${node}: ${copied.text.length.toLocaleString()} characters. Paste them here with Ctrl+V.`
           : <>Your browser did not let the page copy {copied.text.length.toLocaleString()} characters from {node} by itself. <button type="button" className="small primary" onClick={() => bring(copied.text)}>Copy them here</button></>}</p>
           : using && <p className="dim">Copy and paste work between both: Ctrl+C there, Ctrl+V here, and the other way round. Text only.</p>}</div>
     {/* contentEditable: Firefox gives the paste event for Shift+Insert only to something that text could go into */}
@@ -262,7 +271,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       onPointerDown={(e) => { if (!using) return; e.preventDefault(); canvas.current.focus({ preventScroll: true }); canvas.current.setPointerCapture(e.pointerId); move(e); send('button', e.button + 1, 1); }}
       onPointerUp={(e) => { if (using) { move(e); send('button', e.button + 1, 0); } }}
       onContextMenu={(e) => { if (using) e.preventDefault(); }} onKeyDown={(e) => key(e, true)} onKeyUp={(e) => key(e, false)} onBlur={() => { if (using) send('up'); }} />
-    <p className={`rate dim${full && !bar ? ' away' : ''}`} data-testid="desk-rate">{rate}</p>
+    <p className={`rate dim${full && !bar ? ' away' : ''}`} data-testid="desk-rate">{rate && `${rate}. `}{opened}</p>
     {why?.out && !full && <details open className="why" data-testid="desk-why"><summary>{why.state === 'running' ? 'Measuring' : 'What was measured'}</summary><pre className="wrap">{why.out}</pre></details>}
   </div>;
 }

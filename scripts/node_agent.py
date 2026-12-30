@@ -40,6 +40,7 @@ import units
 import network
 import radios
 import relay
+import stalls
 import tasks
 import windows
 
@@ -87,7 +88,7 @@ def health():
         up = int(float(f.read().split()[0]))
     disk = shutil.disk_usage(os.path.expanduser("~"))
     return {"load": round(os.getloadavg()[0], 1), "cores": os.cpu_count(), "memory": round(100 * (1 - memory["MemAvailable"] / memory["MemTotal"])),
-            "disk": round(100 * disk.used / disk.total), "up": up}
+            "disk": round(100 * disk.used / disk.total), "up": up, "waits": stalls.pressed()}
 
 
 def watch():
@@ -288,6 +289,16 @@ def main(op, rest):
         tasks.main(rest)
     elif op == "audit" and rest:
         audit.main(rest)
+    elif op == "starts" and rest:
+        print(json.dumps([f"{p}:{tasks.begun_at(int(p))}" for p in rest]))
+    elif op == "wake" and not rest:
+        env = desktop()
+        if not env:
+            raise SystemExit("nobody is logged in at that node's screen as you")
+        os.environ.update(env)
+        print("its monitor is on now" if screens.Screen().power.wake() else "its monitor was not in standby")
+    elif op == "stalls" and rest:
+        stalls.main(rest)
     elif op == "unit" and len(rest) == 3:
         print(json.dumps(units.main(*rest)))
     elif op == "messages" and len(rest) == 1:
@@ -316,4 +327,9 @@ def main(op, rest):
         print("done")
     else:
         raise SystemExit("unknown operation")
+
+
+if __name__ == "__main__":  # on this computer itself
+    sys.modules["node_agent"] = sys.modules["__main__"]
+    main(sys.argv[1], sys.argv[2:])
 # END node_agent.py

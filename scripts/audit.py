@@ -73,6 +73,41 @@ def radio(card):
     return {k: v for k, v in out.items() if v is not None}
 
 
+def old_speeds(link, station, able, said):
+    """Why a card talks to its access point at 54 Mbit/s or less, the speeds of 802.11a and g. Empty when it uses newer ones.
+    The kernel allows only those without WMM, and with WEP or TKIP encryption; the latter it writes into its messages.
+    Ref: https://github.com/torvalds/linux/blob/v6.18/net/mac80211/mlme.c (ieee80211_determine_our_sta_mode)"""
+    rates = re.findall(r"^\s*[tr]x bitrate:\s*(.+)$", link, re.M)
+    if not rates or any(re.search(r"MCS|HE-|EHT", r) for r in rates):
+        return ""
+    best = next((words for mark, words in (("EHT Iftypes", "Wi-Fi 7"), ("HE Iftypes", "Wi-Fi 6"), ("VHT Capabilities", "Wi-Fi 5"), ("HT20", "Wi-Fi 4")) if mark in able), "")
+    if able and not best:
+        return "The card itself is from before Wi-Fi 4 and cannot do more, so only another card or a cable helps"
+    if "limiting to legacy" in said or "WEP/TKIP" in said:
+        return "The kernel says why: the network is encrypted with WEP or TKIP, and then only the old speeds are allowed. In the router, choose WPA2 with AES (CCMP), or WPA3"
+    if re.search(r"WMM/WME:\s*no", station):
+        return "The access point works without WMM, and then only the old speeds are allowed. In the router, switch WMM on"
+    return f"The card could do {best}, but both only use the speeds of 802.11g. Probably the router is set to those: look there for the Wi-Fi mode" if best else ""
+
+
+def why_old(card):
+    phy = text_of(f"/sys/class/net/{card}/phy80211/name").strip()
+    link = run("iw", "dev", card, "link")
+    return old_speeds(link, run("iw", "dev", card, "station", "dump"), run("iw", "phy", phy, "info") if phy else "", run("journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat", "-g", f"{card}: .*(limiting to legacy|WEP/TKIP)"))
+
+
+def common(rows):
+    """What all slow ways share. ROWS: node: its measured ways. One card here through which everything goes limits every node alike,
+    and then nothing that is done on a node helps."""
+    ways = [w for each in rows.values() for w in each if "mbit" in w]
+    if len([r for r in rows.values() if any("mbit" in w for w in r)]) < 2 or max(w["mbit"] for w in ways) >= 12:
+        return ""
+    cards = {w.get("door") for w in ways}
+    if len(cards) != 1 or not all(0 < min(w.get("here", {}).get(w["door"], {}).get(k, 999) for k in ("from", "to")) <= 54 for w in ways):
+        return ""
+    return f"All {len(ways)} ways to {len(rows)} nodes carry only {min(w['mbit'] for w in ways)} to {max(w['mbit'] for w in ways)} Mbit/s, and all of them go through the Wi-Fi card {cards.pop()} of this computer. So begin there: a cable or another card here helps with every node at once"
+
+
 def radios_now():
     """All Wi-Fi cards that are connected. While a way is full, the speeds that they agreed on mean something; a card with nothing to
     do often stays at a low one."""
@@ -174,6 +209,10 @@ def look(seconds):
     first = counters()
     time.sleep(seconds)
     second, rows = counters(), table.read()
+    now = between(first, second)
+    for card, row in now["cards"].items():
+        if "to" in row.get("wifi", {}) and (old := why_old(card)):
+            row["wifi"]["old"] = old
     whole, sums, desk, lines = table.all(), {}, 0.0, talkers(20)
     for row in rows.values():
         top = rows.get(row["group"]) or row
@@ -184,7 +223,7 @@ def look(seconds):
         old[0], old[1] = old[0] + row["cpu"], old[1] + row["mem"]
     clocks = [(number(f"/sys/devices/system/cpu/cpu{n}/cpufreq/scaling_cur_freq"), number(f"/sys/devices/system/cpu/cpu{n}/cpufreq/cpuinfo_max_freq")) for n in range(os.cpu_count() or 1)]
     most = max((c[1] for c in clocks), default=0)
-    return {**between(first, second), "cores": whole["cores"], "load": whole["load"], "memory": round(100 * whole["used"] / max(1, whole["total"])), "swapped": whole["swap"], "desk": round(desk, 1), "lines": lines,
+    return {**now, "cores": whole["cores"], "load": whole["load"], "memory": round(100 * whole["used"] / max(1, whole["total"])), "swapped": whole["swap"], "desk": round(desk, 1), "lines": lines,
             "programs": [[k, round(v[0]), v[1]] for k, v in sorted(sums.items(), key=lambda i: -i[1][0]) if v[0] >= 3][:5], "largest": [[k, v[1]] for k, v in sorted(sums.items(), key=lambda i: -i[1][1])][:3],
             **({"clock": [round(max(c[0] for c in clocks) / 1e6, 1), round(most / 1e6, 1)]} if most else {})}
 
@@ -254,7 +293,7 @@ def short(name, r):
     if waits.get("memory", 0) >= 10 or r["swap"] >= 1:
         out.append((50 + waits.get("memory", 0), f"{name} is short of memory: programs waited for it in {waits.get('memory', '?')} % of the time, and {r['swap']} MB/s went to or came from the disk. Largest: {list_of(r['largest'], ' MB')}"))
     if waits.get("io", 0) >= 30:
-        out.append((waits["io"], f"{name} waits for its disk in {waits['io']} % of the time. That slows down programs that start or save, not a picture that runs already"))
+        out.append((waits["io"], f"{name} waits for its disk in {waits['io']} % of the time. That slows down everything that starts or saves, the view of its desktop as well. Who does it: scripts/xlab.sh node why {'here' if name == 'this computer' else name}"))
     if any(n >= 20 for _, n in r.get("lines") or []):
         out.append((25 + waits.get("io", 0), f"the journal of {name} is flooded: " + ", ".join(f"{who} writes {n} lines a second" for who, n in r["lines"] if n >= 20) + ". Each one goes to the disk"))
     if r.get("hot"):
@@ -303,16 +342,17 @@ def reasons(name, here, there, ways, found=None, before=None):
     if used and used.get("relay"):
         out.append((88, f"{name} is reached through {used['relay']} now, because its direct ways failed. Every picture travels twice. When its usual address answers {BACK} times in a row, that is used again"))
     # 54 Mbit/s is the most that 802.11a and g can agree on, and about half of it arrives (general knowledge -- not retrieved).
-    for who, cards, way in (("this computer", used.get("here", {}), "from"), (name, used.get("tcp", {}).get("cards", {}), "to")) if used else ():
+    for who, cards, way, row in (("this computer", used.get("here", {}), "from", here), (name, used.get("tcp", {}).get("cards", {}), "to", there)) if used else ():
         for card, w in cards.items():
             if 0 < w.get(way, 999) <= 54:
-                out.append((78, f"even while the way is full, the Wi-Fi card {card} of {who} only agreed on {w[way]:.0f} Mbit/s with its access point" + (f" ({w['signal']:.0f} dBm)" if "signal" in w else "") + ", and about half of that can arrive at most. A cable, a newer card, or a place nearer to the access point helps"))
+                out.append((78, f"even while the way is full, the Wi-Fi card {card} of {who} only agreed on {w[way]:.0f} Mbit/s with its access point" + (f" ({w['signal']:.0f} dBm)" if "signal" in w else "") + ", and about half of that can arrive at most. "
+                            + (row["cards"].get(card, {}).get("wifi", {}).get("old") or "A cable, a newer card, or a place nearer to the access point helps")))
     if used and "mbit" in used:
         other = max((w for w in ways if "mbit" in w and not w["used"]), key=lambda w: w["mbit"], default=None)
         if other and other["mbit"] >= used["mbit"] * MUCH:
             out.append((85, f"the way that is used to {name} ({used['kind']}) carries {used['mbit']} Mbit/s, another one ({other['kind']}) {other['mbit']}. " + ("From the next time you open it, the live picture takes that one" if other.get("next") else "The live picture does not take that one, because it dropped out again and again lately")))
         elif used["mbit"] < 12:
-            out.append((80, f"the way to {name} carries only {used['mbit']} Mbit/s. A film of its desktop wants 4 to 8 of them, and there is no better way now"))
+            out.append((80, f"the way to {name} carries only {used['mbit']} Mbit/s. A film of a whole desktop wants 4 to 8 of them, and there is no better way now. So what moves comes with half the width and height"))
         empty, full, tcp = used.get("empty", {}), used.get("full", {}), used.get("tcp", {})
         if empty and empty["lost"] >= 5:
             out.append((70, f"{empty['lost']} of 100 small packets to {name} got lost on an empty way"))

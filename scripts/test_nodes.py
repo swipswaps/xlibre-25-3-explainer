@@ -100,6 +100,16 @@ def audit_tests():
             ("a card that does nothing may be at a low speed", {**good, "cards": {"wlan0": {"mbit": 0, "wifi": {**wifi, "to": 12.0, "signal": -75.0}}}}, [{**fine, "here": {"wlan1": {"from": 400.0, "to": 12.0}}}], "only weakly"), ("through another node", good, [{**fine, "relay": "gate"}], "through gate now")):
         said = audit.reasons("attic", here, row, ways)
         same(name, (len(said), word in said[0] if said else said), (1, True))
+    slow = {"wlan1": {"from": 54.0, "to": 48.0}}
+    old = {**good, "cards": {"wlan1": {"mbit": 1, "wifi": {"old": "In the router, switch WMM on"}}}}
+    same("why its speed is an old one", "switch WMM on" in audit.reasons("attic", old, good, [{**fine, "here": slow}])[0], True)
+    link, able = "\tsignal: -51 dBm\n\trx bitrate: 54.0 MBit/s\n\ttx bitrate: 48.0 MBit/s\n", "\t\tHT20/HT40\n\tVHT Capabilities (0x1):\n"
+    same("the reason for old speeds", [w in audit.old_speeds(*words) for *words, w in ((link, "WMM/WME:\tyes", able, "", "could do Wi-Fi 5"), (link, "WMM/WME:\tno", able, "", "without WMM"), (link, "", able, "wlan1: WEP/TKIP use, limiting to legacy", "WEP or TKIP"), (link, "", "Band 1:\n", "", "before Wi-Fi 4"))]
+         + [audit.old_speeds(link.replace("54.0 MBit/s", "144.4 MBit/s MCS 15"), "", able, ""), audit.old_speeds("", "", "", "")], [True] * 4 + ["", ""])
+    way = lambda mbit, cards=slow: {**fine, "mbit": mbit, "here": {**cards, "wlan9": {"from": 866.0}}, "door": next(iter(cards))}  # noqa: E731
+    said = audit.common({"attic": [way(2.8), way(3.7)], "shed": [way(1.8), {"kind": "x", "used": False}]})
+    same("what all slow ways share", ("All 3 ways to 2 nodes carry only 1.8 to 3.7" in said, "wlan1" in said), (True, True))
+    same("no such thing", [audit.common(r) for r in ({}, {"attic": [way(2.8)]}, {"attic": [way(2.8)], "shed": [way(40.0)]}, {"attic": [way(2.8)], "shed": [way(2.0, {"wlan2": {"from": 54.0}})]}, {"attic": [way(2.8)], "shed": [way(2.0, {"wlan1": {"from": 300.0}})]})], [""] * 5)
     same("an hour ago", [w in " ".join(audit.reasons("attic", here, good, [fine], None, {"lost": 1, "worst": [0, 30], "through": {"gate": 40}})) for w in ("through gate for 40 min", "30 % in the hour")], [True, True])
     same("through the air twice", "twice" in audit.reasons("attic", good, good, [fine])[0], True)
     same("what ping says", (audit.pinged("64 bytes from x: icmp_seq=1 ttl=64 time=3.10 ms\n64 bytes from x: icmp_seq=2 ttl=64 time=9.00 ms\n64 bytes from x: icmp_seq=3 ttl=64 time=4.00 ms\n4 packets transmitted, 3 received, 25% packet loss, time 3003ms\n"), audit.pinged("")), ({"lost": 25, "ms": 4.0, "most": 9.0}, {}))
@@ -393,6 +403,131 @@ def task_tests(nodes, far, every):
         same("slower", os.getpriority(os.PRIO_PROCESS, child.pid), 10)
         same("a paused one can be ended", (try_act("end", f"{child.pid}:{start}"), child.wait(5)), ("sleep: ended", -15))
         same("by force", (try_act("force", f"{other.pid}:{tasks.begun_at(other.pid)}"), other.wait(5)), ("sleep: ended by force", -9))
+
+
+def stall_tests(nodes, work):
+    """What holds a node up: who is named, what counts as a proof, and that nobody stays paused."""
+    import screen
+    import stalls
+    import tasks
+
+    def row(pid, name, cpu=0.0, mem=5, group=None, **more):
+        return {"pid": pid, "start": 1, "name": name, "user": "me", "mine": True, "needed": False, "group": group or pid, "cpu": cpu, "mem": mem, "state": "S", **more}
+    rows = {5: row(5, "opencode", 90.0), 6: row(6, "node", 30.0, group=5), 7: row(7, "Xorg", 9.0, needed=True), 8: row(8, "backup", 1.0, user="root", mine=False), 9: row(9, "firefox", 20.0, 900), 10: row(10, "this task manager", 50.0)}
+    zero, none = {"late": 0, "faults": 0, "read": 0, "wrote": 0}, {"late": 0, "faults": 0, "read": None, "wrote": None}
+    first = {(p, 1): none if p == 8 else zero for p in rows}
+    second = {**first, (9, 1): {"late": 3e9, "faults": 400, "read": 12e6, "wrote": 6e6}}
+    drives = stalls.disks_between({"sda": (0, 0, 0, 0)}, {"sda": (660, 11880, 54120, 5940)}, 6, {"sda": 3}, str(work / "none"))
+    found = stalls.judge(6, {"cpu": 89, "io": 66, "memory": 3}, rows, first, second, {8: ["folio_wait_bit", "jbd2_log_wait_commit", "folio_wait_bit"], 9: [""]}, 4, [("/system.slice/backup.service", 0.9, 0.0)], {8: ("system", "backup.service")}, drives, [("btrfs-transaction", 3)])
+    cpu, disk = found
+    same("who uses the processor, and all that belongs to a program together", [(w["name"], w["n"], w["items"]) for w in cpu["who"]][:2], [("opencode", 120.0, ["5:1", "6:1"]), ("firefox", 20.0, ["9:1"])])
+    same("who waited for a processor", [(w["name"], w["n"]) for w in cpu["hurt"]], [("firefox", 50.0)])
+    same("who used the disk, and who stood still for it", ([(w["name"], w["n"]) for w in disk["who"]], [(w["name"], w["n"], w["calls"], w["mine"]) for w in disk["hurt"]]), ([("firefox", 3.0)], [("backup", 75.0, "a piece of a file from the disk", False), ("firefox", 25.0, "", True)]))
+    words = stalls.in_words(disk)
+    same("in words", [w in words for w in ("backup.service 0.9 read", "sda was busy 99 % of the time with 110 requests a second of 9 kB, 1 MB/s; each took 82 ms", "3 requests failed", "btrfs-transaction 75 %")], [True] * 4)
+    same("what the kernel says about a disk", stalls.failed("I/O error, dev sda, sector 5 op 0x0:(READ)\ncritical medium error, dev sda, sector 5\nI/O error, dev sdb, sector 1\n"), {"sda": 2, "sdb": 1})
+    same("nothing wrong", stalls.told({"took": 6.0, "waits": {"cpu": 2}, "found": [], "screen": {}, "limited": [], "paused": []}, "attic"), ["attic, 6.0 s. Something waited for: a processor 2 %", "Nothing held it up in these seconds."])
+    same("standby and a lock", [w in " ".join(stalls.told({"took": 6.0, "waits": {}, "found": [], "screen": {"standby": True, "front": "tty1"}, "limited": [], "paused": []}, "attic")) for w in ("standby", "tty1")], [True, True])
+    for name, before, without, after, proven, word in (("a cause", 90, 20, 88, True, "Proven"), ("it stayed away", 90, 20, 22, False, "changed by itself"), ("not it", 90, 86, 91, False, "look at the next one"), ("nothing to prove", 3, 2, 4, False, "nothing to prove"), ("a little less is no proof", 90, 78, 91, False, "Not proven")):
+        said = stalls.verdict("x", {"cpu": before}, {"cpu": without}, {"cpu": after})
+        same(name, (said["proven"], word in said["text"]), (proven, True))
+    both = stalls.verdict("x", {"cpu": 80, "io": 40}, {"cpu": 79, "io": 2}, {"cpu": 82, "io": 38})
+    same("a cause of one of two", (both["kinds"], "a processor" in both["text"], "the disk" in both["text"]), (["io"], False, True))
+    same("its paused programs, each once", stalls.paused({5: row(5, "a", state="T"), 6: row(6, "a", state="T"), 7: row(7, "b"), 8: row(8, "c", state="T", mine=False)}), [{"name": "a", "pid": 5, "start": 1, "items": ["5:1", "6:1"]}])
+    state = lambda pid: tasks.stat_of(pid)[0][0]  # noqa: E731
+    with subprocess.Popen(["sleep", "50"]) as child:
+        me, saw = f"{child.pid}:{tasks.begun_at(child.pid)}", []
+        code = ("import stalls, sys, tasks, json\nshares, saw = [90, 10, 90], []\ndef measure():\n    import time; time.sleep(0.1); saw.append(tasks.stat_of(int(sys.argv[1].split(':')[0]))[0][0]); return {'cpu': shares[len(saw) - 1]}\n"
+                "r = stalls.prove(sys.argv[1:], measure=measure); print(json.dumps([r['proven'], saw]))")
+        done = subprocess.run([sys.executable, "-c", code, me], cwd=nodes.HERE, stdout=subprocess.PIPE, timeout=30, check=False)
+        same("it is paused only in the middle", json.loads(done.stdout or "0"), [True, ["S", "T", "S"]])
+        with subprocess.Popen([sys.executable, str(nodes.HERE / "stalls.py"), "prove", me], stdout=subprocess.PIPE) as prover:
+            until = time.monotonic() + 15
+            while state(child.pid) != "T" and time.monotonic() < until:
+                time.sleep(0.05)
+            saw.append(state(child.pid))
+            prover.kill()  # by force, in the worst moment
+            prover.wait()
+            time.sleep(0.5)
+            saw.append(state(child.pid))
+        same("it goes on even when the experiment is killed", saw, ["T", "S"])
+        child.kill()
+    for name, pid, word in (("what your session needs is not paused", os.getpid(), "running, so it is not paused"), ("one that has ended", 0, "does not run any more")):
+        try:
+            stalls.prove([f"{pid or 999999999}:{tasks.begun_at(pid) if pid else 5}"], measure=lambda: {})
+            said = "done"
+        except SystemExit as exc:
+            said = str(exc)
+        same(name, word in said, True)
+    # A program whose other processes do not notice that the first one has ended, and one that has opened another program.
+    (work / "forks").write_text("import os, time\nfor _ in range(2):\n    if not os.fork():\n        break\ntime.sleep(60)\n")
+    (work / "opens").write_text(f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, {str(work / 'forks')!r}])\ntime.sleep(60)\n")
+
+    def running(name):
+        out = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                if str(work / name).encode() in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") and state(int(pid)) != "Z":
+                    out.append(int(pid))
+        return sorted(out)
+
+    def until(name, count):
+        end = time.monotonic() + 10
+        while len(running(name)) != count and time.monotonic() < end:
+            time.sleep(0.05)
+        return running(name)
+
+    def do(*words):
+        done = subprocess.run([sys.executable, str(nodes.HERE / "tasks.py"), "act", *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=False)
+        return done.stdout.decode().strip()
+    # It is started by a shell that has ended, as from a menu: so it is the first process of a program of its own.
+    subprocess.run(["sh", "-c", '"$@" </dev/null >/dev/null 2>&1 &', "sh", sys.executable, str(work / "opens")], start_new_session=True, check=True)
+    old, opener = until("forks", 3), until("opens", 1)
+    said = do("end", *(f"{p}:{tasks.begun_at(p)}" for p in opener))
+    same("what a program has opened is left alone", (said.endswith("ended"), running("opens"), running("forks")), (True, [], old))
+    said = do("restart", f"{old[0]}:{tasks.begun_at(old[0])}")
+    new = until("forks", 3)
+    same("started again, and not twice", ("was started again. 2 of its processes had to be asked as well" in said, len(new), set(old) & set(new)), (True, 3, set()))
+    same("ended with all its processes", ("ended. 2 of its processes" in do("end", f"{new[0]}:{tasks.begun_at(new[0])}"), running("forks")), (True, []))
+    # Only what an operation needs is sent, and that is enough for it.
+    same("what each needs", [nodes.needs(op) for op in ("view", "windows", "menus")] + [nodes.needs("health") == nodes.PARTS], [("screen", "node_agent"), ("close_windows", "windows", "node_agent"), ("host_probe", "menus", "node_agent"), True])
+    # Read from the code and not tried out: that would open the real desktop of whoever runs this, and listen to its sound.
+    tree = ast.parse((nodes.HERE / "node_agent.py").read_text())
+    known = {a.asname or a.name: a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name in nodes.PARTS}
+    parts = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+    def uses(some, seen):
+        """Which modules these lines need, also through other functions of the same file."""
+        out = set()
+        for n in (n for s in some for n in ast.walk(s)):
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in known:
+                out.add(known[n.value.id])
+            elif isinstance(n, ast.Name) and n.id in parts and n.id not in seen:
+                out |= uses([parts[n.id]], seen | {n.id})
+        return out
+    branches = {op: n.body for n in ast.walk(parts["main"]) if isinstance(n, ast.If) for op in {c.value for c in ast.walk(n.test) if isinstance(c, ast.Constant)} & set(nodes.STARTS_IN)}
+    same("every one of them was found", sorted(branches), sorted(nodes.STARTS_IN))
+    same("all that each needs is sent along", {op: missing for op, body in branches.items() if (missing := uses(body, {"main"}) - set(nodes.needs(op)))}, {})
+    text = nodes.plain(("node_agent",)).decode()
+    same("what is left out is there by name, and nothing else", (text.count("not sent along"), "import stalls" in text), (len(nodes.PARTS) - 1, True))
+    # Half the size, when a whole film does not fit.
+    data = bytearray(b"".join(bytes([x, y, 7, 255]) for y in range(8) for x in range(16)))
+    small = screen.smaller(data, 16, [4, 2, 8, 4])
+    same("every second dot", (small[1:], bytes(small[0][:8]), bytes(small[0][16:20])), ((4, 2), bytes([4, 2, 7, 255, 6, 2, 7, 255]), bytes([4, 4, 7, 255])))
+    if screen.shrinker():
+        quick = screen.smaller(data, 16, [4, 2, 8, 4], screen.shrinker())
+        same("the same with libyuv", (quick[1:], max(abs(a - b) for a, b in zip(quick[0], small[0])) <= 2), ((4, 2), True))
+    clock, real = [100.0], screen.time
+    screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    try:
+        stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
+        stream.size, stream.flow, stream.cost, stream.turned, stream.rough_now, seen = (1280, 720), 250000, 0.005, 0.0, 0, []
+        for moment, rough, flow in ((100, 0, 250000), (103, 20, 2500000), (106, 20, 2500000), (109, 120, 2500000), (112, 120, 2500000)):
+            clock[0], stream.rough_now, stream.flow = moment, rough, flow
+            seen.append(stream.thin(921600))
+        same("half the size on a slow way, whole when there is room, and no to and fro", seen, [True, True, False, False, True])
+    finally:
+        screen.time = real
 
 
 def unit_tests():
@@ -944,6 +1079,7 @@ def main(folder):
     (work / "cmdline").write_text("BOOT_IMAGE=x nomodeset rhgb rd.driver.blacklist=nouveau\n")
     same("why there is no driver", gpu_use.undriven(str(pci), str(work / "cmdline")), "card fffe:0001 has no driver; the computer was started with nomodeset rd.driver.blacklist=nouveau")
     task_tests(nodes, far, every)
+    stall_tests(nodes, work)
     (work / "fails").write_text("Host key verification failed.\nREMOTE HOST IDENTIFICATION HAS CHANGED\n")
     same("says it plainly", "nothing was sent" in refused(nodes.ask, far, every, "menus"), True)
     same("a node that others need stays", "reached through gate" in refused(nodes.main, ["remove", "gate"]), True)

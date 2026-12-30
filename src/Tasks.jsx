@@ -4,6 +4,7 @@ import { sure } from './sure.js';
 import Messages from './Messages.jsx';
 import History, { SPANS } from './History.jsx';
 import Links from './Links.jsx';
+import Stalls, { Origin } from './Stalls.jsx';
 
 const City = lazy(() => import('./City.jsx'));
 
@@ -212,10 +213,11 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
     const [name, there] = [row.name, called(row.node)];
     const danger = row.needed ? `${name} belongs to what keeps your session on ${there} running, or the connection to it. Without it all windows there can close. ` : '';
     if (action === 'end' && !await sure(`${danger}End ${name} on ${there}? Not every program asks you to save first.`)) return;
+    if (action === 'restart' && !await sure(`End ${name} on ${there} and start it again? Not every program asks you to save first.`)) return;
     if (action === 'force' && !await sure(`${danger}End ${name} on ${there} by force? What is not saved is lost.`)) return;
     if (action === 'pause' && danger && !await sure(`${danger}Pause it anyway?`)) return;
     // To end a program, ask its first process, which ends the others itself. Everything else is for all of them.
-    const items = (action === 'end' ? [row.members.find((r) => r.pid === row.pid)] : row.members.filter((r) => r.mine)).map((r) => `${r.pid}:${r.start}`);
+    const items = (['end', 'restart'].includes(action) ? [row.members.find((r) => r.pid === row.pid)] : row.members.filter((r) => r.mine)).map((r) => `${r.pid}:${r.start}`);
     setBusy(true); setSaid(`${there}: ${name}…`);
     try { setSaid(`${there}: ${(await ask(link, '/do', { do: 'task', node: row.node, action, program: row.name, items: items.slice(0, 300) })).said}`); } catch (e) { setSaid(e.message.startsWith(`${there}: `) ? e.message : `${there}: ${e.message}`); }
     setBusy(false);
@@ -261,10 +263,13 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
       {r.state === 'T' ? <button type="button" className="small primary" disabled={busy} onClick={() => act(r, 'continue')}>Continue</button> : <button type="button" className="small" disabled={busy} title="It keeps its memory and stops working until you press Continue" onClick={() => act(r, 'pause')}>Pause</button>}
       {r.nice < 10 && <button type="button" className="small" disabled={busy} title="It works when nobody else wants to. Going back needs an administrator on most computers" onClick={() => act(r, 'slower')}>Let others go first</button>}
       {r.nice > 0 && <button type="button" className="small" disabled={busy} onClick={() => act(r, 'normal')}>Normal priority</button>}
+      {!r.needed && <><button type="button" className="small" disabled={busy} title="Ends it as usual, and starts it again with the same words, folder and settings" onClick={() => act(r, 'restart')}>Restart</button>
+        <select aria-label="Limit" value="" disabled={busy} onChange={(e) => act(r, e.target.value)}><option value="">Limit to…</option><option value="limit25">a quarter of a processor</option><option value="limit50">half a processor</option><option value="limit100">one processor</option><option value="unlimit">no limit</option></select></>}
       {r.needed && <small className="warn">Your session on {called(r.node)} or the connection to it needs this.</small>}
       {r.program && !r.needed && <label>Open {r.program} on<select value={other} onChange={(e) => { const to = e.target.value; setOther(''); tell(to === 'here' ? { do: 'run', command: r.program, where: 'desktop' } : { do: 'run', node: to, command: r.program, where: 'theirs' }, `Starting ${r.program} on the desktop of ${called(to)}.`); }}>
         <option value="">choose a node</option>{nodes.filter((n) => n.state === 'here' || (n.state === 'ok' && n.desktop)).map((n) => <option key={n.name} value={n.state === 'here' ? 'here' : n.name}>{n.name}</option>)}</select></label>}</div>
       : <p>It belongs to {r.user}. An administrator can end it, in a terminal on {called(r.node)}: <code>sudo kill {r.pid}</code></p>}
+    {r.mine && r.state !== 'Z' && <Origin key={`from ${r.id}`} link={link} ask={ask} row={r} called={called(r.node)} />}
     <h4>What it said in the last 24 hours</h4>
     <Messages key={r.id} link={link} ask={ask} names={[r.node]} called={called} start={dayAgo} newer={newer} only={mine[r.id] ||= { run: `${r.group}:${(seen.current[r.node]?.rows.get(r.group) || r).start}` }} short />
   </>;
@@ -291,6 +296,7 @@ export default function Tasks({ link, ask, node, nodes, screens, windows, record
           {card && <span title={card.plain ? card.why : card.busy == null && card.awake != null ? 'How much of the time the card was not asleep. It was busy for less than that.' : card.name || card.driver}>{work(card) != null && <Line values={line.map((l) => work(l.gpu) ?? 0)} label={`Graphics card of ${called(n)} in the last two minutes`} />}
             <b>GPU {card.plain ? 'has no driver: the processors draw' : card.busy != null ? `${card.busy} %` : card.awake != null ? `awake ${card.awake} %` : card.yours != null ? `at least ${card.yours} %` : card.driver}{card.mhz ? `, ${card.mhz} MHz` : ''}{card.warm ? `, ${card.warm} °C` : ''}</b></span>}</>}{card?.plain && card.why && <small>{card.why}</small>}</div>;
     })}</div>
+    {names.filter((n) => seen.current[n]?.all && !seen.current[n].end).map((n) => <Stalls key={n} link={link} ask={ask} node={n} called={called(n)} waits={seen.current[n].all.waits} stall={nodes.find((o) => (n === 'here' ? o.state === 'here' : o.name === n))?.stall} />)}
     {loops.length > 0 && view !== 'history' && <p className="loops" role="status" data-testid="loops"><strong className="bad">✖ Again and again in the last hour:</strong> {loops.slice(0, 3).map((l) => `${l.unit || l.who} on ${called(l.node)} × ${l.n.toLocaleString()}`).join(', ')}{loops.length > 3 && ` and ${loops.length - 3} more`} <button type="button" className="small" onClick={() => { setSpan(3600); setView('history'); setParts(false); }}>What is it?</button></p>}
     {view === 'links' && <Links link={link} ask={ask} names={names} called={called} list={list} newer={newer} onProgram={toProgram} net={net} />}
     {view === 'history' && <History link={link} ask={ask} names={names} called={called} span={span} setSpan={setSpan} newer={newer} recording={recording} share={share} mb={mb} onProgram={toProgram} onMoment={(at) => { setPast(at); setView('city'); }} />}

@@ -23,6 +23,8 @@ export function attention(nodes, mine) {
         else if (!fine(c)) add(3, 'warn', `card ${c.card}`, `${c.card} on ${called}: ${c.why}`);
       });
     }
+    const stall = (node || nodes.find((n) => n.state === 'here'))?.stall;
+    if (stall) add(1, 'warn', `stall ${stall.what}`, `${called}: ${stall.text}${stall.who ? `; ${stall.who}` : ''}`, 'tasks');
     if (node?.health?.disk >= FULL) add(3, 'warn', 'disk', `the disk of ${called} is ${node.health.disk} % full`, 'tasks');
     if (node?.health?.memory >= FULL) add(3, 'warn', 'memory', `the memory of ${called} is ${node.health.memory} % used`, 'tasks');
     return out;

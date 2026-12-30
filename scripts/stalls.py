@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""What holds this computer up, who does it, and the proof. node_agent.py runs this on another node through ssh; nothing is
+installed there and nothing listens.
+
+  why [SECONDS]               for each thing that programs waited for: how much of the time, who used it most, who waited longest
+  prove PID:START ...         pause these processes for some seconds, and measure before, meanwhile and after. Then they go on
+  about PID:START             where a program comes from: its package, files that were changed, its service, its limits
+
+The kernel says in how much of the time something had to wait for a processor, for memory or for the disk, but on purpose not
+who is to blame. So this looks at every process in the same seconds: what it used, and how long it was ready to run and had to wait,
+or stood still for a disk. The first is the suspect, the second the victim. "Used most" is still no proof. The proof is an
+experiment: without the suspect, does the waiting stop, and does it come back with it?
+Ref: https://docs.kernel.org/accounting/psi.html and https://docs.kernel.org/scheduler/sched-stats.html (who waited for a processor)
+Ref: https://man7.org/linux/man-pages/man5/proc_pid_io.5.html (what was really read and written; only your own programs show it)
+Ref: https://lkml.iu.edu/2607.0/04766.html ("PSI intentionally does not attribute pressure to individual tasks")
+Ref: https://www.brendangregg.com/usemethod.html (for every resource: how much is used, what waits, what fails)
+Ref: https://arxiv.org/abs/1608.03676 (Coz: find out what matters by experiments, not by who is busiest)
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import tasks
+
+WAITS = {"cpu": "a processor", "io": "the disk", "memory": "memory"}
+SHORT = {"cpu": 25, "io": 25, "memory": 8}  # percent of the time from which on it is worth a word
+LOOKS = 0.25  # seconds between two looks at who stands still
+# What a program that stands still waits for, in the words of the kernel, and in plain ones.
+CALLS = (("folio_wait|wait_on_page|io_schedule|filemap", "a piece of a file from the disk"), ("jbd2|log_wait|fsync|sync_|btrfs_wait|wait_current_trans|xlog", "the file system, until it has written everything down"),
+         ("blk_|rq_qos|bio_|submit_bio", "its turn at the disk"), ("swap", "memory that was moved to the disk"), ("mmap|rwsem|down_", "another part of the same program"), ("i915|amdgpu|drm|dma_fence", "the graphics card"), ("nfs|rpc", "a disk on the network"))
+
+
+def text(path, most=65536):
+    try:
+        with open(path, "rb") as f:
+            return f.read(most).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def waited(folder="/proc/pressure"):
+    """Seconds since the start of this computer in which something waited for each of these."""
+    out = {}
+    for kind in WAITS:
+        found = re.search(r"^some .*total=(\d+)", text(f"{folder}/{kind}"), re.M)
+        if found:
+            out[kind] = int(found[1]) / 1e6
+    return out
+
+
+def pressed(span=60):
+    """In how much of the last minute (or 10 s) something waited for each. A short moment is no news."""
+    out = {}
+    for kind in WAITS:
+        found = re.search(rf"^some .*avg{span}=([\d.]+)", text(f"/proc/pressure/{kind}"), re.M)
+        if found:
+            out[kind] = round(float(found[1]))
+    return out
+
+
+def shares(before, after, took):
+    return {k: min(100, round(100 * (after[k] - before[k]) / took)) for k in before if k in after}
+
+
+def group_of(pid):
+    """The place of a process among the services and programs, as systemd sorts them."""
+    return next((line.split("::", 1)[1] for line in text(f"/proc/{pid}/cgroup").splitlines() if line.startswith("0::")), "")
+
+
+def unit_of(place):
+    """("user" or "system", the unit) of such a place. A session holds all kinds of programs, so that is no unit of one."""
+    name = next((p for p in reversed(place.split("/")) if p.endswith((".service", ".scope"))), "")
+    if not name or name.startswith(("session-", "user@", "init.scope")):
+        return "", ""
+    return ("user" if "/user@" in place else "system"), name.replace("\\x2d", "-") if name.endswith(".scope") else name
+
+
+class Look:
+    """Everything that the kernel counts for each process, added up over its threads."""
+
+    def __init__(self):
+        self.at, self.waits, self.rows = time.monotonic(), waited(), {}
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            row, start = {"late": 0, "faults": 0, "read": None, "wrote": None}, None
+            try:
+                fields = tasks.stat_of(pid)[0]
+                start, row["faults"] = int(fields[19]), int(fields[9])
+                for thread in os.listdir(f"/proc/{pid}/task"):
+                    row["late"] += int(tasks.small(f"/proc/{pid}/task/{thread}/schedstat").split()[1])
+            except (OSError, ValueError, IndexError):
+                if start is None:
+                    continue
+            io = dict(re.findall(r"^(read_bytes|write_bytes): (\d+)$", text(f"/proc/{pid}/io"), re.M))
+            if io:
+                row["read"], row["wrote"] = int(io["read_bytes"]), int(io["write_bytes"])
+            self.rows[int(pid), start] = row
+
+
+def standing(seen):
+    """Which threads stand still for a disk or the like now, and what they wait for if the kernel tells."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            for thread in os.listdir(f"/proc/{pid}/task"):
+                line = tasks.small(f"/proc/{pid}/task/{thread}/stat").decode("utf-8", "replace")
+                if line[line.rindex(")") + 2] == "D":
+                    at = text(f"/proc/{pid}/task/{thread}/wchan", 100).strip()
+                    seen.setdefault(int(pid), []).append(at if at != "0" else "")
+        except (OSError, ValueError):
+            continue
+
+
+def groups_io(folder="/sys/fs/cgroup"):
+    """What each service or session read and wrote since it began, in bytes. Everybody may read this, also about programs of others."""
+    out = {}
+    for place, folders, files in os.walk(folder):
+        if "io.stat" in files and not any(os.path.exists(os.path.join(place, f, "io.stat")) for f in folders):
+            read = wrote = 0
+            for line in text(place + "/io.stat").splitlines():
+                read += sum(map(int, re.findall(r"rbytes=(\d+)", line)))
+                wrote += sum(map(int, re.findall(r"wbytes=(\d+)", line)))
+            out[place[len(folder):] or "/"] = read, wrote
+    return out
+
+
+def counted(path="/proc/diskstats"):
+    """For each whole disk since the start: requests done, sectors of 512 bytes moved, ms that the requests took, ms that it was busy.
+    Ref: https://docs.kernel.org/admin-guide/iostats.html"""
+    out = {}
+    for w in map(str.split, text(path).splitlines()):
+        if len(w) > 12 and re.fullmatch(r"[sv]d[a-z]+|nvme\d+n\d+|mmcblk\d+", w[2]):
+            out[w[2]] = int(w[3]) + int(w[7]), int(w[5]) + int(w[9]), int(w[6]) + int(w[10]), int(w[12])
+    return out
+
+
+def failed(said):
+    """From the messages of the kernel: how often each disk could not do what it was asked for."""
+    out = {}
+    for name in re.findall(r"(?:I/O error|critical \w+ error), dev (\w+)", said):
+        out[name] = out.get(name, 0) + 1
+    return out
+
+
+def disks_between(a, b, took, bad=None, folder="/sys/block"):
+    """How each disk did meanwhile. Few MB/s with much time for each request means that the disk is slow or that its head has to jump."""
+    out = []
+    for name in b:
+        if name in a:
+            done, sectors, spent, busy = (y - x for x, y in zip(a[name], b[name]))
+            if done > 0:
+                kind = text(f"{folder}/{name}/queue/rotational").strip() if name[:2] != "vd" else ""  # nobody knows what is behind a made-up one
+                out.append({"name": name, "model": text(f"{folder}/{name}/device/model").strip(), "kind": "hard disk" if kind == "1" else "SSD" if kind == "0" and not name.startswith("mmc") else "memory card" if kind == "0" else "",
+                            "busy": min(100, round(busy / took / 10)), "each": round(spent / done, 1), "times": round(done / took), "size": round(sectors / 2 / done), "moved": round(sectors * 512 / 1e6 / took, 1), "failed": (bad or {}).get(name, 0)})
+    return sorted(out, key=lambda d: -d["busy"])[:3]
+
+
+def monitor():
+    """Is the monitor of your desktop here in standby? And is another screen in front of it, such as the login window of a lock?"""
+    import node_agent
+    env = node_agent.desktop()
+    if not env:
+        return {}
+    out, front = {"desktop": env["DISPLAY"]}, text("/sys/class/tty/tty0/active").strip()
+    done = subprocess.run([sys.executable, "-c", "import ctypes as c;x,e=c.CDLL('libX11.so.6'),c.CDLL('libXext.so.6');x.XOpenDisplay.restype=c.c_void_p;d=c.c_void_p(x.XOpenDisplay(None));l,s,a,b=c.c_ushort(),c.c_ubyte(),c.c_int(),c.c_int();"
+                           "print(l.value if d and e.DPMSQueryExtension(d,c.byref(a),c.byref(b)) and e.DPMSCapable(d) and e.DPMSInfo(d,c.byref(l),c.byref(s)) and s.value else 0)"],
+                          env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False)
+    out["standby"] = done.stdout.strip() in (b"1", b"2", b"3")
+    said = dict(line.split("=", 1) for line in run("loginctl", "show-user", str(os.getuid()), "--property=Display")[1].splitlines() if "=" in line)
+    if said.get("Display"):
+        about = dict(line.split("=", 1) for line in run("loginctl", "show-session", said["Display"], "--property=VTNr", "--property=LockedHint", "--property=Active")[1].splitlines() if "=" in line)
+        out["locked"] = about.get("LockedHint") == "yes"
+        if front and about.get("VTNr", "0") != "0" and front != "tty" + about["VTNr"]:
+            out["front"] = front
+    return out
+
+
+def run(*argv, seconds=15):
+    if not shutil.which(argv[0]):
+        return 127, f"{argv[0]} is not installed here"
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=seconds, check=False,
+                              env={**os.environ, "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"})
+        return done.returncode, done.stdout.decode("utf-8", "replace").strip()
+    except subprocess.TimeoutExpired:
+        return 124, f"{argv[0]} gave no answer in {seconds} s"
+
+
+def plain(calls):
+    """What they waited for most, in words."""
+    known = [next((words for form, words in CALLS if re.search(form, c)), "") for c in calls if c]
+    known = [k for k in known if k]
+    return max(set(known), key=known.count) if known else ""
+
+
+def judge(took, waits, rows, first, second, still, looks, disks, places, drives=(), kernel=()):
+    """From what was counted to what holds this computer up. ROWS: the table of the task manager."""
+    programs = {}
+    for pid, row in rows.items():
+        key = pid, row["start"]
+        a, b = first.get(key), second.get(key)
+        top = rows.get(row["group"]) or row
+        p = programs.setdefault(top["pid"], {"name": top["name"], "pid": top["pid"], "start": top["start"], "user": top["user"], "mine": True, "needed": False, "cpu": 0.0, "mem": 0, "late": 0.0, "stood": 0.0, "calls": [],
+                                             "disk": 0.0, "hidden": False, "faults": 0, "items": [], "unit": places.get(top["pid"], ("", ""))[1], "scope": places.get(top["pid"], ("", ""))[0], "tool": row["name"] == "this task manager"})
+        p["mine"], p["needed"], p["cpu"], p["mem"] = p["mine"] and row["mine"], p["needed"] or row["needed"], p["cpu"] + row["cpu"], p["mem"] + row["mem"]
+        p["items"].append(f"{pid}:{row['start']}")
+        p["stood"], p["calls"] = max(p["stood"], 100 * min(looks, len(still.get(pid, []))) / max(1, looks)), p["calls"] + still.get(pid, [])
+        if a and b:
+            p["late"], p["faults"] = p["late"] + (b["late"] - a["late"]) / 1e7 / took, p["faults"] + b["faults"] - a["faults"]
+            if b["read"] is None or a["read"] is None:
+                p["hidden"] = True
+            else:
+                p["disk"] += (b["read"] - a["read"] + b["wrote"] - a["wrote"]) / 1e6 / took
+    everyone, found = [p for p in programs.values() if not p["tool"]], []
+
+    def few(key, least, most=4):
+        return [{**{k: p[k] for k in ("name", "pid", "start", "user", "mine", "needed", "unit", "scope")}, "items": p["items"][:300], "n": round(p[key], 1), "calls": plain(p["calls"]) if key == "stood" else ""}
+                for p in sorted(everyone, key=lambda p: -p[key]) if p[key] >= least][:most]
+    for kind, share in sorted(waits.items(), key=lambda w: -w[1]):
+        if share < SHORT[kind]:
+            continue
+        row = {"what": kind, "share": share}
+        if kind == "cpu":
+            row.update(who=few("cpu", 5), hurt=few("late", 5), unit="% of one processor", hurts="% of the time ready, but not its turn")
+        elif kind == "io":
+            row.update(who=few("disk", 0.05), hurt=few("stood", 10), unit="MB/s", hurts="% of the time standing still")
+            services = [(name, read, wrote) for name, read, wrote in disks if read + wrote >= 0.05]
+            row.update(words=[drive(d) for d in drives if d["busy"] >= 10 or d["failed"]], kernel=[{"name": n, "n": min(100, round(100 * k / max(1, looks)))} for n, k in kernel if 10 * k >= looks][:3])
+            row["services"] = [{"name": unit_of(name)[1] or name.rsplit("/", 1)[-1] or name, "read": round(r, 1), "wrote": round(w, 1)} for name, r, w in services[:4]]
+        else:
+            row.update(who=few("mem", 100), hurt=[{**h, "n": round(h["n"])} for h in few("faults", 20)], unit="MB", hurts="times it had to read a piece of itself from the disk")
+        found.append(row)
+    return found
+
+
+def why(seconds=6):
+    table = tasks.Table()
+    table.read()
+    first, disks, still, looks, drives = Look(), groups_io(), {}, 0, counted()
+    until = first.at + seconds
+    while time.monotonic() < until:
+        begun = time.monotonic()
+        standing(still)
+        looks += 1
+        time.sleep(max(0.02, min(max(LOOKS, 9 * (time.monotonic() - begun)), until - time.monotonic())))  # at most a tenth of one processor
+    second, rows, after = Look(), table.read(), groups_io()
+    took = second.at - first.at
+    moved = sorted(((k, (after[k][0] - disks[k][0]) / 1e6 / took, (after[k][1] - disks[k][1]) / 1e6 / took) for k in after if k in disks), key=lambda m: -m[1] - m[2])
+    now, kernel, bad = counted(), {}, {}
+    waits = shares(first.waits, second.waits, took)
+    if waits.get("io", 0) >= SHORT["io"]:
+        bad = failed(run("journalctl", "-k", "-q", "--no-pager", "-o", "cat", "-S", "-24h", "-g", "error, dev ", seconds=10)[1])
+    drives = disks_between(drives, now, took, bad)
+    for pid in still.keys() - rows.keys():  # parts of the kernel, or gone meanwhile
+        try:
+            fields, name = tasks.stat_of(pid)
+        except (OSError, ValueError):
+            continue
+        if fields[1] == "2":
+            kernel[name] = max(kernel.get(name, 0), len(still[pid]))
+    places = {row["group"]: unit_of(group_of(row["group"])) for row in rows.values()}
+    try:
+        screen = monitor()
+    except (OSError, subprocess.SubprocessError, KeyError) as exc:
+        screen = {"why": str(exc)[:200]}
+    return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": judge(took, waits, rows, first.rows, second.rows, still, looks, moved, places, drives, sorted(kernel.items(), key=lambda k: -k[1])), "screen": screen,
+            "limited": [{"name": name, **now} for name, now in held().items()], "paused": paused(rows)}
+
+
+def paused(rows):
+    "Your paused programs, each once with all its processes."
+    found = {}
+    for r in rows.values():
+        if r["state"] == "T" and r["mine"]:
+            found.setdefault(r["name"], {"name": r["name"], "pid": r["pid"], "start": r["start"], "items": []})["items"].append(f"{r['pid']}:{r['start']}")
+    return list(found.values())[:5]
+
+
+def drive(d):
+    """One disk in words. A hard disk needs about 5 to 15 ms for a request, an SSD less than 1 (general knowledge -- not retrieved)."""
+    about = [w for w in (d["model"], d["kind"]) if w]
+    slow = d["each"] >= (30 if d["kind"] == "hard disk" else 10)
+    return (f"The disk {d['name']}{' (' + ', '.join(about) + ')' if about else ''} was busy {d['busy']} % of the time with {d['times']} requests a second of {d['size']} kB, {d['moved']:g} MB/s; each took {d['each']:g} ms"
+            + (", which is long: they stand in a queue, or the disk is failing" if slow else "") + (f". The kernel says that {d['failed']} requests failed in the last 24 hours: save what matters, and look with sudo smartctl -a /dev/{d['name']}" if d["failed"] else ""))
+
+
+def in_words(row):
+    """One thing that was waited for, in one sentence after the other."""
+    many = lambda rows, unit: ", ".join(f"{r['name']} {r['n']:g}{unit}" for r in rows)  # noqa: E731
+    said = [f"Programs waited for {WAITS[row['what']]} in {row['share']} % of the time"]
+    if row["what"] == "cpu":
+        said += [f"Used most, in % of one processor: {many(row['who'], '')}"] if row["who"] else ["No single program used much"]
+        said += [f"Ready to go on, but not their turn, in % of the time, all their threads together: {many(row['hurt'], '')}"] if row["hurt"] else []
+    elif row["what"] == "io":
+        said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
+        said += ["By service, in MB/s: " + ", ".join(f"{s['name']} {s['read']:g} read, {s['wrote']:g} written" for s in row["services"])] if row["services"] else []
+        said += row["words"]
+        said += ["Stood still for it: " + ", ".join(f"{r['name']} {r['n']:g} % of the time" + (f", waiting for {r['calls']}" if r["calls"] else "") for r in row["hurt"])] if row["hurt"] else []
+        said += ["Parts of the kernel that stood still for it: " + ", ".join(f"{k['name']} {k['n']} % of the time" for k in row["kernel"])] if row["kernel"] else []
+        said += [] if row["who"] or row["services"] else ["No program of yours read or wrote much. What others do is hidden from you: as an administrator, sudo iotop -oPa shows it"]
+    else:
+        said += [f"Hold most, in MB: {many(row['who'], '')}"] if row["who"] else []
+        said += ["Had to read pieces of themselves from the disk again: " + ", ".join(f"{r['name']} {r['n']:g} times" for r in row["hurt"])] if row["hurt"] else []
+    return ". ".join(said) + "."
+
+
+def told(found, name):
+    """The whole answer as text, for a terminal and for the history."""
+    screen, lines = found["screen"], [in_words(row) for row in found["found"]]
+    lines += ["Its monitor is in standby. Until it is on, programs that wait for it draw about once a second."] if screen.get("standby") else []
+    lines += [f"Another screen ({screen['front']}) is in front of your desktop there, perhaps the login window of a lock."] if screen.get("front") else ["Its screen is locked."] if screen.get("locked") else []
+    lines += [f"{row['about']}: at most {row['most']} % of one processor." for row in found["limited"]] + [f"{row['name']} is paused." for row in found["paused"]]
+    waits = ", ".join(f"{WAITS[k]} {v} %" for k, v in found["waits"].items()) or "this kernel does not count it"
+    return [f"{name}, {found['took']} s. Something waited for: {waits}", *(lines or ["Nothing held it up in these seconds."])]
+
+
+def held(folder="/sys/fs/cgroup"):
+    """Programs of yours that were given a limit here before: {unit: {"most": percent of one processor}}."""
+    out = {}
+    code, said = run("systemctl", "--user", "--no-pager", "--no-legend", "--plain", "list-units", "xlab-limit-*.scope")
+    for name in re.findall(r"^(xlab-limit-\S+\.scope)", said, re.M) if not code else ():
+        place = run("systemctl", "--user", "show", "--property=ControlGroup", "--value", name)[1]
+        found = re.match(r"(\d+) (\d+)", text(f"{folder}{place}/cpu.max"))
+        about = run("systemctl", "--user", "show", "--property=Description", "--value", name)[1]
+        out[name] = {"most": round(100 * int(found[1]) / int(found[2])) if found else 0, "about": about, "items": [f"{p}:{tasks.begun_at(int(p))}" for p in text(f"{folder}{place}/cgroup.procs").split()][:300]}
+    return out
+
+
+def pairs_of(targets):
+    pairs = []
+    for target in targets:
+        pid, _, start = target.partition(":")
+        if tasks.begun_at(int(pid)) != int(start or -1):
+            continue  # it has ended
+        pairs.append((int(pid), int(start)))
+    if not pairs:
+        raise SystemExit("it does not run any more")
+    return pairs
+
+
+def prove(targets, seconds=4, measure=None, pause=time.sleep):
+    """Before, without them, and with them again. Whatever happens to this program, they are told to go on."""
+    table, pairs = tasks.Table(), pairs_of(targets)
+    rows = table.read()
+    for pid, _ in pairs:
+        row = rows.get(pid)
+        if not row or not row["mine"]:
+            raise SystemExit("it belongs to somebody else, so it cannot be paused here")
+        if row["needed"] or pid in table.above:
+            raise SystemExit(f"{row['name']} keeps your session or this connection running, so it is not paused")
+    name, handles = rows[pairs[0][0]]["name"], [os.pidfd_open(pid) for pid, _ in pairs]
+
+    def tell(what):
+        for handle in handles:
+            try:
+                signal.pidfd_send_signal(handle, what)
+            except OSError:
+                pass
+    # A second process wakes them if this one is killed or the connection breaks: it only waits until this one is gone.
+    ours, theirs = os.pipe()
+    keeper = os.fork()
+    if not keeper:
+        os.setsid()
+        os.close(theirs)
+        import select
+        select.select([ours], [], [], seconds * 3 + 10)
+        tell(signal.SIGCONT)
+        os._exit(0)
+    os.close(ours)
+    for sign in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sign, lambda *_: sys.exit(1))
+
+    def part():
+        if measure:
+            return measure()
+        a, begun = waited(), time.monotonic()
+        pause(seconds)
+        return shares(a, waited(), time.monotonic() - begun)
+    try:
+        before = part()
+        tell(signal.SIGSTOP)
+        without = part()
+        tell(signal.SIGCONT)
+        after = part()
+    finally:
+        tell(signal.SIGCONT)
+        os.close(theirs)
+        os.waitpid(keeper, 0)
+        for handle in handles:
+            os.close(handle)
+    return {"name": name, "seconds": seconds, "before": before, "without": without, "after": after, **verdict(name, before, without, after)}
+
+
+def verdict(name, before, without, after):
+    """Proven only when the waiting fell without it AND came back with it: else something else may have changed in those seconds."""
+    said, proven, best = [], [], 0
+    for kind, word in WAITS.items():
+        if kind not in before or max(before[kind], after.get(kind, 0)) < 10:
+            continue
+        a, b, c = before[kind], without[kind], after[kind]
+        line = f"for {word} {a} % of the time, without it {b} %, with it again {c} %"
+        if min(a, c) - b >= 8 and b <= 0.67 * min(a, c):
+            proven.append((kind, line))
+            best = max(best, min(a, c) - b)
+        said.append(line)
+    if not said:
+        return {"proven": False, "text": f"Programs waited for almost nothing in these seconds, with {name} and without it. So there was nothing to prove"}
+    if proven:
+        return {"proven": True, "kinds": [k for k, _ in proven], "text": f"Proven: {name} is a cause. Programs waited " + "; ".join(line for _, line in proven)}
+    moved = any(abs(before[k] - after.get(k, 0)) > 15 for k in before)
+    return {"proven": False, "text": f"Not proven: {'the load changed by itself meanwhile, so try again' if moved else f'the waiting did not stop without {name}, so look at the next one'}. Programs waited " + "; ".join(said)}
+
+
+def package(exe):
+    """(kind, name, version) of the package that this file belongs to."""
+    if exe.startswith("/snap/") or "/app/bin/" in exe and "flatpak" in exe:
+        return "", "", ""
+    if shutil.which("rpm"):
+        code, said = run("rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\n", exe)
+        if not code and "\t" in said:
+            return ("rpm", *said.splitlines()[0].split("\t")[:2])
+    if shutil.which("dpkg"):
+        code, said = run("dpkg", "-S", exe)
+        if not code and ":" in said:
+            name = said.splitlines()[0].split(":")[0].split(",")[0]
+            return "deb", name, run("dpkg-query", "-W", "-f=${Version}", name)[1]
+    return "", "", ""
+
+
+def damaged(kind, name):
+    """Files of the package that are not as they were installed. Settings may differ; that is what they are for."""
+    if kind == "rpm":
+        said = run("rpm", "-V", "--nomtime", "--nouser", "--nogroup", name, seconds=60)[1]
+        return [line for line in said.splitlines() if re.match(r"(?:\S{8,9}|missing)\s+(?![cdg] )\S", line) and ("5" in line[:9] or line.startswith("missing"))][:8]
+    if kind == "deb":
+        return [line for line in run("dpkg", "--verify", name, seconds=60)[1].splitlines() if " c " not in line][:8]
+    return []
+
+
+def about(target):
+    pid = pairs_of([target])[0][0]
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        raise SystemExit("the kernel shows the origin of a program only to its owner") from None
+    gone, exe = exe.endswith(" (deleted)"), exe.removesuffix(" (deleted)")
+    words = text(f"/proc/{pid}/cmdline").rstrip("\0").split("\0")
+    script = next((os.path.join(os.readlink(f"/proc/{pid}/cwd"), w) for w in words[1:3] if not w.startswith("-") and os.path.isfile(os.path.join(os.readlink(f"/proc/{pid}/cwd"), w))), "") if os.path.basename(exe).startswith(tasks.RUNNERS) else ""
+    kind, name, version = package(script or exe)
+    libraries = sorted({line.split(None, 5)[5].removesuffix(" (deleted)") for line in text(f"/proc/{pid}/maps", 1 << 22).splitlines() if line.endswith(" (deleted)") and re.search(r"\.so[.\d]* ", line)})
+    scope, unit = unit_of(group_of(pid))
+    fields = tasks.stat_of(pid)[0]
+    return {"exe": script or exe, "kind": kind, "package": name, "version": version, "old": gone or bool(libraries), "libraries": [os.path.basename(p) for p in libraries][:6], "damaged": damaged(kind, name) if name else [],
+            "unit": unit, "scope": scope, "terminal": fields[4] != "0", "runs": words[:1][0][:200] if words else ""}
+
+
+def main(words):
+    if words[:1] == ["why"] and len(words) < 3 and all(w.isdigit() for w in words[1:]):
+        print(json.dumps(why(min(30, int(words[1])) if words[1:] else 6)))
+    elif words[:1] == ["prove"] and words[1:]:
+        print(json.dumps(prove(words[1:])))
+    elif words[:1] == ["about"] and len(words) == 2:
+        print(json.dumps(about(words[1])))
+    else:
+        raise SystemExit("unknown operation")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
+# END stalls.py

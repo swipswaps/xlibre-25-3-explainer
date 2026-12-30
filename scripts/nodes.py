@@ -15,8 +15,12 @@
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
   node speed [NAME]                           what limits the live picture of its desktop: processor or connection
   node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
+  node why [NAME]                             what holds it up now: who uses the processor, the disk and the memory, and who waits
+  node prove NAME PID ...                     pause these for 4 s, and say whether the waiting stopped. Then they go on
+  node wake NAME                              switch its monitor on
+  node package NAME upgrade|reinstall PACKAGE its package manager does it and asks you, in this terminal
   node tasks [NAME]                           its busiest programs, with processor, memory and graphics card
-  node task NAME ACTION PID ...               end, force, pause, continue, slower or normal
+  node task NAME ACTION PID ...               end, force, pause, continue, slower, normal, restart, limit25, limit50, limit100 or unlimit
   node cost [NAME]                           what the task manager costs that computer, measured
   node messages [NAME [COUNT]]                its newest errors and warnings, word for word
   node terminal NAME                          a shell there. With tmux it goes on when the connection drops
@@ -33,7 +37,9 @@ Ideas from Detour, an ssh client: one list of nodes, jump hosts, and a changed s
 anything is sent. No code was taken from it. Ref: https://github.com/INotSleep/Detour (license: AGPL-3.0)
 Ref: https://man.openbsd.org/ssh and https://man.openbsd.org/ssh_config
 """
+import base64
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -49,6 +55,7 @@ import tempfile
 import threading
 import time
 import traceback
+import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 XLAB = str(HERE / "xlab.sh")
@@ -57,7 +64,7 @@ RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
 AUDITS = HERE.parent / "data/audits.jsonl"
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "audit", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "audit", "stalls", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -150,11 +157,35 @@ def quiet_env():
     return {**os.environ, "SSH_ASKPASS_REQUIRE": "never", "LC_ALL": "C.UTF-8"}
 
 
-def bundle():
-    """The agent and the modules it needs as one text."""
+STARTS_IN = {"view": "screen", "speed": "screen", "listen": "screen", "window": "windows", "windows": "windows", "start": "menus", "menus": "menus"}
+
+
+@functools.lru_cache(maxsize=None)
+def needs(op):
+    """The modules for OP: the one that does it, and what that imports, and so on. Read from the files, so that it cannot be forgotten."""
+    if op not in STARTS_IN:
+        return PARTS
+    found, more = {"node_agent"}, [STARTS_IN[op]]
+    while more:
+        name = more.pop()
+        if name in PARTS and name not in found:
+            found.add(name)
+            more += re.findall(r"^[ \t]*(?:import|from) (\w+)", (HERE / f"{name}.py").read_text(), re.M)
+    return tuple(p for p in PARTS if p in found)
+
+
+def bundle(op=""):
+    """The agent and the modules that OP needs as one text, packed: all of them are 226 kB, and at the 2 Mbit/s that real nodes had on
+    30 Dec 2026 that was a second for every new connection. A module that is left out is there by name, and says so when it is used."""
+    text = plain(needs(op))
+    return b"import zlib,base64;exec(compile(zlib.decompress(base64.b85decode('" + base64.b85encode(zlib.compress(text, 6)) + b"')),'xlab-node','exec'))\n"
+
+
+def plain(parts):
     lines = ["import sys, types", "def _add(name, text):", "    m = types.ModuleType(name); m.__file__ = '/nonexistent/scripts/' + name + '.py'",
              "    sys.modules[name] = m; exec(compile(text, name, 'exec'), m.__dict__); return m"]
-    lines += [f"_add({name!r}, {(HERE / (name + '.py')).read_text()!r})" for name in PARTS]
+    lines += [f"sys.modules[{name!r}] = types.ModuleType({name!r}, 'not sent along')" for name in PARTS if name not in parts]
+    lines += [f"_add({name!r}, {(HERE / (name + '.py')).read_text()!r})" for name in PARTS if name in parts]
     lines += ["_a = sys.modules['node_agent']; _a.PROGRAM, _a.SOURCE, _a.LENGTH = None, None, int(sys.argv[1])"]
     lines += ["if sys.argv[2] == 'watch': _a.PROGRAM = " + repr(PROGRAM) + "; _a.SOURCE = _own", "_a.main(sys.argv[2], sys.argv[3:])"]
     return "\n".join(lines).encode() + b"\n"
@@ -162,7 +193,7 @@ def bundle():
 
 def agent(node, nodes, op, *rest, share=True, way=None):
     """The ssh command that runs the agent, and what to write to it first."""
-    text = bundle()
+    text = bundle(op)
     return ssh(node, nodes, "-T", share=share, way=way) + [shlex.join(["python3", "-c", PROGRAM, str(len(text)), op, *rest])], text
 
 
@@ -190,7 +221,7 @@ def ask(node, nodes, op, *rest, seconds=40, again=True):
     argv, text = agent(node, nodes, op, *rest)
     # stderr goes to a file: a shared connection stays in the background and would keep a pipe open.
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
-    note = RUN / f"node-{node['name']}.{os.getpid()}.err"
+    note = RUN / f"node-{node['name']}.{os.getpid()}-{threading.get_native_id()}.err"  # the helper asks one node several things at once
     try:
         with open(note, "wb") as err:
             try:
@@ -613,7 +644,8 @@ def carries(node, nodes, way, seconds=3.0):
         for thread in busy:
             thread.start()
         # What comes in at the card, not only what this test gets: when the live picture runs meanwhile, both share the way.
-        base = f"/sys/class/net/{audit.door(address or node['address'])}/statistics/rx_bytes" if direct else ""
+        out["door"] = audit.door(address or node["address"]) if direct else ""
+        base = f"/sys/class/net/{out['door']}/statistics/rx_bytes" if direct else ""
         begun, size, since, tail, card = time.monotonic(), 0, None, b"", 0
         while part := proc.stdout.read1(1 << 18):
             now, tail = time.monotonic(), (tail + part)[-4096:]
@@ -665,7 +697,7 @@ def audited(names, nodes):
     print(audit.told("this computer", here), flush=True)
     for name, row in seen.items():
         print(audit.told(name, row), flush=True)
-    bad = 0
+    bad, measured = 0, {}
     for node in chosen:
         name = node["name"]
         before = audit.past(name)
@@ -673,7 +705,7 @@ def audited(names, nodes):
         try:
             if name in failed:
                 raise Problem(failed[name])
-            bad += audited_ways(node, nodes, here, seen[name], before)
+            bad += audited_ways(node, nodes, here, seen[name], before, measured)
         except Problem as problem:
             bad += 1
             print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
@@ -681,10 +713,12 @@ def audited(names, nodes):
             bad += 1
             traceback.print_exc()
             print(f"[FAILURE] {name}: a fault of this program: {paths.PLACES.sub('(address)', repr(fault))[:300]}", flush=True)
+    if shared := audit.common(measured):
+        print(f"[INFO] {shared}", flush=True)
     return bad
 
 
-def audited_ways(node, nodes, here, there, before):
+def audited_ways(node, nodes, here, there, before, measured):
     """One node: how much its ways carry, and everything that slows its picture down. Gives the number of failures."""
     import audit
     import paths
@@ -709,6 +743,7 @@ def audited_ways(node, nodes, here, there, before):
         print(f"  {'used  ' if row['used'] else '      '} {kind}: " + (f"{row['mbit']} Mbit/s" if "mbit" in row else f"nothing ({paths.PLACES.sub('(address)', row['why'])})")
               + (f". An answer takes {row['empty']['ms']:.0f} ms, at most {row['empty']['most']:.0f}, lost {row['empty']['lost']} %" if row["empty"] else "") + (f"; when it is full {row['full']['ms']:.0f} ms" if row.get("full") else "")
               + (f". Wi-Fi speed agreed on meanwhile, in Mbit/s: {', '.join(air)}" if air else ""), flush=True)
+    measured[name] = ways
     if left:
         print(f"         not measured, because the last sign-in failed there: {'; '.join(left)}", flush=True)
     for row in ways:
@@ -765,6 +800,34 @@ def radio(nodes, name, action, card):
     print("[SUCCESS] " + cards(nodes, name, "outcome", action, card, str(len(todo))).strip())
 
 
+def local(op, *rest):
+    """What the agent of a node does, on this computer: in a process of its own, as there."""
+    done = subprocess.run([sys.executable, str(HERE / "node_agent.py"), op, *rest], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90, check=False)
+    if done.returncode:
+        raise Problem(done.stderr.decode(errors="replace").strip()[-400:] or f"ended with code {done.returncode}")
+    return done.stdout.decode(errors="replace")
+
+
+def answer(nodes, name, op, *rest, seconds=60):
+    return local(op, *rest) if is_local(name, nodes) else ask(find(name, nodes), nodes, op, *rest, seconds=seconds)
+
+
+def package(nodes, name, action, what):
+    """Bring a package up to date, or install it anew when its files are damaged. The package manager of that node shows what it is
+    going to do and asks you; sudo asks for your password in this terminal. Nothing is stored.
+    Ref: https://dnf5.readthedocs.io/en/latest/commands/reinstall.8.html"""
+    if action not in ("upgrade", "reinstall") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,99}", what):
+        raise Problem("say: package NAME upgrade|reinstall PACKAGE")
+    line = f"if command -v dnf >/dev/null; then sudo dnf {action} {what}; elif command -v apt-get >/dev/null; then sudo apt-get install {'--only-upgrade' if action == 'upgrade' else '--reinstall'} {what}; else echo 'no package manager that this knows'; false; fi"
+    print(f"On {'this computer' if is_local(name, nodes) else name}: {action} {what}", flush=True)
+    if not sys.stdin.isatty():
+        raise Problem(f"an administrator has to allow this. In a terminal: scripts/xlab.sh node package {name} {action} {what}")
+    code = subprocess.call(["sh", "-c", line] if is_local(name, nodes) else ssh(find(name, nodes), nodes, "-t", "-o", "LogLevel=ERROR") + [there(["sh", "-c", line])])
+    if code:
+        raise Problem(f"that ended with code {code}")
+    print("[SUCCESS] A program that runs goes on with its old files until it is started again")
+
+
 def main(args):
     op, rest = args[0] if args else "", args[1:]
     if op in ("", "list") and not rest:
@@ -809,6 +872,24 @@ def main(args):
         nodes = load()
         fine = [paths.show(n, nodes, addresses=bool(rest)) for n in ([find(rest[0], nodes)] if rest else nodes) if not is_here(n)]
         return 0 if all(fine) else 1
+    elif op == "why" and len(rest) < 2:
+        nodes = load()
+        for name in rest or ["here", *(n["name"] for n in nodes if not is_here(n))]:
+            import stalls
+            try:
+                lines = stalls.told(json.loads(answer(nodes, name, "stalls", "why")), "this computer" if is_local(name, nodes) else name)
+                print("\n  ".join(lines), flush=True)
+            except (Problem, ValueError) as problem:
+                import paths
+                print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
+    elif op == "prove" and len(rest) > 1 and all(re.fullmatch(r"\d{1,9}", w) for w in rest[1:]):
+        nodes = load()
+        rows = json.loads(answer(nodes, rest[0], "starts", *rest[1:]))
+        print(json.loads(answer(nodes, rest[0], "stalls", "prove", *rows))["text"])
+    elif op == "wake" and len(rest) == 1:
+        print(answer(load(), rest[0], "wake").strip())
+    elif op == "package" and len(rest) == 3:
+        package(load(), *rest)
     elif op == "radio" and len(rest) == 3:
         radio(load(), *rest)
     elif op == "radios" and len(rest) == 1:

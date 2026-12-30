@@ -64,13 +64,21 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node tasks [NAME]                its busiest programs
   scripts/xlab.sh node messages [NAME] [COUNT]     its errors and warnings
   scripts/xlab.sh node task NAME end PID           or force, pause, continue,
-                                                   slower, normal
+                                                   slower, normal, restart,
+                                                   limit25, limit50, limit100,
+                                                   unlimit
   scripts/xlab.sh node check                       can a window go from each
                                                    node to each other one?
   scripts/xlab.sh node audit [NAME]                why the live picture is slow:
                                                    both computers and every way
                                                    between them
   scripts/xlab.sh node speed [NAME]                only how fast it could be
+  scripts/xlab.sh node why [NAME]                  what holds a computer up: which
+                                                   program, what it waits for
+  scripts/xlab.sh node prove NAME PID              pauses it for 4 s and measures
+                                                   whether the waiting stops
+  scripts/xlab.sh node wake NAME                   switches its monitor on
+  scripts/xlab.sh node package NAME reinstall X    or upgrade; asks before
   scripts/xlab.sh node terminal NAME               a shell there; with tmux it
                                                    survives a dropped connection
   scripts/xlab.sh node setup NAME                  put this project there too

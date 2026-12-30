@@ -13,6 +13,7 @@ connection gets fewer and rougher pictures, not older ones. VNC does the same wi
 Input, one JSON line each:
   {"seen": N, "ms": MS}                  the page has drawn picture N, and worked so long on what came since it last said so
   {"film": true}                         the page can play VP8. Ref: https://www.w3.org/TR/webcodecs/
+  {"wake": true}                         switch its monitor on. Done as well when the mouse and keyboard are to be used
   {"clip": true}                         from now on, say what is copied on this desktop; false: no more
   {"input": [["move", X, Y], ["button", N, DOWN], ["hold", MODIFIER, DOWN], ["key", NAME], ["text", WORDS], ["up"],
              ["clip", TEXT] (to be pasted here), ["fetch"] (say what was copied last)]}
@@ -30,6 +31,7 @@ import ctypes
 import ctypes.util
 import json
 import os
+import re
 import select
 import struct
 import sys
@@ -198,16 +200,20 @@ class Film:
             if now:
                 self.v.vpx_codec_enc_config_set(self.ctx, self.cfg)
 
-    def take(self, data, wide, part):
-        """Brightness for each dot of one part, and colour for each four, which is how films store them."""
+    def take(self, data, line_of, part, to_place=None):
+        """Brightness for each dot of one part, and colour for each four, which is how films store them. DATA has LINE_OF dots in a row;
+        the part goes to the same place of the film, or to TO_PLACE."""
         x, y, w, h = part
+        rows, wide = None if self.quick else cut(data, line_of, part), self.size[0]
+        start = (y * line_of + x) * 4
+        x, y = to_place or (x, y)
         if self.quick:
             all_dots, to = wide * self.size[1], ctypes.addressof(self.hold)
             colour = to + all_dots + y // 2 * (wide // 2) + x // 2
-            self.quick(ctypes.addressof(ctypes.c_char.from_buffer(data)) + (y * wide + x) * 4, wide * 4,
+            self.quick(ctypes.addressof(ctypes.c_char.from_buffer(data)) + start, line_of * 4,
                        to + y * wide + x, wide, colour, wide // 2, colour + all_dots // 4, wide // 2, w, h)
             return
-        rows, view = cut(data, wide, part), memoryview(self.dots)
+        view = memoryview(self.dots)
         half = b"".join(rows[r * w * 4:(r + 1) * w * 4] for r in range(0, h, 2))
         # The second of two rows and dots would be as good as the first. An average would cost more time than it is worth here.
         planes = [(mix(BRIGHT, [rows[n::4] for n in range(3)]), 0, wide, x, y, w, h)]
@@ -218,9 +224,15 @@ class Film:
                 at = start + (y + r) * line + x
                 view[at:at + w] = new[r * w:(r + 1) * w]
 
-    def make(self, data, wide, parts):
-        for part in parts:
-            self.take(data, wide, part)
+    def make(self, data, wide, parts, shrink=None):
+        if self.size[0] * 2 == wide:
+            for n, part in enumerate(parts):
+                small, w, h = smaller(data, wide, part, shrink)
+                parts = [*parts[:n], [part[0] // 2, part[1] // 2, w, h], *parts[n + 1:]]
+                self.take(small, w, [0, 0, w, h], parts[n][:2])
+        else:
+            for part in parts:
+                self.take(data, wide, part)
         columns, lines = (self.size[0] + 15) // 16, (self.size[1] + 15) // 16
         busy = bytearray(columns * lines)  # squares of 16 dots that are worth looking at
         for x, y, w, h in parts:
@@ -243,8 +255,73 @@ class Film:
             if ctypes.c_int.from_address(packet).value == 0:
                 piece += ctypes.string_at(ctypes.c_void_p.from_address(packet + 8).value, ctypes.c_size_t.from_address(packet + 16).value)
 
+    def coarse(self):
+        """How roughly the last piece was packed: 0 (fine) to 127. Near the end it cannot get any smaller, whatever it is told."""
+        found = ctypes.c_int(0)
+        self.v.vpx_codec_control_(self.ctx, 19, ctypes.byref(found))
+        return found.value
+
     def end(self):
         self.v.vpx_codec_destroy(ctypes.byref(self.ctx))
+
+
+def smaller(data, wide, part, quick=None):
+    """Every second dot of every second row of one part, or with libyuv the average of each four. Gives (dots, width, height)."""
+    x, y, w, h = part
+    if quick:
+        out = bytearray(w * h)  # a quarter of the dots, four bytes each
+        if quick(ctypes.addressof(ctypes.c_char.from_buffer(data)) + (y * wide + x) * 4, wide * 4, w, h, ctypes.addressof(ctypes.c_char.from_buffer(out)), w // 2 * 4, w // 2, h // 2, 3) == 0:
+            return out, w // 2, h // 2
+    dots = memoryview(data).cast("B").cast("I")
+    return bytearray(b"".join(dots[(y + r) * wide + x:(y + r) * wide + x + w:2].tobytes() for r in range(0, h, 2))), w // 2, h // 2
+
+
+def shrinker():
+    try:
+        scale = ctypes.CDLL("libyuv.so.0").ARGBScale
+        scale.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int] * 2 + [ctypes.c_int]
+        return scale
+    except (OSError, AttributeError):
+        return None
+
+
+class Power:
+    """The monitor of this computer. While it is in standby, the X server gives programs that wait for it a made-up monitor with one
+    picture a second, so everything that plays stutters, here in the view as well. And keys that are pressed through XTEST only end
+    a screen saver; standby ends when somebody asks for it. Both can be read in the X server:
+    Ref: https://github.com/X11Libre/xserver/blob/xlibre-xserver-25.3.0/Xext/present/present_fake.c (present_fake_screen_init)
+    Ref: https://github.com/X11Libre/xserver/blob/xlibre-xserver-25.3.0/Xext/xtest/xtest.c (ProcXTestFakeInput)
+    Ref: https://www.x.org/releases/current/doc/xextproto/dpms.html"""
+    LEVELS = {1: "standby", 2: "standby", 3: "standby"}
+
+    def __init__(self, x, d):
+        self.x, self.d, self.e = x, d, None
+        ptr, first, spare = ctypes.c_void_p, ctypes.c_int(), ctypes.c_int()
+        x.XResetScreenSaver.argtypes = [ptr]
+        try:
+            e = ctypes.CDLL(ctypes.util.find_library("Xext") or "libXext.so.6")
+            e.DPMSQueryExtension.argtypes, e.DPMSInfo.argtypes = [ptr] * 3, [ptr] * 3
+            e.DPMSCapable.argtypes, e.DPMSForceLevel.argtypes = [ptr], [ptr, ctypes.c_ushort]
+            if e.DPMSQueryExtension(d, ctypes.byref(first), ctypes.byref(spare)) and e.DPMSCapable(d):
+                self.e = e
+        except (OSError, AttributeError):
+            pass
+
+    def state(self):
+        """on, standby, or "" when this X server has no monitor that it can switch."""
+        level, on = ctypes.c_ushort(), ctypes.c_ubyte()
+        if not self.e or not self.e.DPMSInfo(self.d, ctypes.byref(level), ctypes.byref(on)):
+            return ""
+        return self.LEVELS.get(level.value, "on") if on.value else "on"
+
+    def wake(self):
+        """Says whether it was in standby."""
+        was = self.state() == "standby"
+        if was:
+            self.e.DPMSForceLevel(self.d, 0)
+        self.x.XResetScreenSaver(self.d)
+        self.x.XSync(self.d, 0)
+        return was
 
 
 class Image(ctypes.Structure):  # the start of XImage. Ref: https://www.x.org/releases/current/doc/libX11/libX11/libX11.html
@@ -307,6 +384,7 @@ class Screen:
         except OSError:
             self.t = None  # looking still works
         self.held, self.pressed, self.tables, self.spare, self.size = {}, set(), {}, 0, (0, 0)
+        self.power, self.changes, self.armed, self.waiting = Power(x, self.d), 0, 0.0, False
         self.x.XPending.argtypes, self.x.XNextEvent.argtypes, self.clip = [ptr], [ptr, ptr], None
 
     def watch(self):
@@ -325,7 +403,8 @@ class Screen:
         self.fx.XFixesCreateRegion.argtypes, self.fx.XFixesCreateRegion.restype = [ptr, ptr, ctypes.c_int], num
         self.fx.XFixesFetchRegionAndBounds.argtypes, self.fx.XFixesFetchRegionAndBounds.restype = [ptr, num, ptr, ptr], ptr
         self.x.XFree.argtypes = [ptr]
-        self.region = self.fx.XFixesCreateRegion(self.d, None, 0)
+        self.fx.XFixesUnionRegion.argtypes, self.fx.XFixesSetRegion.argtypes = [ptr] + [num] * 3, [ptr, num, ptr, ctypes.c_int]
+        self.region, self.fresh = (self.fx.XFixesCreateRegion(self.d, None, 0) for _ in range(2))
         self.damage = self.dm.XDamageCreate(self.d, self.root, 3)  # one message when something changed, until it is fetched
         self.x.XSync(self.d, 0)
         return bool(self.damage)
@@ -336,16 +415,31 @@ class Screen:
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, event)
             some = some or not (self.clip and self.clip.take(event))
+        self.waiting = self.waiting or some
         return some
+
+    def arm(self):
+        """The next notice comes only after this one was taken. Do that also while nothing may be sent: so each change is counted, and
+        it shows how many pictures the programs there really make. At most each 8 ms, or a busy program would keep us busy too."""
+        now = time.monotonic()
+        if self.waiting and now - self.armed >= 0.008:
+            self.dm.XDamageSubtract(self.d, self.damage, 0, self.fresh)
+            self.fx.XFixesUnionRegion(self.d, self.region, self.region, self.fresh)
+            self.x.XFlush(ctypes.c_void_p(self.d))
+            self.waiting, self.armed, self.changes = False, now, self.changes + 1
 
     def where(self):
         """The parts of the screen that changed since the last call: x, y, width, height."""
-        self.dm.XDamageSubtract(self.d, self.damage, 0, self.region)
+        self.dm.XDamageSubtract(self.d, self.damage, 0, self.fresh)
+        self.fx.XFixesUnionRegion(self.d, self.region, self.region, self.fresh)
+        if self.waiting:
+            self.waiting, self.armed, self.changes = False, time.monotonic(), self.changes + 1
         count, box = ctypes.c_int(), (ctypes.c_short * 4)()
         rows = self.fx.XFixesFetchRegionAndBounds(self.d, self.region, ctypes.byref(count), box)
         found = [struct.unpack("=hhHH", ctypes.string_at(rows + n * 8, 8)) for n in range(min(count.value, 500))] if rows else []
         if rows:
             self.x.XFree(rows)
+        self.fx.XFixesSetRegion(self.d, self.region, None, 0)
         return bands(found if count.value <= 500 else [struct.unpack("=hhHH", bytes(box))], self.size)
 
     def measure(self):
@@ -637,6 +731,8 @@ class Stream:
         self.busy, self.again, self.empty, self.hold = 0.0, 0.0, 0, 0.0
         self.usual, self.first, self.cut = 0.0, (0, 0.0), 0  # the most that the way took lately; bytes and trip of the first picture; the last picture before it stepped back
         self.eyes, self.work, self.came, self.whole = 0.0, 0.0, 0.0, 0  # how much of its time the browser works on the pictures, 0 to 1
+        self.shrink, self.half, self.turned, self.rough_now = shrinker(), False, 0.0, 65.0  # films with a quarter of the dots; since when
+        self.counted = 0  # changes of the screen when the page was told last
         self.fine, self.enough = 3.0, 0.0  # bytes for each dot of an exact picture; since when single pictures would do again
         self.rough = {}  # parts that were sent as JPEG: (row, column) of 64 dots: when
         self.missed, self.mean, self.told = 0, 0.0, 0.0  # seconds that a picture takes here on average, and when the page heard how it goes
@@ -656,7 +752,11 @@ class Stream:
             size, sent = size + some, sent or when
             if n == self.empty:  # a few bytes on an empty way: this is how long it is
                 if not self.flow and self.first[0]:
-                    self.flow = self.usual = self.first[0] / max(0.001, self.first[1] - (came - when))
+                    # Both trips vary by some ms. When the difference is no more than that, count the whole trip of the first picture:
+                    # it is at least so quick, and twice as much is found within a second.
+                    some, trip = self.first
+                    less = trip - (came - when)
+                    self.flow = self.usual = some / (less if less > max(0.02, trip * 0.3) else trip)
                 if came - when > self.best * 1.5 + 0.02:  # it became longer, so it was not full, and what was held back can go
                     self.flow, self.quality, self.got, self.busy = self.usual, 80, 0, 0.0
                     self.rate = self.most()
@@ -710,6 +810,25 @@ class Stream:
         if self.playing and not before:
             self.rate = self.most()  # single pictures, always late, had lowered it
         return self.playing
+
+    def thin(self, count):
+        """Is a film with half the width and height better now? When it has to be packed so roughly that it is no longer smaller than it
+        is told, or when this computer needs too long for each piece. A zoom at 1280x720 was told to take 700 kbit/s and took 1631; with
+        half the size it took 739, and up to 2600 it came closer to the original as well. What moves is to go on moving, and what
+        stands still becomes exact again anyway. WebRTC changes the size by the same number, at 95 and 29 of 127 (general knowledge
+        -- not retrieved). Ref: https://www.w3.org/TR/mst-content-hint/ (motion: maintain-framerate)"""
+        now = time.monotonic()
+        if self.size[0] % 4 or self.size[1] % 4:
+            return False
+        each = min(8000, self.flow * 0.0075) * 1000 / 30 / count  # bits for each dot of the whole desktop
+        if not self.turned:  # the first piece is a whole picture, so on a slow way begin with a small one
+            self.half, self.turned = each < 0.24, now
+        elif now - self.turned < 5:
+            pass
+        elif self.half and self.rough_now < 32 and each > 0.05 and self.cost * 4 < 0.03 or not self.half and (self.rough_now > 95 or each < 0.03 or self.cost > 0.06):
+            self.half, self.turned, self.rough_now = not self.half, now, 65.0
+            self.cost *= 0.25 if self.half else 4  # until it is measured
+        return self.half
 
     def doubt(self):
         """Pictures are late: is the way full, or only longer than before? Let it run empty, at most every 10 s, and then send a few
@@ -776,14 +895,16 @@ class Stream:
         large = sum(w * h for _, _, w, h in moving) >= 40 * TILE * TILE  # smaller ones are cheaper as single pictures
         if large and self.better():
             try:
-                if not self.film or self.film.size != self.size:
+                size = tuple(v // 2 for v in self.size) if self.thin(self.size[0] * self.size[1]) else self.size
+                if not self.film or self.film.size != size:
                     self.play(True)
-                    self.film = Film(*self.size)
+                    self.film = Film(*size)
                 self.film.aim(min(self.rate, self.most()))
                 since = time.monotonic()
-                piece = self.film.make(self.now, self.size[0], moving)
+                piece = self.film.make(self.now, self.size[0], moving, self.shrink if self.half else None)
                 if not piece:
                     raise OSError("no piece came")
+                self.rough_now = self.rough_now * 0.93 + self.film.coarse() * 0.07
                 self.cost = self.cost * 0.9 + (time.monotonic() - since) * 0.1 if self.cost else time.monotonic() - since
                 rows = [(part, b"" if n else piece, "vp8") for n, part in enumerate(moving)]
                 parts = [p for p in parts if p not in moving]
@@ -795,7 +916,11 @@ class Stream:
             x, y, w, h = part
             places = [(r, c) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1)]
             if self.jpeg and not exact and w * h > 4 * TILE * TILE:
-                rows.append((part, self.jpeg.make(self.now, self.size[0], part, self.quality), "jpeg"))
+                if not self.sent and not w % 2 and not h % 2:  # the first one shows quickly on a slow way too, and becomes exact after that
+                    dots, a, b = smaller(self.now, self.size[0], part, self.shrink)
+                    rows.append((part, self.jpeg.make(dots, a, [0, 0, a, b], 60), "jpeg"))
+                else:
+                    rows.append((part, self.jpeg.make(self.now, self.size[0], part, self.quality), "jpeg"))
                 if large:
                     self.heavy = self.heavy * 0.9 + len(rows[-1][1]) * 0.1 if self.heavy else len(rows[-1][1])
                 self.rough.update(dict.fromkeys(places, now))
@@ -831,10 +956,18 @@ class Stream:
         now = time.monotonic()
         if now - self.told < 1:
             return {}
-        self.told = now
+        passed, self.told, shown = now - self.told, now, {}
+        if self.damage and passed < 60:
+            shown["changes"] = round((getattr(self.screen, "changes", 0) - self.counted) / passed)
+        self.counted = getattr(self.screen, "changes", 0)
+        for kind in ("cpu", "io", "memory"):
+            if found := re.search(r"^some avg10=([\d.]+)", small_text(f"/proc/pressure/{kind}"), re.M):
+                shown[kind] = round(float(found[1]))
+        power = getattr(self.screen, "power", None)
+        shown["monitor"] = power.state() if power else ""
         full = self.late() > 0.1 or self.flow and (self.most() < 6000 if self.playing else self.quality < 65)
         limit = "browser" if self.eyes > 0.7 else "way" if full else "node" if self.mean > 0.04 else ""
-        return {"how": {"film": self.playing, "fine": round(self.rate if self.playing else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(self.flow / 125000, 1), "limit": limit}}
+        return {"how": {"film": self.playing, "fine": round(self.rate if self.playing else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(self.flow / 125000, 1), "limit": limit, "half": self.half, **shown}}
 
     def head(self, rows):
         self.sent += 1
@@ -843,26 +976,42 @@ class Stream:
         return {"n": self.sent, "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows], **self.how()}
 
 
+def small_text(path):
+    try:
+        with open(path) as f:
+            return f.read(4096)
+    except OSError:
+        return ""
+
+
+def age():
+    """Seconds since this program was started: how long it took to get here, which is not the sign-in."""
+    try:
+        return round(float(small_text("/proc/uptime").split()[0]) - int(small_text("/proc/self/stat").rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK"), 2)
+    except (ValueError, IndexError):
+        return 0.0
+
+
 def serve():
     screen, out = Screen(), sys.stdout.buffer
     stream, rest = Stream(screen), b""
     ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))]
     used = time.process_time()
-    dirty, due, full, pause, spoke = True, 0.0, 0.0, 0.05, time.monotonic()
+    dirty, due, full, pause, spoke, awake = True, 0.0, 0.0, 0.05, time.monotonic(), 0.0
 
     def send(head, parts=()):
         out.write(json.dumps(head).encode() + b"\n" + b"".join(parts))
         out.flush()
     screen.clip = Clip(screen.x, screen.d, screen.root, send)
     screen.x.XSync(screen.d, 0)
-    send({"ready": 1, "control": bool(screen.t)})
+    send({"ready": 1, "control": bool(screen.t), "began": age()})
     try:
         while True:
             if stream.size and stream.doubt():
                 send(stream.head([]))
             now = time.monotonic()
             # Wait for the page, for the X server, or for the next thing that is planned.
-            plan = [spoke + 10] + ([now + 0.1] if stream.hold else [])
+            plan = [spoke + 10] + ([now + 0.1] if stream.hold else []) + ([screen.armed + 0.008] if screen.waiting and stream.damage else [])
             if stream.room():
                 plan += [due if dirty or not stream.damage else max(due, full)]
                 plan += [max(due, min(stream.rough.values()) + stream.calm() + 0.01, now + 0.1 * (stream.late() >= 0.2))] if stream.rough else []
@@ -877,6 +1026,9 @@ def serve():
                         stream.drawn(int(want["seen"]), int(want.get("ms", 0)), want.get("work"), want.get("waited", True))
                     if "clip" in want:
                         screen.clip.on = bool(want["clip"])
+                    if want.get("wake") or want.get("clip"):
+                        screen.power.wake()
+                        stream.told = 0.0  # the page hears at once that it is on
                     if "film" in want:
                         stream.play(bool(want["film"]))
                     for event in want.get("input", []) if screen.t else []:
@@ -885,7 +1037,12 @@ def serve():
                         due, pause = min(due, time.monotonic() + 0.015), 0.03  # what you did shows quickly
             if screen.told() and stream.damage:
                 dirty = True
+            if stream.damage:
+                screen.arm()
             now = time.monotonic()
+            if screen.clip.on and now - awake > 30:  # it does not fall asleep while you use it
+                screen.x.XResetScreenSaver(ctypes.c_void_p(screen.d))
+                awake = now
             if now - spoke > 10 and stream.size:
                 send(stream.head([]))  # so that both ends notice when the other one is gone
                 spoke = now

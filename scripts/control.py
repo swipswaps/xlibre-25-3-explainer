@@ -63,6 +63,7 @@ import nodes
 import paths
 import pulse
 import radios
+import stalls
 import tasks
 import units
 import windows
@@ -174,6 +175,7 @@ class Far:
         self.list, self.read, self.lists = [], None, {}
         self.shaky = {}  # node: its cards that keep dropping out
         self.slow = set()  # nodes to which every way is slow now
+        self.stall, self.asking = {}, set()  # nodes on which programs wait much: since when, for what, and who does it
         self.tell, self.testing, self.tested, self.moved = (lambda *_: None), set(), {}, set()  # tell: puts a changed way among the messages
         self.store, self.mine, self.keep = None, {"cards": [], "why": ""}, lambda: False
         self.viewed = set  # nodes whose desktop is shown now
@@ -210,6 +212,7 @@ class Far:
                 try:
                     found = next(looks)
                     self.unrest("here", found)
+                    self.pressed("here", stalls.pressed())
                     self.mine = found
                     if self.store:
                         self.store.cards("here", found["cards"])
@@ -241,6 +244,41 @@ class Far:
         elif before and not words and any(r["ok"] for r in rows):
             self.slow.discard(name)
             self.tell(name, time.time(), "way", "connections", 0, f"signing in to {name} is quick again", 5)
+
+    LONG = {"cpu": 40, "io": 45, "memory": 10}  # percent of the last minute
+
+    @staticmethod
+    def waited(what, waits):
+        return f"in the last minute programs waited for {stalls.WAITS[what]} {waits.get(what, 0)} % of the time"
+
+    def pressed(self, name, waits):
+        """Programs on this node waited for much of the last minute. Afterwards nobody can find out who did it, so look while it lasts,
+        once, and write it into the history. Its end gets a line as well."""
+        worst = max(self.LONG, key=lambda k: waits.get(k, 0) / self.LONG[k])
+        old, now = self.stall.get(name), time.time()
+        if old and all(waits.get(k, 0) < v / 2 for k, v in self.LONG.items()):
+            del self.stall[name]
+            self.tell(name, now, "stall", "stalls", 0, f"nothing is held up any more, after {round((now - old['since']) / 60)} min", 5)
+        elif old:
+            old.update(waits=waits, text=self.waited(old["what"], waits))
+        elif waits.get(worst, 0) >= self.LONG[worst] and name not in self.asking:
+            self.stall[name] = {"since": now, "what": worst, "waits": waits, "text": self.waited(worst, waits), "who": ""}
+            self.asking.add(name)
+            threading.Thread(target=self.ask_why, args=(name,), daemon=True).start()
+
+    def ask_why(self, name):
+        try:
+            found = json.loads(nodes.answer(self.list, name, "stalls", "why"))
+            text = " ".join(stalls.told(found, name)[1:])
+            row = next((f for f in found["found"] if f["who"]), None)
+            if name in self.stall:
+                self.stall[name].update(who=f"{row['who'][0]['name']} uses most" if row else "")
+            self.tell(name, time.time(), "stall", "stalls", 0, text[:1500], 4)
+        except Exception as exc:
+            print(f"what holds up {name} could not be found out: {exc!r}", flush=True)
+        finally:
+            self.asking.discard(name)
+            self.news.tell()
 
     def suspect(self, name):
         """The used way to this node does not answer pings any more: find out now, not when ssh gives up."""
@@ -343,6 +381,8 @@ class Far:
                             self.tested[name] = 0
                     except (OSError, ValueError, KeyError, TypeError) as exc:  # the node answers; that comes first
                         print(f"the ways to {name} could not be kept in {paths.FILE}: {exc!r}", flush=True)
+                if (news.get("health") or {}).get("waits"):
+                    self.pressed(name, news["health"]["waits"])
                 if news.get("radios") and self.store:
                     self.store.cards(name, news["radios"]["cards"])
                 old = self.rows.get(name, {})
@@ -380,7 +420,7 @@ class Far:
 
     def shown(self):
         self.asked = time.monotonic()
-        return [{**{k: n[k] for k in ("name", "address", "via") if n.get(k)}, **({"state": "here"} if n["here"] else {**self.rows.get(n["name"], {"state": "checking"}), "ways": paths.view(n, self.list), "testing": n["name"] in self.testing})} for n in list(self.list)]
+        return [{**{k: n[k] for k in ("name", "address", "via") if n.get(k)}, **({"stall": self.stall["here" if n["here"] else n["name"]]} if ("here" if n["here"] else n["name"]) in self.stall else {}), **({"state": "here"} if n["here"] else {**self.rows.get(n["name"], {"state": "checking"}), "ways": paths.view(n, self.list), "testing": n["name"] in self.testing})} for n in list(self.list)]
 
     def again(self, name):
         self.next.pop(name, None)
@@ -415,7 +455,10 @@ class Look:
         with open(self.note, "wb") as err:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
         self.write(text)
-        self.control = self.head()[0].get("control")  # what comes next must not arrive together with the program itself
+        ready = self.head()[0]  # what comes next must not arrive together with the program itself
+        self.control, began = ready.get("control"), min(float(ready.get("began") or 0), time.monotonic() - self.since)
+        self.steps = {"signing in": time.monotonic() - self.since - began, "starting there": began}
+        self.news = {}  # to be sent with the next picture
 
     def write(self, data):
         with self.typing:
@@ -449,13 +492,20 @@ class Look:
                 if "clip" in head:  # what was copied there. It goes to the page that shows the desktop, and nowhere else
                     yield line
                     continue
+                first = not self.count["pictures"] and head["rects"]
                 self.count["pictures"] += bool(head["rects"])
                 if "how" in head:
                     self.how = [*self.how[-3599:], head["how"]]
                 for r in head["rects"]:
                     self.count[r[5]] += 1
                     self.count["bytes"] += r[4]
-                yield line + self.proc.stdout.read(sum(r[4] for r in head["rects"]))
+                data = self.proc.stdout.read(sum(r[4] for r in head["rects"]))
+                if self.news:  # with a picture, not as a line of its own: a page from before this version stops at a line that it does not know
+                    line, self.news = json.dumps({**head, **self.news}).encode() + b"\n", {}
+                yield line + data
+                if first and self.steps:
+                    self.steps["the first picture"] = time.monotonic() - self.since - sum(self.steps.values())
+                    self.news = {"opened": {k: round(v, 1) for k, v in self.steps.items()}}
         except Refused as exc:
             yield json.dumps({"end": str(exc)}).encode() + b"\n"
 
@@ -463,11 +513,14 @@ class Look:
         self.proc.terminate()
         took, n = time.monotonic() - self.since, self.count
         if self.op == "view" and n["pictures"]:
-            print(f"{self.name}: live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
+            print(f"{self.name}: opened in {self.opened()}. Live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
                   f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}{self.held(self.how)}", flush=True)
             if self.tell and took >= 10:  # so that the next time that it is slow, there is something to compare it with
-                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.held(self.how)}", 6)
+                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.held(self.how)}", 6)
             n.clear()
+
+    def opened(self):
+        return f"{sum(self.steps.values()):.1f} s ({', '.join(f'{k} {v:.1f}' for k, v in self.steps.items())})"
 
     @staticmethod
     def held(how):
@@ -477,7 +530,11 @@ class Look:
         part = collections.Counter(h["limit"] for h in how)
         flow, way = sorted(h["flow"] for h in how)[len(how) // 2], sorted(h["way"] for h in how)[len(how) // 2]
         said = ", ".join(f"{word} {100 * part[k] // len(how)} %" for k, word in (("way", "the way"), ("node", "that computer"), ("browser", "the browser here")) if part[k])
-        return f". The way took about {flow} Mbit/s and {way} ms. Held back by: {said or 'nothing'}" + (" of the time" if said else "")
+        asleep = 100 * sum(h.get("monitor") == "standby" for h in how) // len(how)
+        waits = {k: sorted(h.get(k, 0) for h in how)[len(how) // 2] for k in ("cpu", "io", "memory")}
+        short = ", ".join(f"{word} {waits[k]} %" for k, word in (("cpu", "a processor"), ("io", "the disk"), ("memory", "memory")) if waits[k] >= 20)
+        return (f". The way took about {flow} Mbit/s and {way} ms. Held back by: {said or 'nothing'}" + (" of the time" if said else "") + (f". Programs there waited for {short} of the time" if short else "")
+                + (f". Its monitor was in standby in {asleep} % of the time" if asleep else ""))
 
 
 class Feed:
@@ -858,13 +915,15 @@ class Control:
             print(f"task manager: {words[0]} on {name}: {' '.join(items)[:300]}", flush=True)
             told, level = "", 6
             try:
-                told = nodes.ask(self.far.node(name), self.far.list, "tasks", "act", *words, seconds=20).strip() if name != "here" else tasks.act(words[0], words[1:])
+                told = nodes.ask(self.far.node(name), self.far.list, "tasks", "act", *words, seconds=40).strip() if name != "here" else tasks.act(words[0], words[1:])
             except (SystemExit, Refused, nodes.Problem) as exc:
                 told, level = str(exc), 4
                 raise Refused(told) from None
             finally:
                 self.feeds.history.tell(name, time.time(), "you", str(want.get("program", ""))[:80] or "you", int(items[0].split(":")[0]), f"you chose {words[0]}: {told}", level=level)
             return told
+        if act in ("why", "prove", "about", "wake", "package"):
+            return self.stalls(act, want)
         if act == "unit":  # a service on any node: what it is, or stop it and the like
             what, scope, unit, name = (str(want.get(k, "")) for k in ("what", "scope", "unit", "node"))
             if not units.NAME.fullmatch(unit) or scope not in ("system", "user") or what not in ("look", *units.WHAT):
@@ -901,6 +960,8 @@ class Control:
                 raise Refused("that desktop is not shown any more")
             if "film" in want:  # the page can play one, or could not
                 look.write(json.dumps({"film": bool(want["film"])}).encode() + b"\n")
+            if want.get("wake") is True:
+                look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?
                 look.write(json.dumps({"clip": bool(want["clip"])}).encode() + b"\n")
             if want.get("seen"):
@@ -945,6 +1006,33 @@ class Control:
         if act == "screen" and want.get("action") in ("front", "back", "next"):
             return self.screen(want["action"], str(want.get("screen", "")))
         raise Refused("unknown request")
+
+    def stalls(self, act, want):
+        """What holds a node up, the proof for it, where a program comes from, and repairing that."""
+        name, items = str(want.get("node", "")), want.get("items") or []
+        name = name if name == "here" else self.far.node(name)["name"]
+        if not isinstance(items, list) or len(items) > 500 or not all(isinstance(i, str) and re.fullmatch(r"\d{1,9}:\d{1,20}", i) for i in items) or act in ("prove", "about") and not items:
+            raise Refused("no process was chosen")
+        if act == "package":
+            action, what = str(want.get("action", "")), str(want.get("package", ""))
+            if action not in ("upgrade", "reinstall") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,99}", what):
+                raise Refused("that is not the name of a package")
+            self.feeds.history.tell(name, time.time(), "you", what, 0, f"you chose to {action} the package {what}, in a terminal")
+            self.jobs.start(f"{action} {what} on {name if name != 'here' else 'this computer'}", [XLAB, "_terminal", XLAB, "node", "package", name, action, what])
+            return "A terminal has opened. The package manager shows what it is going to do, and asks you."
+        words = {"why": ("stalls", "why"), "prove": ("stalls", "prove", *items), "about": ("stalls", "about", *items[:1]), "wake": ("wake",)}[act]
+        try:
+            said = nodes.answer(self.far.list, name, *words, seconds=90)
+            out = said.strip() if act == "wake" else json.loads(said)
+        except (nodes.Problem, ValueError, subprocess.SubprocessError) as exc:
+            if act != "why":
+                self.feeds.history.tell(name, time.time(), "you", str(want.get("program", ""))[:80] or act, 0, f"you chose {act}: {exc}", level=4)
+            raise Refused(str(exc)) from None
+        if act != "about":  # what was measured stays, with its time
+            text = out if act == "wake" else out["text"] if act == "prove" else " ".join(stalls.told(out, name)[1:])
+            print(f"{act} on {name}: {text}"[:1500], flush=True)
+            self.feeds.history.tell(name, time.time(), "you" if act != "why" else "stall", str(want.get("program", ""))[:80] or "stalls", int(items[0].split(":")[0]) if items else 0, text[:1500], level=5)
+        return out
 
     def radio(self, name, want):
         """Connect a card again. Where an administrator has to allow it, a terminal opens in which sudo asks you."""
@@ -1161,7 +1249,7 @@ def handler(control, key, port, origins):
             except (Refused, nodes.Problem, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.reply(400, {"error": str(exc)})
                 return
-            self.reply(200, {"ok": True, **({"said": said} if want.get("do") in ("task", "unit", "radio") else {})})
+            self.reply(200, {"ok": True, **({"said": said} if want.get("do") in ("task", "unit", "radio", "why", "prove", "about", "wake", "package") else {})})
 
         def log_message(self, *args):  # the page asks every few seconds; what it starts is logged in Jobs
             pass
