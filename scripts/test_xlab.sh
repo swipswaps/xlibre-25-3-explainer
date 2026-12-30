@@ -4,8 +4,10 @@
 # Output: TAP, as in scripts/test_xnamespace_logic.mjs. Ref: https://testanything.org/tap-version-13-specification.html
 set -u
 work="$(mktemp -d)"; trap 'rm -rf -- "${work:?}"' EXIT
-export XDG_RUNTIME_DIR="$work" XDG_DATA_HOME="$work/data" XDG_DATA_DIRS="$work/none"
+# Nothing of this computer. Two tests failed or did harm on the real one, because they saw its settings or its services.
+export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_DATA_HOME="$work/data" XDG_DATA_DIRS="$work/none" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
 . "$(dirname "$0")/xlab.sh"
+MASKS=("$work/none" "$work/units")
 n=0 bad=0
 is() { # what, got, want
   n=$((n + 1))
@@ -93,6 +95,12 @@ yes "its service answers: a second try" ask_service /usr/bin/dnfdragora 2>> "$wo
 SERVICE="no such unit"
 no "its service is broken: no second try" ask_service dnfdragora 2>> "$work/said"
 is "but its reason" "$WHY" "ended by itself. Asked directly, its service dnf5daemon-server says: Call failed: no such unit"
+SERVICE="activation request failed: unit is masked"; BLAME=""
+no "its service is switched off: no second try" ask_service dnfdragora 2>> "$work/said"
+is "but the way to switch it on" "$BLAME $WHY" "service its service dnf5daemon-server is switched off on this computer. To allow it again: sudo systemctl unmask dnf5daemon-server"
+mkdir "$work/units"; ln -s /dev/null "$work/units/dnf5daemon-server.service"; touch -h -d 2026-03-02T12:00 "$work/units/dnf5daemon-server.service"
+no "still no second try" ask_service dnfdragora 2>> "$work/said"
+is "and since when" "$WHY" "its service dnf5daemon-server is switched off on this computer since 2026-03-02. To allow it again: sudo systemctl unmask dnf5daemon-server"
 no "other programs have no such service" ask_service kate
 is "and only what matters is said" "$(grep -c "a line of its journal" "$work/said")" 1
 start_program() { tries=$((tries + 1)); ADMIN=""; WHY=""; [ "$tries" -eq 2 ]; }

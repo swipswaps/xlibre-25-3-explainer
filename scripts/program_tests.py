@@ -5,7 +5,7 @@
   program_tests.py save PROGRAM STATUS SECONDS TEXT FILE COMMAND NEEDS KEYS   keep one result, with a small picture; KEYS is saves, lost, yes, no, moves or empty
   program_tests.py unexplained                             failures that xlab.sh compare has not looked at
   program_tests.py failed                                  commands that failed, or that work only with an extra option
-  program_tests.py cause PROGRAM server|setup|program|varies   what xlab.sh compare found out
+  program_tests.py cause PROGRAM server|setup|program|varies|service   what xlab.sh found out
   program_tests.py summary                                 all results in a few lines
   program_tests.py needs PROGRAM                           the options without which it crashed, if any
 
@@ -106,7 +106,7 @@ def save(program, status, seconds, text, path, command, needs, keys):
     write(results[:PICTURES] + [{**r, "picture": ""} for r in results[PICTURES:]])
 
 
-CAUSES = {"server": "25.3.0 itself", "setup": "the settings of xlab.sh", "program": "the program, not 25.3.0", "varies": "it comes and goes"}
+CAUSES = {"server": "25.3.0 itself", "setup": "the settings of xlab.sh", "program": "the program, not 25.3.0", "varies": "it comes and goes", "service": "this computer, not 25.3.0"}
 
 
 def summary(results):
@@ -138,7 +138,7 @@ if __name__ == "__main__":
         for r in load():
             if r["status"] in ("failed", "empty") or r.get("needs"):
                 print(r.get("command") or r["program"])
-    elif sys.argv[1:2] == ["cause"] and len(sys.argv) == 4 and sys.argv[3] in ("server", "setup", "program", "varies"):
+    elif sys.argv[1:2] == ["cause"] and len(sys.argv) == 4 and sys.argv[3] in CAUSES:
         if not any(r["program"] == sys.argv[2] for r in load()):
             raise SystemExit(f"{sys.argv[2]} has not been tested on 25.3.0 yet: xlab.sh test {sys.argv[2]}")
         write([{**r, "cause": sys.argv[3]} if r["program"] == sys.argv[2] else r for r in load()])

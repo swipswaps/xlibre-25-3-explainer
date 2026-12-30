@@ -32,6 +32,7 @@ Ref: https://github.com/sdomi/amiwm (manual: amiwm.1, license: LICENSE.md)
 """
 import collections
 import contextlib
+import datetime
 import hashlib
 import hmac
 import http.server
@@ -1223,6 +1224,59 @@ def find_port(ask=("docker", "compose", "port", "frontend", "80"), file=HERE.par
         file.write_text(found[1] + "\n")
 
 
+def visits(text):
+    """The browsers that asked for your page, from the log of its web server. A page that is open already looks for a newer
+    one now and then, and says so in the referrer; that is no visit. Ref: https://nginx.org/en/docs/http/ngx_http_log_module.html"""
+    out = []
+    for by in re.findall(r'"GET / HTTP/[\d.]+" \d+ \d+ "(?!http://)[^"]*" "([^"]*)"', text):
+        name = re.search(r"(Firefox|Edg|OPR)/(\d+)", by) or re.search(r"(Chrome)/(\d+)", by)
+        if name:
+            out.append(f"{ {'Edg': 'Edge', 'OPR': 'Opera'}.get(name[1], name[1])} {name[2]}")
+    return out
+
+
+def how_far(names, public):
+    """Where the way from your browser to the helper ends, in words."""
+    if not names:
+        return ("Your browser has not asked for your own page. It may be waiting for your answer: choose Allow, and in Firefox also \"Don't ask again for this site\". "
+                "Or its window did not open, or an ad blocker stopped it") if public else "Your browser has not asked for the page, so its window did not open"
+    if public and len(names) == 1:
+        return f"{names[-1]} found your own page, but did not show it inside the public site. An extension can prevent that"
+    return f"{names[-1]} loaded your own page, but that did not reach the helper. An ad blocker can stop it: turn it off for this page"
+
+
+def connect(info, url, opener, since, public, patience=115):
+    """Wait until the page has traded in its code, which works for 2 minutes. Until then say where it stopped."""
+    far, look, began = "", 15, time.monotonic()
+    again = "To try again: scripts/xlab.sh control" + (" site" if public else "")
+    while (gone := time.monotonic() - began) < patience:
+        time.sleep(0.5)
+        try:
+            if not tell(info, "/code", {"waiting": url.rsplit(".", 1)[1]})["waiting"]:
+                print(f"[SUCCESS] that page is connected after {gone:.0f} s, so its buttons work")
+                return
+        except OSError as exc:
+            raise SystemExit(f"[FAILURE] the helper does not answer: {exc}. {host_probe.read(DIR / 'control.log')[-500:]}") from None
+        if gone < look:
+            continue
+        look = gone + 10
+        try:
+            log = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--no-color", "--since", since, "frontend"], cwd=HERE.parent, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20, check=False)
+            names, now = visits(log.stdout), "" if log.returncode == 0 else f"Docker did not say what your browser asked for: {log.stdout.strip()[-200:]}"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            names, now = [], f"Docker did not say what your browser asked for: {exc}"
+        now = now or how_far(names, public)
+        if opener.poll():
+            now = f"xdg-open could not open it (code {opener.returncode}): " + re.sub(r"#[^\s'\"]+", "", host_probe.read(DIR / "open.log")).strip()[-300:]  # without the code
+        if now != far:
+            print(f"[INFO] not connected after {gone:.0f} s. {now}.", flush=True)
+            far = now
+        if opener.returncode and not names:
+            break
+    raise SystemExit(f"[FAILURE] the page did not connect. {far or 'It did not say why'}. {again}")
+
+
 def start(public=""):
     find_port()
     try:
@@ -1250,15 +1304,11 @@ def start(public=""):
             fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
-        url = address(info, public)
-        subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        url, since = address(info, public), datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with open(DIR / "open.log", "w") as log:  # Ref: https://portland.freedesktop.org/doc/xdg-open.html
+            opened = subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         print(f"opening {public or info['page'] + '/'} in your browser" + (". If it asks, choose Allow" if public else ""), flush=True)
-        for _ in range(80):  # say that the buttons work only when they do
-            time.sleep(0.5)
-            if not tell(info, "/code", {"waiting": url.rsplit(".", 1)[1]})["waiting"]:
-                print("[SUCCESS] that page is connected, so its buttons work")
-                return
-        print("[INFO] the page has not connected yet. " + ("Choose Allow there. " if public else "") + "Its address works for another 80 s; after that, run again: scripts/xlab.sh control" + (" site" if public else ""))
+        connect(info, url, opened, since, public)  # say that the buttons work only when they do
     else:
         print("no desktop here. The page's address: scripts/xlab.sh control url")
 

@@ -38,6 +38,7 @@ def main(folder):
     entries = entries_of(work)
     entries.mkdir(parents=True)
     port_tests(work)
+    browser_tests()
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     # Nothing of yours: with XDG_CONFIG_HOME left in here, this test signed in to your real nodes, and wrote among your settings.
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY" and not k.startswith("XDG_")}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
@@ -70,6 +71,17 @@ def main(folder):
     last.write_text(json.dumps({"port": first[0], "key": first[1]}))
     same("also when it was signing in somewhere", run(lambda me: None) == first, True)
     print("fine" if not BAD else "; ".join(BAD))
+    sys.exit(1 if BAD else 0)
+
+
+def browser_tests():
+    import control
+    line = '172.20.0.1 - - [29/Dec/2026:20:20:01 +0000] "GET / HTTP/1.1" 200 1006 "%s" "Mozilla/5.0 (X11; Linux x86_64%s" "-"\n'
+    firefox, chrome, edge = "; rv:151.0) Gecko/20100101 Firefox/151.0", ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36", ") Chrome/161.0.0.0 Safari/537.36 Edg/161.0.0.0"
+    log = line % ("-", firefox) + line % ("https://example.github.io/", chrome) + line % ("http://127.0.0.1:8081/", firefox) + line % ("-", edge) + line.replace("GET / ", "GET /assets/a.js ") % ("-", firefox)
+    same("who asked for your page; a page that is open already does not count", control.visits(log + '1 - - [x] "GET / HTTP/1.1" 200 5 "-" "curl/8.5.0" "-"'), ["Firefox 151", "Chrome 161", "Edge 161"])
+    for names, public, word in (([], True, "choose Allow"), (["Firefox 151"], True, "did not show it"), (["Firefox 151"] * 2, True, "did not reach the helper"), ([], False, "window did not open"), (["Chrome 161"], False, "did not reach the helper")):
+        same("it says how far your browser came: " + word, word in control.how_far(names, public), True)
 
 
 def slow_node(work):
@@ -149,11 +161,12 @@ def check(me, card, work):
 
     same("your settings are listed", [s["name"] for s in call("/menus")[1]["settings"]], ["My setting"])
     same("the lists need the key", call("/menus", Authorization="")[0], 403)
-    before = call("/state")[1]["now"]
+    before = now = call("/state")[1]
     begun = time.monotonic()
     threading.Timer(1, lambda: (entries_of(work) / "new.desktop").write_text("")).start()
-    after = call("/state?since=" + before)[1]["now"]
-    same("the page is told of a change at once", (before != after, 0.8 < time.monotonic() - begun < 5), (True, True))
+    while now["menus"] == before["menus"] and time.monotonic() - begun < 5:  # something else may have changed as well
+        now = call("/state?since=" + now["now"])[1]
+    same("the page is told of a change at once", (now["menus"] != before["menus"], 0.8 < time.monotonic() - begun < 5), (True, True))
     same("only your settings start as settings", do(do="setting", command="touch x")[0], 400)
     same("a command runs", do(do="run", where="desktop", command=f"touch '{work}/one' '{work}/two;touch {work}/bad'")[0], 200)
     for _ in range(50):

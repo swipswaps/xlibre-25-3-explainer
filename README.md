@@ -477,7 +477,7 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | Buttons copy commands instead of working | the helper is not running, or you are on the public site | `scripts/xlab.sh control`, or `scripts/xlab.sh control site` |
 | the public site does not show your nodes | it is the same for everybody and cannot know them. Your own copy does | `scripts/xlab.sh control site`, or "Show my own copy here" |
 | "Your own copy could not be reached from here" | it is not running, the browser or an ad blocker stopped it ([Local network access][s-lna]), or its port is another one | the page lists what to try; `docker compose port frontend 80` prints the port |
-| "no page has connected in 40 s" | the browser waits for your permission, blocked the page, or did not open it | choose Allow, then `scripts/xlab.sh control site` again |
+| "the page did not connect" | the message says how far your browser came: it did not open, it waits for your permission, or something stopped the page | choose Allow, and in Firefox also "Don't ask again for this site", or it asks at every visit ([Mozilla][s-ff-lna]). Then `scripts/xlab.sh control site` again |
 | "The helper does not answer" | it is being updated or was ended | wait some seconds; or `scripts/xlab.sh control` |
 | "This address was used before" | the address with the code works once, for 2 minutes | `scripts/xlab.sh control url` prints a new one |
 
@@ -603,6 +603,7 @@ Step by step, with what each one taught:
 | 29 Dec, after 16:00 (UTC) | What a slow step waits for | The next run took 48 s to look up the pinned image and 7 s for the two others. Was the disk to blame, or does Docker forget such a lookup and ask again? Its source names a limit of 5 minutes, so a fix was written: keep these images. Then Docker's own store was watched for 7 minutes and through a cleanup: the lookup stays as long as the build cache does, so that fix would have changed nothing, and was thrown away. Now every step that takes more than 20 s says how much of its time was spent waiting for the disk, for memory or for a processor, and a slow lookup is repeated once |
 | 29 Dec, after 17:35 (UTC) | Port 8000 no longer matters | The look at the nodes said that Darkhouse cannot have the desk: port 8000 was taken, and "a program of another user" was all it could say about it. It names the container or service now, without administrator's rights. The better question was why this port at all: only because the page asked for its storage there. Now the page asks at its own address and its web server passes it on. And why Docker is slow on lighthouse is settled as far as it can be: Docker Hub answered in 31 ms, while a step that reads 2 bytes from the own disk took up to 3.3 s |
 | 29 Dec, after 18:07 (UTC) | An error that no gate saw | Every gate had passed, but in the middle of the output stood an error of the control desk's helper. It had stood in two evidence files before. A step counted as passed if it ended with 0, and Python ends with 0 when only a side thread breaks. Behind it were three faults. The test of the helper left one setting in place, so on lighthouse it signed in to the real nodes. The helper waited for such sign-ins before it ended, 4 to 6 s in a test. And it kept its port for that long, so after an update the next one got another port and key, and open pages lost it: in a test, 3 times of 3. Now it ends at once, the test knows no real node, and a step that prints an error that nothing caught does not pass |
+| 29 Dec, after 20:21 (UTC) | The reasons behind two short messages | dnfdragora was the only one of 42 programs that did not open, and four earlier runs could only say "an error". Asked directly, the message bus answered in a second: its package service is masked on lighthouse, which means that an administrator switched it off. So the blame moved from the program to the computer, and `xlab.sh` prints the command that switches it on again, but never does that itself. The other message was "the page has not connected yet". 4 of 16 runs ended with it. An updated helper was the first suspect, but the logs cleared it. Nothing had been written down that could tell more, so now the log of the page's own web server says how far the browser came. The first try of this update stopped at its own test and put all files back. The program had found the masked service, and that it is off since 26 April. The test had expected no date, because it looked at the real computer, and where it was written that service is not masked |
 
 Six rules came out of the mistakes on the way:
 
@@ -610,7 +611,7 @@ Six rules came out of the mistakes on the way:
 2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
 3. **Show the reason, not the last lines.** The useful line is often not the last one.
 4. **Close programs the way a person does**, so that they can save and undo what they changed.
-5. **Test with things made for the test.** Never with your files, settings or profile. One test broke this rule; see 29 December, after 18:07.
+5. **Test with things made for the test.** Never with your files, settings or profile. Two tests broke this rule; see 29 December, after 18:07 and after 20:21.
 6. **An exit code of 0 is no proof.** Read what the program printed as well.
 
 ## Where we are
@@ -711,7 +712,7 @@ So each has at least two reserves that need no other node.
 | Program | What happens | What to do |
 | --- | --- | --- |
 | mpv | crashes when it looks for a graphics card (`drm_egl_init`, then the Mesa library). `compare`: the settings of these windows are the cause, not 25.3.0 | nothing; `xlab.sh` starts it with `--vo=x11` |
-| dnfdragora | stops with a `DaemonError`, which can mean anything that its package service answers, or that it did not answer within 25 s. `compare`: it does not start on the installed X server either. The same version opened in a test on another Fedora 43 | not a matter of XLibre. `xlab.sh` now asks that service itself, says its reason, and tries dnfdragora again once it answers. Fedora has [similar reports][dnfdragora] |
+| dnfdragora | stops with a `DaemonError`, whatever its package service answered. On lighthouse that service is switched off ("masked"), so it does not start on the installed X server either. The same version opened in a test on another Fedora 43 | not a matter of XLibre. `xlab.sh` asks that service itself and says its reason. If it is masked and you want it back: `sudo systemctl unmask dnf5daemon-server`. Fedora has [similar reports][dnfdragora] |
 | gparted | stops your disks from being mounted while it runs | close it normally; `scripts/xlab.sh leftovers` checks |
 
 ## What this project is for
@@ -850,6 +851,7 @@ container images that are downloaded have licenses of their own.
 [s-dockergroup]: https://docs.docker.com/engine/install/linux-postinstall/
 [s-dockerproxy]: https://docs.docker.com/engine/cli/proxy/
 [s-lna]: https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Local_network_access
+[s-ff-lna]: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
 [s-ns]: https://github.com/X11Libre/xserver/blob/master/doc/Xnamespace.md
 [s-vnc]: https://www.rfc-editor.org/rfc/rfc6143#section-3
 [s-damage]: https://xorg.freedesktop.org/archive/current/doc/damageproto/damageproto.txt

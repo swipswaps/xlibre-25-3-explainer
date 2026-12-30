@@ -401,7 +401,7 @@ a_terminal() {
 # Each start has its own log and its own file for the exit code. A program that is still ending must
 # not write into those of the next one: that made Chromium and Firefox look as if they had failed.
 run() { # name, program
-  local LOG CODE rc
+  local LOG CODE rc; BLAME=""
   STARTS=$((${STARTS:-0} + 1)); CODE="$DIR/${1:-}.$$.$STARTS.exit"; LOG="$DIR/${1:-}.log"
   if [ -n "${2:-}" ]; then LOG="$DIR/$1-$(basename -- "$2").log"; fi
   start_program "$@"; rc=$?
@@ -414,17 +414,33 @@ run() { # name, program
   return "$rc"
 }
 
+MASKS=(/etc/systemd/system /run/systemd/system)
+off_since() { # unit: the day on which somebody masked it, from the link that "systemctl mask" makes, or nothing
+  local folder
+  for folder in "${MASKS[@]}"; do
+    if [ -L "$folder/$1.service" ]; then stat -c %.10y "$folder/$1.service"; return 0; fi
+  done
+}
+
 # dnfdragora does its work through a service of this computer. It waits 25 s for it, and then says only that there was "an
 # error". Asked directly, with more patience, the service starts, or the message bus says why it cannot.
 # Ref: https://www.freedesktop.org/software/systemd/man/latest/busctl.html
 ask_service() { # program: 0 if its service answers. Otherwise WHY gets the reason
-  local unit said wrote began="$SECONDS"
-  case "${1##*/}" in dnfdragora) unit=dnf5daemon-server; set -- org.rpm.dnf.v0 /org/rpm/dnf/v0 org.rpm.dnf.v0.SessionManager open_session 'a{sv}' 0 ;; *) return 1 ;; esac
+  local unit said wrote label="${1##*/}" began="$SECONDS"
+  case "$label" in dnfdragora) unit=dnf5daemon-server; set -- org.rpm.dnf.v0 /org/rpm/dnf/v0 org.rpm.dnf.v0.SessionManager open_session 'a{sv}' 0 ;; *) return 1 ;; esac
   command -v busctl >/dev/null || { event INFO "its service $unit cannot be asked, because busctl is not installed"; return 1; }
   event INFO "asking its service $unit directly, for up to 2 minutes"
   if said="$(busctl --system --timeout=120 call "$@" 2>&1)"; then event SUCCESS "$unit answers, after $((SECONDS - began)) s"; return 0; fi
   event FAILURE "$unit, after $((SECONDS - began)) s: $said"
-  WHY="$WHY. Asked directly, its service $unit says: $said"
+  if [[ "$said" == *masked* ]]; then
+    # An administrator did that, perhaps for a good reason, so it is only told. The link has the date.
+    # Ref: https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#mask%20UNIT%E2%80%A6
+    wrote="$(off_since "$unit")"
+    BLAME=service; WHY="its service $unit is switched off on this computer${wrote:+ since $wrote}. To allow it again: sudo systemctl unmask $unit"
+    event INFO "$label: $WHY"
+    return 1
+  fi
+  WHY="${WHY% }. Asked directly, its service $unit says: $said"
   if command -v journalctl >/dev/null; then
     wrote="$(journalctl -q --no-pager -o cat -u "$unit" --since "-5min" -n 12 2>&1)"
     say "The journal of $unit, last 5 minutes: ${wrote:-nothing that your login may read}"
@@ -775,6 +791,7 @@ try_all() { # programs
         moves) event INFO "$label: keyboard not tested, because its picture changes all the time" ;; *) event INFO "$label: keyboard not tested: $(tail -n 1 "$DIR/tools.log" | cut -c1-150)"; typed="" ;; esac
     fi
     python3 "$HERE/scripts/program_tests.py" save "$label" "$status" "$took" "$text" "$shot" "$cmd" "$NEEDS" "$typed" || say "this result was not saved"
+    if [ "$status" = failed ] && [ -n "$BLAME" ]; then python3 "$HERE/scripts/program_tests.py" cause "$label" "$BLAME" || say "its cause was not saved"; fi
     if [ "$status" = opened ]; then ok=$((ok + 1)); elif [ -z "$told" ]; then event FAILURE "$label: $text"; fi
     report
     # Close its windows before the next one.

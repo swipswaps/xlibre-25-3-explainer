@@ -781,6 +781,7 @@ def main(folder):
     radio_tests(nodes, work)
     relay_tests(work)
     print("fine" if not BAD else "; ".join(BAD))
+    sys.exit(1 if BAD else 0)
 
 
 if __name__ == "__main__":

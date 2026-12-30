@@ -37,12 +37,12 @@ log_result() { # name PASS|FAIL|SKIP detail
 UNCAUGHT='^Traceback \(most recent call last\)|^Exception (in thread|ignored)|UnhandledPromiseRejection|^[^ ]+: line [0-9]+: '
 
 gate() { # name command...
-  local name="$1" out="${BACKUP}/gate.txt" to copy rc bad=""; shift
+  local name="$1" out="${BACKUP}/gate.txt" to copy rc i bad=""; shift
   local began="$SECONDS" before; before="$(python3 scripts/build_times.py --before)"
   printf '\n--- %s\n' "$name"
   exec {to}> >(tee "$out"); copy=$!  # not a pipe: what a gate finds out (the files, the port) has to stay in this shell
   "$@" >&"$to" 2>&1; rc=$?
-  exec {to}>&-; wait "$copy"
+  exec {to}>&-; for ((i = 0; i < 50; i++)); do kill -0 "$copy" 2>> "${BACKUP}/ended.txt" || break; sleep 0.1; done  # what it left running may keep this open
   python3 scripts/build_times.py --since "$before"  # why it was slow, if it was
   if [ "$rc" -eq 0 ] && bad="$(grep -aEm1 "$UNCAUGHT" "$out")"; then rc=1; log_result "$name" FAIL "exit 0, but nothing caught this error: ${bad}"
   elif [ "$rc" -eq 0 ]; then log_result "$name" PASS "exit 0, $((SECONDS - began)) s"
@@ -375,7 +375,9 @@ if grep -q "$(printf 'push\tPASS')" "$RESULTS"; then
 fi
 if [ "$RC" -eq 0 ] && [ -n "$AFTER" ]; then
   read -r -a AFTER <<< "$AFTER"
-  bash "${AFTER[@]}"; RC=$?
+  gate "after publishing" env PYTHONUNBUFFERED=1 bash "${AFTER[@]}"; RC=$?
+  cat "${BACKUP}/gate.txt" >> "$LOG"  # only in the log here: it names your nodes, so it does not belong into the evidence
+  if [ "$RC" -ne 0 ]; then echo "The update itself is published and complete. Only this last step failed."; fi
 fi
 exit "$RC"
 # END ship.sh
