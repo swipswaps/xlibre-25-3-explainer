@@ -1,0 +1,294 @@
+
+--- preflight
+From https://github.com/swipswaps/xlibre-25-3-explainer
+ * branch            main       -> FETCH_HEAD
+Everything up-to-date
+files in this patch: README.md scripts/control.py scripts/program_tests.py scripts/ship.sh scripts/test_control.py scripts/test_nodes.py scripts/test_xlab.sh scripts/xlab.sh src/labs.js
+before
+[PASS] 2026-12-30T00:01:20Z preflight: exit 0, 1 s
+
+--- backup
+[PASS] 2026-12-30T00:01:20Z backup: exit 0, 0 s
+
+--- patch
+every file matches the tested version
+[PASS] 2026-12-30T00:01:20Z patch: exit 0, 0 s
+
+--- dependencies
+packages: not changed, so not installed again
+[PASS] 2026-12-30T00:01:21Z dependencies: exit 0, 1 s
+
+--- unit tests
+TAP version 13
+# Subtest: explicit sync never flips an unfinished frame; no fence does
+ok 1 - explicit sync never flips an unfinished frame; no fence does
+  ---
+  duration_ms: 7.841018
+  type: 'test'
+  ...
+# Subtest: PresentPixmapSynced argument checks
+ok 2 - PresentPixmapSynced argument checks
+  ---
+  duration_ms: 0.563818
+  type: 'test'
+  ...
+# Subtest: SIXEL round trip stays within the palette error; patches are cell aligned
+ok 3 - SIXEL round trip stays within the palette error; patches are cell aligned
+  ---
+  duration_ms: 128.214669
+  type: 'test'
+  ...
+# Subtest: pacing matches traces recorded from upstream pacing.c
+ok 4 - pacing matches traces recorded from upstream pacing.c
+  ---
+  duration_ms: 32.284429
+  type: 'test'
+  ...
+# Subtest: namespace model matches a real 25.3.0 server
+ok 5 - namespace model matches a real 25.3.0 server
+  ---
+  duration_ms: 2.818186
+  type: 'test'
+  ...
+# Subtest: generated ns.conf and Xmodesetting command
+ok 6 - generated ns.conf and Xmodesetting command
+  ---
+  duration_ms: 39.555163
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 246.216895
+ok 1 - dnfdragora: the reason is not the last line
+ok 2 - mpv: its own settings are not a reason
+ok 3 - a Python error is a reason
+ok 4 - a crash is named
+ok 5 - being stopped is not a crash
+ok 6 - a crash trace, first thread only
+ok 7 - idle bus helpers are not the program
+ok 8 - the program itself is found
+ok 9 - mpv never looks for a graphics card here
+ok 10 - kate gets no options
+ok 11 - keys: a menu opens
+ok 12 - keys: a blinking cursor is not an answer
+ok 13 - keys: a clock tells nothing
+ok 14 - keys: and nothing is pressed then
+ok 15 - keys: nothing that an editor would write down
+ok 16 - typing: good
+ok 17 - typing: layout
+ok 18 - typing: deaf
+ok 19 - typing: never into another file
+ok 20 - typing: kate is an editor
+ok 21 - typing: LibreOffice needs --writer
+ok 22 - typing: LibreOffice marks up the text
+ok 23 - typing: not when you name a file
+ok 24 - htop needs a terminal
+ok 25 - kate does not
+ok 26 - a program is found by its mark
+ok 27 - and is gone when it has ended
+ok 28 - a sign-in link is logged without its secret
+ok 29 - compare: works there, failed twice here
+ok 30 - compare: one failure can be chance
+ok 31 - compare: works only with normal settings
+ok 32 - compare: chance with normal settings
+ok 33 - compare: works nowhere
+ok 34 - compare: open on the desktop already
+ok 35 - compare: no password
+ok 36 - its service answers: a second try
+ok 37 - its service is broken: no second try
+ok 38 - but its reason
+ok 39 - its service is switched off: no second try
+ok 40 - but the way to switch it on
+ok 41 - still no second try
+ok 42 - and since when
+ok 43 - other programs have no such service
+ok 44 - and only what matters is said
+ok 45 - a second try, and it opens
+ok 46 - only one try without its service
+ok 47 - ship.sh: an error that nothing caught: Traceback
+ok 48 - ship.sh: an error that nothing caught: Exception in thread Thread-73
+ok 49 - ship.sh: an error that nothing caught: Exception ignored in: <function f>
+ok 50 - ship.sh: an error that nothing caught: scripts/xlab.sh: line 7: foo: command not found
+ok 51 - ship.sh: not an error: ok 3 - a Python error is
+ok 52 - ship.sh: not an error:   ✓  1 tests/x.spec.ts:6
+ok 53 - ship.sh: not an error: [INFO] this took 47 s
+ok 54 - ship.sh: not an error: Skipped exception: <[Err
+ok 55 - control: obeys only your page
+ok 56 - nodes: ssh gets words, never options or commands
+1..56
+ok 1 - nothing is there: code 2
+ok 2 - it says: MISSING  git
+ok 3 - it says: MISSING  docker
+ok 4 - it says: Nothing was changed
+ok 5 - it says: log out and in again
+ok 6 - and no folder was made
+ok 7 - but a log was
+ok 8 - and nothing else is left there
+ok 9 - it says: MISSING  the right to use Docker
+ok 10 - it does not say: systemctl enable
+ok 11 - it says: MISSING  a running Docker
+ok 12 - it does not say: usermod
+ok 13 - it says: MISSING  Docker's Compose plugin
+ok 14 - it says: docker-compose
+ok 15 - it says: this is Podman under the name of Docker
+ok 16 - an unknown word is refused
+ok 17 - a word without its value is refused
+ok 18 - an address cannot be an option for git
+ok 19 - help
+ok 20 - help, as with curl
+ok 21 - another shell than bash is refused
+ok 22 - it says: this needs bash
+ok 23 - cut off at 22 places, it never does anything
+ok 24 - page and storage keep their ports, avoid taken ones and say who has them, and .env keeps its other lines
+ok 25 - a slow step is explained by what the kernel counted
+ok 26 - about a quick one it says nothing
+1..26
+# all 26 passed
+[INFO] of that time, something waited for the disk in 4 %, for memory in 0 %, for a processor in 3 %: so it waited for the network, or on purpose
+[PASS] 2026-12-30T00:01:43Z unit tests: exit 0, 22 s
+
+--- syntax
+[PASS] 2026-12-30T00:01:46Z syntax: exit 0, 3 s
+
+--- build
+vite v6.4.6 building for production...
+transforming...
+✓ 77 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                         1.01 kB │ gzip:   0.64 kB
+dist/assets/Buffers3D-Bfjg6j0i.js       1.75 kB │ gzip:   1.04 kB
+dist/assets/City-2KYPI1ue.js           35.49 kB │ gzip:  11.41 kB
+dist/assets/index-DJO6SIbn.js         423.98 kB │ gzip: 139.58 kB
+dist/assets/three.module-Ck4MsmO0.js  484.79 kB │ gzip: 122.66 kB
+✓ built in 5.96s
+[PASS] 2026-12-30T00:01:56Z build: exit 0, 10 s
+
+--- page port
+the page: port 8081
+[PASS] 2026-12-30T00:01:56Z page port: exit 0, 0 s
+
+--- host probe
+[PASS] 2026-12-30T00:01:56Z host probe: data/host_probe.json
+
+--- docker stack
+backend image: not changed, so not built
+frontend image: not changed, so not built
+ Container xlibre-25-3-explainer-frontend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Running 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+ Container xlibre-25-3-explainer-frontend-1 Waiting 
+ Container xlibre-25-3-explainer-backend-1 Waiting 
+ Container xlibre-25-3-explainer-frontend-1 Healthy 
+ Container xlibre-25-3-explainer-backend-1 Healthy 
+local page: assets/index-DJO6SIbn.js
+{"status":"ok","db_path":"/data/xlibre_explainer.db","wal_enabled":true,"vec_available":true}
+/dev/dri/card1 i915 timeline=True eventfd=True 
+X server: XLibre 12501012 present: {'version': '1.4', 'capabilities': 17, 'syncobj': True}
+[PASS] 2026-12-30T00:01:58Z docker stack: exit 0, 2 s
+
+--- notes API
+save 350 ms, search 10 ms, mode fts5, found 1, after delete 0
+under another name: refused with 400
+[PASS] 2026-12-30T00:01:59Z notes API: exit 0, 1 s
+
+--- test browser
+the browser for the tests is here
+[PASS] 2026-12-30T00:02:02Z test browser: exit 0, 3 s
+
+--- e2e local
+
+Running 6 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:60:1 › local: full tour, notes and self-check against the backend (4.9s)
+  ✓  2 tests/xnamespace.spec.ts:86:1 › local: the page leads you through every task (7.2s)
+  ✓  3 tests/xnamespace.spec.ts:162:1 › local: the control desk asks its helper, and copies commands without one (17.1s)
+  ✓  4 tests/xnamespace.spec.ts:545:1 › local: an outdated copy of the page fetches the new one (268ms)
+  ✓  5 tests/xnamespace.spec.ts:554:1 › local: notes written offline reach the backend later (1.1s)
+  ✓  6 tests/xnamespace.spec.ts:570:1 › local: one failed request does not leave the page offline (2.6s)
+
+  6 passed (49.5s)
+[INFO] of that time, something waited for the disk in 22 %, for memory in 11 %, for a processor in 6 %: no single cause
+[INFO] the disk sda (hard disk with moving parts, WDC WD10SPCX-24H) was at work in 46 % of that time; a write took 21 ms on average, a read took 20 ms on average
+[INFO] most was written by systemd-journald.service (11.0 MB), session-3841.scope (1.9 MB), container-60b7b3c6eb14 (1.9 MB), forensic-backend-v6.service (1.5 MB)
+[PASS] 2026-12-30T00:02:54Z e2e local: exit 0, 52 s
+
+--- commit
+staged files: 9 (at most 9 expected)
+ README.md                |  8 +++---
+ scripts/control.py       | 66 ++++++++++++++++++++++++++++++++++++++++++------
+ scripts/program_tests.py |  6 ++---
+ scripts/ship.sh          |  8 +++---
+ scripts/test_control.py  | 19 +++++++++++---
+ scripts/test_nodes.py    |  1 +
+ scripts/test_xlab.sh     | 10 +++++++-
+ scripts/xlab.sh          | 25 +++++++++++++++---
+ src/labs.js              |  3 ++-
+ 9 files changed, 120 insertions(+), 26 deletions(-)
+[main 5b00cf0] fix: when your page does not connect, say how far the browser came; a program whose service is switched off says so and how to undo it
+ 9 files changed, 120 insertions(+), 26 deletions(-)
+[PASS] 2026-12-30T00:02:54Z commit: exit 0, 0 s
+
+--- push
+To https://github.com/swipswaps/xlibre-25-3-explainer.git
+   bdd7bb8..5b00cf0  main -> main
+[PASS] 2026-12-30T00:02:57Z push: exit 0, 3 s
+
+--- deploy
+00:03:04Z run 52642133481: queued -
+00:03:09Z run 52642133481: in_progress -
+00:04:39Z run 52642133481: queued -
+00:04:44Z run 52642133481: in_progress -
+00:04:55Z run 52642133481: completed success
+[INFO] of that time, something waited for the disk in 9 %, for memory in 0 %, for a processor in 1 %: so it waited for the network, or on purpose
+[PASS] 2026-12-30T00:04:55Z deploy: exit 0, 118 s
+
+--- live site
+live: https://swipswaps.github.io/xlibre-25-3-explainer/assets/index-DJO6SIbn.js
+[PASS] 2026-12-30T00:04:57Z live site: exit 0, 2 s
+
+Local copy, never needs permission: http://127.0.0.1:8081/
+
+--- e2e live
+
+Running 5 tests using 1 worker
+
+  ✓  1 tests/xnamespace.spec.ts:579:1 › GitHub Pages: a slow answer to the permission prompt still connects (11.8s)
+  ✓  2 tests/xnamespace.spec.ts:590:1 › GitHub Pages: when blocked, says why and offers the other address (766ms)
+  ✓  3 tests/xnamespace.spec.ts:601:1 › GitHub Pages: connects to the real backend once allowed (491ms)
+  ✓  4 tests/xnamespace.spec.ts:608:1 › GitHub Pages: shows your own copy inside itself, with working buttons (2.1s)
+  ✓  5 tests/xnamespace.spec.ts:634:1 › GitHub Pages: tour works without a backend (1.3s)
+
+  5 passed (18.6s)
+[INFO] of that time, something waited for the disk in 10 %, for memory in 0 %, for a processor in 5 %: so it waited for the network, or on purpose
+[PASS] 2026-12-30T00:05:17Z e2e live: exit 0, 20 s
+
+Total time: 238 s
+
+RESULT (read back from data/audit.db)
+  rule 28  preflight: PASS exit 0, 1 s
+  rule 21  backup: PASS exit 0, 0 s
+  rule 9   patch: PASS exit 0, 0 s
+  rule 28  dependencies: PASS exit 0, 1 s
+  rule 3   unit tests: PASS exit 0, 22 s
+  rule 20  syntax: PASS exit 0, 3 s
+  rule 4   build: PASS exit 0, 10 s
+  rule 48  page port: PASS exit 0, 0 s
+  rule 48  host probe: PASS data/host_probe.json
+  rule 32  docker stack: PASS exit 0, 2 s
+  rule 29  notes API: PASS exit 0, 1 s
+  rule 48  test browser: PASS exit 0, 3 s
+  rule 29  e2e local: PASS exit 0, 52 s
+  rule 43  commit: PASS exit 0, 0 s
+  rule 47  push: PASS exit 0, 3 s
+  rule 33  deploy: PASS exit 0, 118 s
+  rule 55  live site: PASS exit 0, 2 s
+  rule 29  e2e live: PASS exit 0, 20 s
+DONE. Every required gate passed.
