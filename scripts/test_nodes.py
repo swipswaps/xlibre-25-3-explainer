@@ -8,9 +8,10 @@ import contextlib
 import ctypes
 import io
 import json
+import math
 import os
 import pathlib
-import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -487,8 +488,38 @@ def stall_tests(nodes, work):
     same("what a program has opened is left alone", (said.endswith("ended"), running("opens"), running("forks")), (True, [], old))
     said = do("restart", f"{old[0]}:{tasks.begun_at(old[0])}")
     new = until("forks", 3)
-    same("started again, and not twice", ("was started again. 2 of its processes had to be asked as well" in said, len(new), set(old) & set(new)), (True, 3, set()))
+    same("started again, and not twice", (said, len(new), set(old) & set(new)), ("forks (python3): was started again. 2 of its processes had to be asked as well", 3, set()))
     same("ended with all its processes", ("ended. 2 of its processes" in do("end", f"{new[0]}:{tasks.begun_at(new[0])}"), running("forks")), (True, []))
+    # It ends so quickly that it is gone before the second signal: no error, and its other processes are asked all the same.
+    sent, real = [], tasks.signal.pidfd_send_signal
+
+    def send(handle, what):
+        sent.append(what)
+        if what == signal.SIGCONT:
+            raise ProcessLookupError
+    tasks.signal.pidfd_send_signal = send
+    try:
+        tasks.ask_to_end(3)
+    finally:
+        tasks.signal.pidfd_send_signal = real
+    same("gone before the second signal", sent, [signal.SIGTERM, signal.SIGCONT])
+    # On GitHub this test runs inside a service, and so does what it starts: until 30 Dec 2026 that was taken for the service itself.
+    asked, real = [], (tasks.place_of, tasks.bus)
+    try:
+        for place, first, want in (("/user.slice/user@7.service/app.slice/desk.service", "7", "desk.service"), ("/user.slice/user@7.service/app.slice/desk.service", "6", ""), ("/system.slice/runner.service", "6", ""),
+                                   ("/system.slice/web.service", "7", "web.service"), ("/user.slice/user-7.slice/session-2.scope", "7", ""), ("/user.slice/user-7.slice/user@7.service", "7", "")):
+            tasks.place_of, tasks.bus = lambda _, place=place: place, lambda *words, first=first: asked.append(words) or (0, first)
+            same(f"process 7 in {place} with {first} as its first", tasks.service_of(7), want)
+    finally:
+        tasks.place_of, tasks.bus = real
+    same("your services are asked of your systemd", ["--user" in words for words in asked], [True, True, False, False])
+    # Files that change under a running helper: it goes on sending what belongs together.
+    (work / "copy").mkdir()
+    for file in nodes.HERE.glob("*.py"):
+        (work / "copy" / file.name).write_text(file.read_text())
+    code = ("import nodes, pathlib\nold = nodes.bundle('health')\n(pathlib.Path(nodes.HERE) / 'node_agent.py').write_text('import something_new')\n(pathlib.Path(nodes.HERE) / 'tasks.py').unlink()\nprint(nodes.bundle('health') == old, len(nodes.bundle('view')) > 9000)")
+    done = subprocess.run([sys.executable, "-c", code], cwd=work / "copy", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=False)
+    same("an update does not change what a running helper sends", done.stdout.decode().strip(), "True True")
     # Only what an operation needs is sent, and that is enough for it.
     same("what each needs", [nodes.needs(op) for op in ("view", "windows", "menus")] + [nodes.needs("health") == nodes.PARTS], [("screen", "node_agent"), ("close_windows", "windows", "node_agent"), ("host_probe", "menus", "node_agent"), True])
     # Read from the code and not tried out: that would open the real desktop of whoever runs this, and listen to its sound.
@@ -510,6 +541,23 @@ def stall_tests(nodes, work):
     same("all that each needs is sent along", {op: missing for op, body in branches.items() if (missing := uses(body, {"main"}) - set(nodes.needs(op)))}, {})
     text = nodes.plain(("node_agent",)).decode()
     same("what is left out is there by name, and nothing else", (text.count("not sent along"), "import stalls" in text), (len(nodes.PARTS) - 1, True))
+    # Sound: no more than a second of it is ever on its way, and packed it is small.
+    flow, went = screen.Flow(), []
+    for n in range(200):  # the way stands still from the start until piece 100, then all that was sent arrives
+        if n >= 100:
+            flow.told(json.dumps({"seen": flow.sent}).encode())
+        went.append(flow.may())
+    same("a way that stands still gets one second of sound, and then what is new", (sum(went[:100]), went[50:101], all(went[100:])), (51, [True] + [False] * 49 + [True], True))
+    flow.told(b"nonsense")
+    flow.told(b'{"seen": null}')
+    same("what is no number changes nothing", flow.seen, flow.sent - 1)
+    try:
+        opus = screen.Opus()
+        wave = b"".join(int(9000 * math.sin(2 * math.pi * 440 * n / 48000)).to_bytes(2, "little", signed=True) * 2 for n in range(960 * 10))
+        sizes = [len(opus.pack(wave[n * 3840:(n + 1) * 3840])) for n in range(10)]
+        same("20 ms of sound are packed into less than a tenth", all(3 <= s < 384 for s in sizes), True)
+    except OSError:
+        pass  # this computer has no libopus, so the sound is not packed, and the page says so
     # Half the size, when a whole film does not fit.
     data = bytearray(b"".join(bytes([x, y, 7, 255]) for y in range(8) for x in range(16)))
     small = screen.smaller(data, 16, [4, 2, 8, 4])

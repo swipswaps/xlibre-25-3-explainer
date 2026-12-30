@@ -152,7 +152,7 @@ export default function Desk({ probe, onLive }) {
     if (i >= 0 && next !== undefined) { e.preventDefault(); all[(next + all.length) % all.length].focus(); }
   };
   const quiet = Object.keys(hidden).filter((k) => hidden[k] > Date.now());
-  const needs = live ? attention(state?.nodes || [], state?.radios) : [];
+  const needs = live ? attention(state?.nodes || [], state?.radios, state?.outdated) : [];
   const loud = needs.filter((n) => !quiet.includes(n.key));
   const first = loud[0];
   const hide = (key) => { const now = { ...Object.fromEntries(quiet.map((k) => [k, hidden[k]])), [key]: Date.now() + 86400000 }; setHidden(now); keep(HIDDEN, now); };
@@ -276,8 +276,8 @@ export default function Desk({ probe, onLive }) {
           {far.state !== 'ok' && removal}</span></div>}
       {live && nodes.length > 0 && view !== 'network' && <div className="needs" role="status" data-testid="desk-attention">{first
         ? <><span className={first.kind}>{first.kind === 'bad' ? '✖' : '⚠'} {first.text}</span>
-          <span className="tools">{view !== first.where && <button type="button" className="small" onClick={() => show(first.where, first.node)}>Show it</button>}
-            <button type="button" className="small" title="It is still listed under Network" onClick={() => hide(first.key)}>Hide for a day</button>
+          <span className="tools">{first.where === 'renew' ? <button type="button" className="small primary" title="Programs and windows stay open, and this page connects again by itself" onClick={() => act({ do: 'renew' })}>Start it again</button> : view !== first.where && <button type="button" className="small" onClick={() => show(first.where, first.node)}>Show it</button>}
+            {first.where !== 'renew' && <button type="button" className="small" title="It is still listed under Network" onClick={() => hide(first.key)}>Hide for a day</button>}
             {loud.length > 1 && <small>and {loud.length - 1} more</small>}</span></>
         : <span className="dim">✔ {needs.length ? `Nothing new needs you. ${needs.length} hidden, listed under Network.` : 'Nothing needs you.'}</span>}</div>}
       {far && files && <form className="copy" data-testid="desk-copy" onSubmit={(e) => { e.preventDefault(); const end = (n) => (n === home ? 'here' : n); act({ do: 'copy', from: `${end(files.from)}:${files.path.trim()}`, to: `${end(files.to)}:${files.folder.trim()}` }); }}>
@@ -285,7 +285,7 @@ export default function Desk({ probe, onLive }) {
           <label>{label}<select value={files[end]} onChange={(e) => setFiles({ ...files, [end]: e.target.value })}>{nodes.filter((n) => ['here', 'ok'].includes(n.state)).map((n) => <option key={n.name}>{n.name}</option>)}</select></label>
           <label>{title}<input value={files[what]} placeholder={hint} required={what === 'path'} spellCheck="false" onChange={(e) => setFiles({ ...files, [what]: e.target.value })} /></label></React.Fragment>)}
         <button>Copy</button><small>Nothing is replaced: if it is there already, it is not copied.</small></form>}
-      {live && heard && <><Sound key={`sound ${heard}`} link={link} node={heard} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
+      {live && heard && <><Sound key={`sound ${heard}`} link={link} node={heard} ask={ask} onState={setSoundSaid} />{soundSaid !== 'on' && <p role="status" className="dim" data-testid="desk-sound">{soundSaid ? `${heard}: ${soundSaid}` : `Connecting to the sound of ${heard}…`}</p>}</>}
 
       <form className="find" onSubmit={(e) => { e.preventDefault(); if (found[picked]) { start(found[picked]); setQuery(''); setAt(0); } }}>
         <input ref={box} role="combobox" aria-expanded={found.length > 0} aria-controls="desk-found" aria-activedescendant={found.length ? `desk-found-${picked}` : undefined} aria-label="Find or run anything" autoComplete="off" spellCheck="false"

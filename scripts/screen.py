@@ -27,6 +27,7 @@ Ref: https://www.x.org/releases/current/doc/damageproto/damageproto.txt
 Ref: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/doc/libjpeg.txt
 Ref: https://www.rfc-editor.org/rfc/rfc6386 (VP8) and https://github.com/webmproject/libvpx/blob/main/vpx/vpx_encoder.h
 """
+import contextlib
 import ctypes
 import ctypes.util
 import json
@@ -1119,8 +1120,50 @@ def speed():
     sys.stdout.buffer.flush()
 
 
-def listen():
-    """What the speakers of this computer play: 48000 times a second, two channels of 16 bits, in pieces of 20 ms.
+class Opus:
+    """Packs 20 ms of sound into about 240 bytes instead of 3840. Not packed, it takes 1.5 Mbit/s: on a way of 2 Mbit/s, with a video, the
+    pictures then came 6 s late in a test, and 0.2 s late without sound.
+    Ref: https://opus-codec.org/docs/opus_api-1.5/group__opus__encoder.html and https://www.rfc-editor.org/rfc/rfc6716"""
+
+    def __init__(self):
+        self.o, error, num, ptr = ctypes.CDLL("libopus.so.0"), ctypes.c_int(), ctypes.c_int, ctypes.c_void_p
+        self.o.opus_encoder_create.restype, self.o.opus_encoder_create.argtypes = ptr, [ctypes.c_int32, num, num, ptr]
+        self.o.opus_encode.argtypes = [ptr, ptr, num, ptr, ctypes.c_int32]
+        self.e = self.o.opus_encoder_create(48000, 2, 2049, ctypes.byref(error))  # 2049: music as well as speech
+        if not self.e:
+            raise OSError(f"opus: error {error.value}")
+        self.o.opus_encoder_ctl(ptr(self.e), num(4002), ctypes.c_int32(96000))  # bits a second
+        self.o.opus_encoder_ctl(ptr(self.e), num(4010), ctypes.c_int32(5))  # how much work, of 10
+        self.out = ctypes.create_string_buffer(4000)
+
+    def pack(self, piece):
+        size = self.o.opus_encode(self.e, piece, 960, self.out, len(self.out))
+        if size < 0:
+            raise OSError(f"opus: error {size}")
+        return self.out.raw[:size]
+
+
+class Flow:
+    """Sound that waits on the way is worth nothing. The page says which piece it has; when a second of them is on its way, leave some
+    out until nearly all have arrived. So a way that is too narrow gives gaps, and not a delay that grows."""
+
+    def __init__(self, most=50, few=5):
+        self.sent, self.seen, self.most, self.few, self.holds = 0, 0, most, few, False
+
+    def told(self, line):
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            self.seen = max(self.seen, int(json.loads(line).get("seen") or 0))
+
+    def may(self):
+        waits = self.sent - self.seen
+        self.holds = waits > (self.few if self.holds else self.most)
+        self.sent += not self.holds
+        return not self.holds
+
+
+def listen(how=""):
+    """What the speakers of this computer play: 48000 times a second, two channels of 16 bits, in pieces of 20 ms. HOW: opus or raw,
+    each piece with its length in two bytes ahead of it; without it as before, for a page that does not know that.
     Ref: https://www.freedesktop.org/software/pulseaudio/doxygen/simple.html"""
     class Spec(ctypes.Structure):
         _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
@@ -1138,18 +1181,28 @@ def listen():
     if not link:
         raise SystemExit(f"no sound server of yours answers there ({(names.pa_strerror(error) or b'unknown').decode()}). Is somebody logged in at its screen as you?")
 
+    pack, flow = None, Flow()
+    if how == "opus":
+        try:
+            pack = Opus()
+        except (OSError, AttributeError):
+            how = "raw"  # and the page says so
+
     def until_gone():
-        while sys.stdin.buffer.read(4096):
-            pass
+        for line in sys.stdin.buffer:
+            flow.told(line)
         os._exit(0)
     threading.Thread(target=until_gone, daemon=True).start()
-    out.write(b'{"ready": 1}\n')
+    out.write(json.dumps({"ready": 1, **({"as": how} if how else {})}).encode() + b"\n")
     out.flush()
     silent, nothing = 0, bytes(len(piece))
     while p.pa_simple_read(link, piece, len(piece), ctypes.byref(error)) == 0:
         silent = silent + 1 if piece.raw == nothing else 0
         if silent < 25 or silent % 500 == 0:  # silence is not sent, except once in 10 s to notice when nobody listens
-            out.write(piece.raw)
+            if how and not flow.may():
+                continue
+            data = pack.pack(piece) if pack else piece.raw
+            out.write((len(data).to_bytes(2, "big") if how else b"") + data)
             out.flush()
     raise SystemExit("the sound ended: " + (names.pa_strerror(error) or b"unknown").decode())
 # END screen.py

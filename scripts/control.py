@@ -3,6 +3,7 @@
 
   control.py start       start it if needed, then open the page (same as: xlab.sh control)
   control.py stop        end it. Your programs stay open
+  control.py renew       after an update: if it runs and is older than the files, start it again. Open pages go on
   control.py nodes NAME=ADDRESS ...    add your other computers, then the same as start
   control.py menu        put an entry for this desk in your desktop's menu
   control.py site        the same as start, but shows your page inside the project's public site
@@ -89,6 +90,25 @@ class Refused(Exception):
 
 def version():
     return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("control.py", "nodes.py", "paths.py", "pulse.py", "history.py", *(p + ".py" for p in nodes.PARTS)))).hexdigest()[:16]
+
+
+class Files:
+    """Do the files on the disk still belong to this running helper? Looks at their times, and reads them only when one has changed."""
+
+    def __init__(self):
+        self.mine, self.seen, self.old = version(), self.times(), False
+
+    @staticmethod
+    def times():
+        return sorted((p.name, p.stat().st_mtime_ns) for p in HERE.glob("*.py"))
+
+    def outdated(self):
+        try:
+            if (now := self.times()) != self.seen:
+                self.old, self.seen = version() != self.mine, now
+        except OSError:
+            pass  # one is being replaced just now
+        return self.old
 
 
 def page():
@@ -446,16 +466,17 @@ def screen_env(name):
 class Look:
     """The desktop or the sound of a node, for as long as one page has it open."""
 
-    def __init__(self, node, every, op, way=None, tell=None):
+    def __init__(self, node, every, op, way=None, tell=None, words=()):
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
         self.how, self.tell = [], tell  # what the node said about the picture, once in a second
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
-        argv, text = nodes.agent(node, every, op, share=False, way=way)
+        argv, text = nodes.agent(node, every, op, *words, share=False, way=way)
         with open(self.note, "wb") as err:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
         self.write(text)
         ready = self.head()[0]  # what comes next must not arrive together with the program itself
+        self.sound = ready.get("as", "")  # "opus", "raw", or "" for a page from before 30 Dec 2026: pieces without their length
         self.control, began = ready.get("control"), min(float(ready.get("began") or 0), time.monotonic() - self.since)
         self.steps = {"signing in": time.monotonic() - self.since - began, "starting there": began}
         self.news = {}  # to be sent with the next picture
@@ -483,10 +504,16 @@ class Look:
         """Whole pictures or pieces of sound, one after another."""
         try:
             while self.op == "listen":
-                piece = self.proc.stdout.read(3840)
-                if len(piece) < 3840:
+                size = self.proc.stdout.read(2) if self.sound else b""
+                if self.sound and len(size) < 2:
                     return
-                yield piece
+                long = int.from_bytes(size, "big") if self.sound else 3840
+                piece = self.proc.stdout.read(long)
+                if len(piece) < long:
+                    return
+                self.count["pieces"] += 1
+                self.count["bytes"] += long
+                yield size + piece
             while True:
                 head, line = self.head()
                 if "clip" in head:  # what was copied there. It goes to the page that shows the desktop, and nowhere else
@@ -512,6 +539,9 @@ class Look:
     def end(self):
         self.proc.terminate()
         took, n = time.monotonic() - self.since, self.count
+        if self.op == "listen" and n["pieces"]:
+            print(f"{self.name}: sound for {took:.0f} s, {'packed with Opus' if self.sound == 'opus' else 'not packed'}, {n['bytes'] / 20 / n['pieces'] / 125:.2f} Mbit/s while something played", flush=True)
+            n.clear()
         if self.op == "view" and n["pictures"]:
             print(f"{self.name}: opened in {self.opened()}. Live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
                   f"parts as film {n['vp8']}, JPEG {n['jpeg']}, PNG {n['png']}{self.held(self.how)}", flush=True)
@@ -795,7 +825,7 @@ class Control:
         self.far = Far(self.news)
         self.feeds = Feeds(self.far)
         self.far.tell, self.far.store, self.far.keep = self.feeds.history.tell, self.feeds.history, lambda: self.feeds.keep
-        self.looks, self.opening = {}, threading.Lock()
+        self.looks, self.opening, self.files = {}, threading.Lock(), Files()
         self.far.viewed = lambda: {k.name for k in list(self.looks.values()) if k.op == "view" and k.proc.poll() is None}
         self.lists, self.listed, self.reading = None, "", threading.Lock()
 
@@ -834,7 +864,7 @@ class Control:
         if since:
             self.news.wait(since, 25)
         now = self.news.now()  # read first: a change during the next line is then sent again, not lost
-        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown(), "recording": self.feeds.keep, "radios": self.far.mine}
+        return {"now": now, "menus": menus.stamp(), "screens": self.screens(), "windows": [w for w in self.eyes.rows.get("", []) if not w["title"].endswith(TITLE)], "jobs": self.jobs.shown(), "nodes": self.far.shown(), "recording": self.feeds.keep, "radios": self.far.mine, "outdated": self.files.outdated()}
 
     def items(self, node=""):
         return self.far.items(node) if node else menus.plain(self.menus())
@@ -876,14 +906,14 @@ class Control:
             return store.messages(names, start, end, int(number("level", 4)), words.get("find", "")[:200], words.get("program", ""), words.get("run", ""), words.get("group") != "no", int(min(500, number("most", 100))))
         raise Refused("unknown request")
 
-    def look(self, name, by, op):
-        """The desktop or the sound of a node, for the page that calls itself BY."""
+    def look(self, name, by, op, sound=""):
+        """The desktop or the sound of a node, for the page that calls itself BY. SOUND: what that page can play."""
         node = self.far.node(name)
         if not re.fullmatch(r"[a-z0-9]{4,40}", by):
             raise Refused("not a request that I know")
         way, tell = paths.widest(node) if op == "view" else None, self.feeds.history.tell
         try:
-            look = Look(node, self.far.list, op, way, tell)
+            look = Look(node, self.far.list, op, way, tell, [sound] if sound in ("opus", "raw") else [])
         except Refused as exc:
             if way is None:
                 raise
@@ -905,6 +935,9 @@ class Control:
             return self.news.tell()
         if act == "forget":
             return self.feeds.history.forget()
+        if act == "renew":  # another process does it, since this one ends then
+            subprocess.Popen([sys.executable, str(HERE / "control.py"), "renew"], stdin=subprocess.DEVNULL, start_new_session=True)
+            return None
         if act == "task":  # end, pause or slow down processes, on any node
             items = want.get("items")
             if not isinstance(items, list) or not 0 < len(items) <= 500 or not all(isinstance(i, str) and re.fullmatch(r"\d{1,9}:\d{1,20}", i) for i in items):
@@ -1167,7 +1200,7 @@ def handler(control, key, port, origins):
             self.close_connection = True
             try:
                 self.send_response(200)
-                for name, value in (("Access-Control-Allow-Origin", self.headers["Origin"]), ("Vary", "Origin"), ("Content-Type", "application/octet-stream"),
+                for name, value in (("Access-Control-Allow-Origin", self.headers["Origin"]), ("Vary", "Origin"), ("Content-Type", {"opus": "audio/opus", "raw": "audio/L16"}.get(getattr(look, "sound", ""), "application/octet-stream")),
                                     ("Cache-Control", "no-store"), ("Connection", "close")):
                     self.send_header(name, value)
                 self.end_headers()
@@ -1209,12 +1242,12 @@ def handler(control, key, port, origins):
                 except (Refused, sqlite3.Error) as exc:
                     self.reply(400, {"error": str(exc)})
             elif path in ("/menus", "/screen", "/sound"):
-                node, by = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by"))
+                node, by, sound = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by", "as"))
                 try:
                     if path == "/menus":
                         self.reply(200, control.items(node))
                     else:
-                        self.stream(control.look(node, by, "view" if path == "/screen" else "listen"))
+                        self.stream(control.look(node, by, *(["view"] if path == "/screen" else ["listen", sound])))
                 except (Refused, nodes.Problem, ValueError, OSError) as exc:
                     self.reply(400, {"error": str(exc)})
             else:
@@ -1401,6 +1434,38 @@ def connect(info, url, opener, since, public, patience=115):
     raise SystemExit(f"[FAILURE] the page did not connect. {far or 'It did not say why'}. {again}")
 
 
+def leave():
+    """End the running helper so that the next one gets its key and port, and open pages go on."""
+    info = card()
+    stop()
+    if info and info["page"] == page():
+        with os.fdopen(os.open(LAST, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(info, f)
+
+
+def begin():
+    DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(DIR / "control.log", "w") as log:
+        subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(50):
+        if info := card():
+            return info
+        time.sleep(0.1)
+    return fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
+
+
+def renew():
+    """After an update: a helper that runs still has the old program in memory. No page is opened, and none is closed."""
+    info = card()
+    if not info:
+        return "the helper is not running, so there is nothing to renew"
+    if (info["version"], info["page"]) == (version(), page()):
+        return "the helper runs this version already"
+    leave()
+    begin()
+    return "[SUCCESS] the helper runs the version on the disk now. Open pages go on by themselves"
+
+
 def start(public=""):
     find_port()
     try:
@@ -1410,22 +1475,9 @@ def start(public=""):
         fail(f"your local page does not answer at {page()}: {exc}. Start it with: docker compose up -d")
     info = card()
     if info and (info["version"], info["page"]) != (version(), page()):
-        stop()
-        if info["page"] == page():
-            with os.fdopen(os.open(LAST, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-                json.dump(info, f)
+        leave()
         info = None
-    if not info:
-        DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with open(DIR / "control.log", "w") as log:
-            subprocess.Popen([sys.executable, str(HERE / "control.py"), "serve"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-        for _ in range(50):
-            info = card()
-            if info:
-                break
-            time.sleep(0.1)
-        else:
-            fail("the helper did not start: " + host_probe.read(DIR / "control.log")[-500:])
+    info = info or begin()
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
         url, since = address(info, public), datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1474,6 +1526,8 @@ if __name__ == "__main__":
         start(site())
         if fault:
             raise SystemExit(f"[FAILURE] the page is open, but “{sys.argv[2]}” before it failed: {fault!r}"[:400])
+    elif todo == "renew":
+        print(renew())
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")
     elif todo == "menu":

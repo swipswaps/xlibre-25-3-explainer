@@ -29,6 +29,8 @@ THE CONTROL DESK
 
   scripts/xlab.sh control         open the page with working buttons
   scripts/xlab.sh control stop    end the helper; your programs stay open
+  scripts/xlab.sh control renew   after an update: start the helper again, if it is
+                                  still the old one; open pages go on
   scripts/xlab.sh control menu    put it in your desktop's menu. To take it out:
                                   scripts/xlab.sh menu --remove control desk
   scripts/xlab.sh control site    show your own page inside the public site

@@ -33,6 +33,6 @@ export async function follow(link, path, signal) {
       await more();
     }
   };
-  return { bytes, line };
+  return { bytes, line, type: res.headers.get('content-type') || '' };
 }
 export const newName = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => n.toString(16).padStart(2, '0')).join('');

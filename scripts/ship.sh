@@ -379,5 +379,8 @@ if [ "$RC" -eq 0 ] && [ -n "$AFTER" ]; then
   cat "${BACKUP}/gate.txt" >> "$LOG"  # only in the log here: it names your nodes, so it does not belong into the evidence
   if [ "$RC" -ne 0 ]; then echo "The update itself is published and complete. Only this last step failed."; fi
 fi
+# Whatever happened above: the control desk's helper must not go on with files that are not there any more. When the build on GitHub
+# failed on 30 Dec 2026, the last step was left out, and the old helper sent new files to the nodes. It says so if there is nothing to do.
+printf 'control desk: '; bash scripts/xlab.sh control renew || echo "its helper could not be renewed. Start it with: scripts/xlab.sh control" >&2
 exit "$RC"
 # END ship.sh

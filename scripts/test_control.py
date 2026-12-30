@@ -73,6 +73,56 @@ def opened_tests():
     same("how long it took comes with the second one", [list(line.get("opened", {})) for line in lines], [[], ["signing in", "the first picture"], [], []])
 
 
+def sound_tests():
+    """Sound with the length ahead of each piece, and without for a page that does not know that."""
+    import control
+    for name, sound, sent, want in (("packed", "opus", b"\0\3abc\0\1d", [b"\0\3abc", b"\0\1d"]), ("cut off", "opus", b"\0\3abc\0\5d", [b"\0\3abc"]), ("as before", "", bytes(3840) + b"x", [bytes(3840)])):
+        look = control.Look.__new__(control.Look)
+        look.op, look.sound, look.count, look.proc = "listen", sound, collections.Counter(), types.SimpleNamespace(stdout=io.BytesIO(sent))
+        same(f"sound, {name}", list(look.pieces()), want)
+
+
+def files_tests(work):
+    """An update under a running helper: it notices, and only what it is made of counts."""
+    import control
+    real, folder = control.HERE, work / "files"
+    folder.mkdir()
+    for file in real.glob("*.py"):
+        (folder / file.name).write_text(file.read_text())
+    control.HERE = folder
+    try:
+        files = control.Files()
+        seen = [files.outdated()]
+        (folder / "test_nodes.py").write_text("# a test is no part of it")
+        seen.append(files.outdated())
+        old = (folder / "screen.py").read_text()
+        (folder / "screen.py").write_text(old + "# new\n")
+        seen += [files.outdated(), files.outdated()]
+        (folder / "screen.py").write_text(old)  # the update was taken back
+        seen.append(files.outdated())
+    finally:
+        control.HERE = real
+    same("the helper knows that it is outdated", seen, [False, False, True, True, False])
+
+
+def renewed(run, last):
+    """After an update without its last step: the helper is started again with the same key and port, once, and never when none runs."""
+    def test(me):
+        ask = lambda: subprocess.run([sys.executable, str(HERE / "control.py"), "renew"], env=run.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=False).stdout.decode().strip()  # noqa: E731
+        card = pathlib.Path(run.env["XDG_RUNTIME_DIR"]) / "xlab/control.json"
+        same("nothing to renew", ask(), "the helper runs this version already")
+        card.write_text(json.dumps({**me, "version": "an old one"}))
+        said, now = ask(), json.loads(card.read_text())
+        same("renewed", (said.startswith("[SUCCESS]"), now["port"], now["key"], now["pid"] != me["pid"], last.exists()), (True, me["port"], me["key"], True, False))
+        os.kill(now["pid"], 15)
+        for _ in range(50):
+            if not card.exists():
+                break
+            time.sleep(0.1)
+        same("none runs, so none is started", (ask(), card.exists()), ("the helper is not running, so there is nothing to renew", False))
+    return test
+
+
 def main(folder):
     work = pathlib.Path(folder).resolve()
     entries = entries_of(work)
@@ -81,6 +131,8 @@ def main(folder):
     browser_tests()
     stall_tests()
     opened_tests()
+    sound_tests()
+    files_tests(work)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     # Nothing of yours: with XDG_CONFIG_HOME left in here, this test signed in to your real nodes, and wrote among your settings.
     env = {**{k: v for k, v in os.environ.items() if k != "DISPLAY" and not k.startswith("XDG_")}, "XDG_RUNTIME_DIR": str(work), "XDG_DATA_HOME": str(work / "data"), "XLAB_HISTORY": str(work / "history.db"),
@@ -112,6 +164,8 @@ def main(folder):
     first = run(busy)
     last.write_text(json.dumps({"port": first[0], "key": first[1]}))
     same("also when it was signing in somewhere", run(lambda me: None) == first, True)
+    run.env = env
+    run(renewed(run, last))
     print("fine" if not BAD else "; ".join(BAD))
     sys.exit(1 if BAD else 0)
 

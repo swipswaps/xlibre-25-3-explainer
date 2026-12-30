@@ -303,10 +303,10 @@ def main(op, rest):
         print(json.dumps(units.main(*rest)))
     elif op == "messages" and len(rest) == 1:
         messages.show(int(rest[0]))
-    elif op == "listen" and not rest:
+    elif op == "listen" and rest in ([], ["raw"], ["opus"]):
         env = desktop() or {}
         os.environ["XDG_RUNTIME_DIR"] = env.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        screens.listen()
+        screens.listen(*rest)
     elif op == "screen" and not rest:
         print(screen()[0]["DISPLAY"])
     elif op == "accept" and not rest:

@@ -193,7 +193,7 @@ on its screen, its load, memory and disk. The second row says where the window o
 in windows that are open already. **Copy and paste** then work between both: Ctrl+C there and Ctrl+V here, or the other way round; in a terminal
 Ctrl+Shift+C and Ctrl+Shift+V. Text only, up to 1,000,000 bytes. "Get what was copied there" fetches it without mouse and keyboard.
 "Type what I copied" types it instead, for programs that do not paste. **Hear its sound** plays only the sound,
-for example for a window from that node that is open here. On a slow connection, video comes as a film (VP8) instead of single
+for example for a window from that node that is open here; it is packed with Opus and takes about 0.1 Mbit/s. On a slow connection, video comes as a film (VP8) instead of single
 pictures; the node chooses. The line below the picture says what holds it back: the way there, that computer, or this browser.
 **Why is it slow?** measures both computers in the same seconds, how much each way between them carries, how fast the Wi-Fi cards are
 meanwhile, and says what the history knows about the last 24 hours; in a terminal
@@ -545,6 +545,9 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | --- | --- | --- |
 | "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
 | the picture is slow or rough | the line below it ends with "Held back by": the way there, that computer, or this browser | press "Why is it slow?", or `scripts/xlab.sh node audit NAME`. It lists what it found, the worst first, and what the measurement before said. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the busy computer |
+| the picture comes seconds late | until 30 December the sound was not packed: 1.5 Mbit/s, most of what a narrow way carries, and the picture waited behind it | update this project. "Sound off" shows whether it is that |
+| "the sound comes without being packed" | `libopus` is missing on that node, or this browser cannot unpack Opus ([WebCodecs][s-codecs]) | on the node: `sudo dnf install opus`. Or "Sound off" on a slow way |
+| "No module named" something, on every node; or "the helper behind these buttons still is the old one" | the files were updated, but the helper that runs still is the program from before | "Start it again" on the page, or `scripts/xlab.sh control renew`. Programs and windows stay open |
 | "Its monitor is in standby", or everything there moves about once a second | while a monitor is in standby, the X server gives programs that wait for it a made-up one with 1 picture a second ([source][s-fake]), and keys pressed by a program do not end standby. Until 30 December "Use mouse and keyboard" did not switch it on | update this project. "Use mouse and keyboard" and "Switch it on" do it now, and it stays on while you work there |
 | it takes long until the picture appears | the line below it says which step took how long: signing in, starting there, the first picture. "Starting there" is long when that computer waits for its disk or a processor | "What holds it up?" in the task manager, or `scripts/xlab.sh node why NAME` |
 | what moves is soft, "half the size" | the way is too narrow for a whole film; what stands still becomes exact again | a cable, a better Wi-Fi card, a smaller video window |
@@ -634,8 +637,9 @@ Step by step, with what each one taught:
 | 30 Dec, after 08:17 (local) | A poor picture that stayed poor | Its owner saw that the live picture had become worse, and asked for an audit of computers and connections. A made-up link that changes showed first that the program itself was one cause: when the way only became longer (5 to 90 ms), the node took the longer trip for a jam, sent less, and took the little that it sent for all that the way can carry. In 8 s it fell from 19 to 0.5 Mbit/s and stayed there. Now it lets the way run empty now and then and measures it anew. Looking for the reason of the last stutters found another fault: every 2 s a notice of the X server could be read and forgotten, and then a film stood still. What else slows the real nodes down is not known yet; `node audit` measures it |
 | 30 Dec, after 15:19 (UTC) | Each through the other | `node audit` did not get to measure the nodes: it ended in "maximum recursion depth exceeded", and so did every other command for them: ws24 was to be reached through Darkhouse, and Darkhouse through ws24. How that came about was not seen, but a test makes the same state: both nodes drop out at once, two searches run side by side, and each still sees the other node as reached directly. The fault is as old as the ways through other nodes, and nothing could end that state. Now a choice is checked once more at the moment it is saved, a circle that is on the disk already is not followed and goes away by itself, and the direct way is asked once more before a detour is taken. The part that asks a node again and again also survives a fault of its own now |
 | 30 Dec, after 15:46 (UTC) | A monitor in standby, and who holds a computer up | The audit ran through on the real nodes. ws24 had too much to compute: programs waited for a processor 89 % of the time, OpenCode and Firefox used most. On Darkhouse the disk was busy 99 % of the time, and programs waited for it 66 %; by whom was not known, since the audit did not ask. All six direct ways carried only 1.7 to 3.7 Mbit/s, all through one USB Wi-Fi card of lighthouse that agrees on 48 to 54 Mbit/s. An earlier estimate here, about half of 54, was far too hopeful. And its owner found Darkhouse in standby: "Use mouse and keyboard" had never switched a monitor on, an omission of this project. Now it does, a view opens in a third of the time on such a way, a film comes with half the size when a whole one does not fit, and the task manager says who holds a computer up, proves it, and measures again after each step. On the way came three more faults: two questions to one node at once shared a file, a page that was still open from the version before stopped at a new line of the helper, and ending a program could leave some of its processes, so that a restart doubled the load |
+| 30 Dec, after 17:25 (UTC) | One test that failed, and what hung on it | The update before did not get onto the live site: on GitHub a new test failed, "started again, and not twice". There everything runs inside a service, and "Restart" took each program in a service for the service itself. On a desktop that could have restarted all that a service holds, so the test was right, and no computer here had shown it. The failed step then left out the last one, which starts the control desk's helper again. So the old helper went on with new files under it, and both nodes answered `No module named 'stalls'`. Now a helper keeps what it was started with, notices an update, and is renewed whatever happened before. Running that test again and again found one more: a program that ended very quickly counted as "has ended already", in 4 of 25 tries, and its other processes stayed. Its owner also saw that video came late. A picture with a clock in it showed why: the sound was sent without being packed, 1.5 of the 1.7 to 3.7 Mbit/s that those ways carry |
 
-Six rules came out of the mistakes on the way:
+Seven rules came out of the mistakes on the way:
 
 1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
 2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
@@ -643,6 +647,7 @@ Six rules came out of the mistakes on the way:
 4. **Close programs the way a person does**, so that they can save and undo what they changed.
 5. **Test with things made for the test.** Never with your files, settings or profile. Two tests broke this rule; see 29 December, after 18:07 and after 20:21.
 6. **An exit code of 0 is no proof.** Read what the program printed as well.
+7. **Test it the way it will run.** GitHub runs everything inside a service, and no computer here did. And an update has to work when only half of it arrives.
 
 ## Where we are
 
@@ -664,8 +669,9 @@ As of 2026-12-30. Everything described here is on `main` and on the [live site][
 | Where a slow sign-in spends its time | new on 28 December | between containers, with a slow start file on one of them. On the real nodes, 28 December 21:47 (UTC), nothing was slow |
 | Installation with one command | new on 29 December | 78 checks with real Docker before every publication, on GitHub: ports taken, a second copy, changes of your own, no Internet, a version that cannot be built, removal. Also through ssh, from a container, and on lighthouse, where it updated the copy that was there. Not yet with SELinux: Docker on lighthouse does not use it, and on ws24, which does, only `--check` has run |
 | The live picture on a way that changes; `node audit` | new on 30 December | with a made-up link and a real X server, old and new version one after the other, see below; the same decisions with a clock of their own before every update; the page with a node behind a way of 5 and one of 30 Mbit/s. On the real nodes, 30 December 15:19 (UTC), it failed at a circle of ways. At 15:46 (UTC) it ran through and named what each node is short of, see [above](#how-we-got-here) |
-| Who holds a computer up, the proof, limits, restart | new on 30 December | with made-up loads on a second computer in a container: one that computes, one that writes. Both were named, and proven for the right reason. Restart, pause, end, "goes on even if the experiment is killed" before every update. The limit: a real systemd moved the processes into a group of their own, but the kernel of that test has no such control, so whether it really slows down is read back and said on your computers; not yet seen there |
+| Who holds a computer up, the proof, limits, restart | new on 30 December | with made-up loads on a second computer in a container: one that computes, one that writes. Both were named, and proven for the right reason. Restart, pause, end, "goes on even if the experiment is killed" before every update. The limit: a real systemd moved the processes into a group of their own, but the kernel of that test has no such control, so whether it really slows down is read back and said on your computers; not yet seen there. On the real nodes, 30 December 17:29 (UTC), `node why` named who used most: on ws24 Firefox (105 % of one processor) and OpenCode (49 % and 24 %), with its monitor in standby; on Darkhouse Firefox (148 %). None of that is proven there yet |
 | Standby, half the size, a quicker start | new on 30 December | with a real X server that was told to be in standby, and on made-up links, see below. Not yet on the real nodes |
+| Packed sound; a helper that is renewed | new on 30 December | on a real network card of a container, limited by the kernel to 2 and 3.5 Mbit/s, see below; a tone of 440 Hz arrives as one, unpacked by Chromium and by Firefox. An old helper, new files under it, the same error as on the real nodes, and `renew`: then it was gone |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -736,6 +742,14 @@ So each has at least two reserves that need no other node.
   | until the first picture is there | 1.9 s | 0.6 s |
   | what is sent for that | 226 kB of program, 110 kB of picture | 34 kB and 17 kB |
   | pictures in the first second, at 2 Mbit/s | 3 to 4 | 18 to 19 |
+
+  How late the picture is, with the sound on. Measured on 30 December: a window on the node shows the time, and the page compares it with the clock. 2 Mbit/s, a picture that zooms, with noise in it; three times each:
+
+  | Version | The middle of all pictures is late by | New pictures/s |
+  | --- | --- | --- |
+  | 30 December, 15:41 (UTC) | 8.3 s, 9.4 s and 0.4 s | 1, 1 and 4 |
+  | 17:27 (UTC), half the size | 0.5 s, 0.7 s and 0.6 s | 5, 4 and 5 |
+  | now, with packed sound | 0.3 s, three times | 10, 9 and 10 |
 
   A film with half the width and height, for a picture that zooms, 1280x720. SSIM says how close it is to the original; 1 is the same:
 
@@ -850,6 +864,8 @@ What this project relies on, in the words of those who made it. Each quote was c
 | small pictures quickly | [libjpeg-turbo][s-jpeg], README | "uses SIMD instructions to accelerate baseline JPEG compression and decompression" |
 | the film | [RFC 6386][s-vp8], VP8, section 2 | "VP8 works exclusively with an 8-bit YUV 4:2:0 image format." |
 | the sound of the speakers | [pacat manual][s-monitor], PulseAudio | "can be used to specify the default sink, source and monitor respectively" |
+| packing it | [RFC 6716][s-opus], Opus, abstract | "This document defines the Opus interactive speech and audio codec." |
+| unpacking it in the browser | [WebCodecs][s-codecs], W3C | "Returns a promise indicating whether the provided config is supported" |
 | recording it | [PulseAudio simple API][s-simple] | "designed for applications with very basic sound playback or capture needs" |
 | the same with PipeWire | [pipewire-pulse manual][s-pw] | "This daemon is a drop-in replacement for the PulseAudio daemon." |
 | silence until you click | [Web Audio API][s-audio], W3C | "A user agent may disallow this initial transition" |
@@ -976,6 +992,8 @@ container images that are downloaded have licenses of their own.
 [s-nmpolicy]: https://bugzilla.redhat.com/show_bug.cgi?id=1145646
 [s-getdocker]: https://github.com/docker/docker-install/blob/master/install.sh
 [s-psi]: https://docs.kernel.org/accounting/psi.html
+[s-opus]: https://www.rfc-editor.org/rfc/rfc6716
+[s-codecs]: https://www.w3.org/TR/webcodecs/#audiodecoder-interface
 [s-psiwho]: https://lkml.iu.edu/2607.0/04766.html
 [s-sched]: https://docs.kernel.org/scheduler/sched-stats.html
 [s-use]: https://www.brendangregg.com/usemethod.html

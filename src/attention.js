@@ -5,10 +5,12 @@
 export const fine = (card) => ['healthy', 'direct'].includes(card.state);
 const FULL = 90; // percent of a disk or of the memory
 
-export function attention(nodes, mine) {
+export function attention(nodes, mine, outdated) {
   const home = nodes.find((n) => n.state === 'here')?.name || 'this computer';
   const computers = [{ name: 'here', called: home, radios: mine }, ...nodes.filter((n) => n.state !== 'here').map((n) => ({ name: n.name, called: n.name, radios: n.radios, node: n }))];
-  return computers.flatMap(({ name, called, radios, node }) => {
+  // Buttons of this page can be newer than the helper that has to obey them.
+  const helper = outdated ? [{ rank: -1, kind: 'warn', key: 'here helper', text: 'This project was updated, but the helper behind these buttons still is the old one', node: 'here', where: 'renew' }] : [];
+  return [...helper, ...computers.flatMap(({ name, called, radios, node }) => {
     const out = [];
     const add = (rank, kind, key, text, where = 'network') => out.push({ rank, kind, key: `${name} ${key}`, text, node: name, where });
     const cards = radios?.cards || [];
@@ -28,5 +30,5 @@ export function attention(nodes, mine) {
     if (node?.health?.disk >= FULL) add(3, 'warn', 'disk', `the disk of ${called} is ${node.health.disk} % full`, 'tasks');
     if (node?.health?.memory >= FULL) add(3, 'warn', 'memory', `the memory of ${called} is ${node.health.memory} % used`, 'tasks');
     return out;
-  }).sort((a, b) => a.rank - b.rank);
+  })].sort((a, b) => a.rank - b.rank);
 }

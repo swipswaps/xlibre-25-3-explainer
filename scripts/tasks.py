@@ -264,6 +264,14 @@ def parts_of(pids):
     return out
 
 
+def ask_to_end(handle):
+    """A paused one would never hear it, so it is told to go on as well. By then it can have ended: that is what was asked for, and no
+    error. Until 30 Dec 2026 that counted as "has ended already", in 4 of 25 tries, and its other processes stayed."""
+    signal.pidfd_send_signal(handle, signal.SIGTERM)
+    with contextlib.suppress(OSError):
+        signal.pidfd_send_signal(handle, signal.SIGCONT)
+
+
 def gone(handles, seconds):
     """Wait for them, and say which are still there. A handle can be read when its process has ended."""
     until, left = time.monotonic() + seconds, list(handles)
@@ -280,8 +288,7 @@ def others_too(parts):
     left = gone(parts, 3)
     for handle in left:
         with contextlib.suppress(OSError):
-            signal.pidfd_send_signal(handle, signal.SIGTERM)
-            signal.pidfd_send_signal(handle, signal.SIGCONT)
+            ask_to_end(handle)
     still = gone(left, 3)
     for handle in still:
         os.close(handle)
@@ -312,9 +319,10 @@ def act(action, targets):
         try:
             name = stat_of(pid)[1]
             if action in SIGNALS:
-                signal.pidfd_send_signal(handle, SIGNALS[action])
                 if action == "end":
-                    signal.pidfd_send_signal(handle, signal.SIGCONT)  # a paused one would never hear it
+                    ask_to_end(handle)
+                else:
+                    signal.pidfd_send_signal(handle, SIGNALS[action])
             else:
                 for thread in os.listdir(f"/proc/{pid}/task"):
                     disk_turn(int(thread), action == "slower")
@@ -414,13 +422,26 @@ def limit(pairs, percent, folder="/sys/fs/cgroup"):
     raise SystemExit(f"{name}: systemd took the order, but the kernel does not limit it (cpu.max says {now or 'nothing'}). Pause it, or let others go first")
 
 
+def service_of(pid):
+    """The service whose main process this is, or nothing. Others can run inside a service too, such as what a desktop has started for
+    you: then starting that service again would end everything in it. Until 30 Dec 2026 it was taken for the service itself.
+    Ref: https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html (MainPID)"""
+    place = place_of(pid)
+    unit = place.rsplit("/", 1)[-1]
+    if not unit.endswith(".service") or unit.startswith("user@"):
+        return ""
+    code, said = bus("systemctl", *(["--user"] if "/user@" in place else []), "show", "--property=MainPID", "--value", unit)
+    if code:
+        raise SystemExit(f"it runs inside the service {unit}, and whether it is that service is not known: {said[-200:]}")
+    return unit if said == str(pid) else ""
+
+
 def restart(pairs):
     """End a program the way it is meant to end, and start it again with the same words, folder and settings."""
     rows = yours(pairs, "started again")
     top = rows[0]
     pid, name = top["pid"], top["name"]
-    unit = place_of(pid).rsplit("/", 1)[-1]
-    if unit.endswith(".service") and not unit.startswith("user@"):
+    if unit := service_of(pid):
         code, said = bus("systemctl", "--user", "restart", unit) if "/user@" in place_of(pid) else (1, f"it is a service of the system. An administrator can, in a terminal: sudo systemctl restart {unit}")
         if code:
             raise SystemExit(f"{name}: {said[-300:]}")
@@ -441,8 +462,7 @@ def restart(pairs):
     if not program:
         raise SystemExit(f"{name}: its program {exe} is not there any more, so it was not ended")
     handle, parts = os.pidfd_open(pid), parts_of({pid})
-    signal.pidfd_send_signal(handle, signal.SIGTERM)
-    signal.pidfd_send_signal(handle, signal.SIGCONT)
+    ask_to_end(handle)
     if not select.select([handle], [], [], 12)[0]:
         raise SystemExit(f"{name}: still there after 12 s. It may ask you to save something. Answer it, then start it again")
     asked = others_too(parts)

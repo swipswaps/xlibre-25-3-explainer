@@ -157,12 +157,15 @@ def quiet_env():
     return {**os.environ, "SSH_ASKPASS_REQUIRE": "never", "LC_ALL": "C.UTF-8"}
 
 
+# Read once, at the start. A helper that goes on running during an update would otherwise send the new files with its old list of them:
+# on 30 Dec 2026 both nodes answered "No module named 'stalls'" that way.
+SOURCES = {name: (HERE / f"{name}.py").read_text() for name in PARTS}
 STARTS_IN = {"view": "screen", "speed": "screen", "listen": "screen", "window": "windows", "windows": "windows", "start": "menus", "menus": "menus"}
 
 
 @functools.lru_cache(maxsize=None)
 def needs(op):
-    """The modules for OP: the one that does it, and what that imports, and so on. Read from the files, so that it cannot be forgotten."""
+    """The modules for OP: the one that does it, and what that imports, and so on. Read from their text, so that it cannot be forgotten."""
     if op not in STARTS_IN:
         return PARTS
     found, more = {"node_agent"}, [STARTS_IN[op]]
@@ -170,7 +173,7 @@ def needs(op):
         name = more.pop()
         if name in PARTS and name not in found:
             found.add(name)
-            more += re.findall(r"^[ \t]*(?:import|from) (\w+)", (HERE / f"{name}.py").read_text(), re.M)
+            more += re.findall(r"^[ \t]*(?:import|from) (\w+)", SOURCES[name], re.M)
     return tuple(p for p in PARTS if p in found)
 
 
@@ -185,7 +188,7 @@ def plain(parts):
     lines = ["import sys, types", "def _add(name, text):", "    m = types.ModuleType(name); m.__file__ = '/nonexistent/scripts/' + name + '.py'",
              "    sys.modules[name] = m; exec(compile(text, name, 'exec'), m.__dict__); return m"]
     lines += [f"sys.modules[{name!r}] = types.ModuleType({name!r}, 'not sent along')" for name in PARTS if name not in parts]
-    lines += [f"_add({name!r}, {(HERE / (name + '.py')).read_text()!r})" for name in PARTS if name in parts]
+    lines += [f"_add({name!r}, {SOURCES[name]!r})" for name in PARTS if name in parts]
     lines += ["_a = sys.modules['node_agent']; _a.PROGRAM, _a.SOURCE, _a.LENGTH = None, None, int(sys.argv[1])"]
     lines += ["if sys.argv[2] == 'watch': _a.PROGRAM = " + repr(PROGRAM) + "; _a.SOURCE = _own", "_a.main(sys.argv[2], sys.argv[3:])"]
     return "\n".join(lines).encode() + b"\n"
