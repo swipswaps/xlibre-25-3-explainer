@@ -48,6 +48,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
 XLAB = str(HERE / "xlab.sh")
@@ -114,22 +115,26 @@ def target(node):
     return (node["user"] + "@" if node.get("user") else "") + node["address"]
 
 
-def route(node, nodes):
+def route(node, nodes, past=()):
     out = ["-p", node["port"]] if node.get("port") else []
     if node.get("via"):
         import paths
         jump = find(node["via"], nodes)
+        if jump["name"] in (*past, node["name"]):
+            raise Problem(f"{jump['name']} would be reached through itself: " + " via ".join([*past, node["name"], jump["name"]]))
         if not is_here(jump):
-            out += paths.through(jump, nodes)
+            out += paths.through(jump, nodes, (*past, node["name"]))
     return out
 
 
-def ssh(node, nodes, *more, share=True, patience=2, way=None, wait=8):
+def ssh(node, nodes, *more, share=True, patience=2, way=None, wait=8, past=()):
     """Never asks, never accepts an unknown or changed server key. One connection serves many calls for a minute.
-    WAY is another address than the usual one (see paths.py); without it, the one that is used now."""
+    WAY is another address than the usual one (see paths.py); without it, the one that is used now. PAST: the nodes that are to be
+    reached by means of this one, so the way to it must not lead through them."""
     import paths
     way = paths.now(node) if way is None else way
-    path = (["-p", node["port"]] if node.get("port") else []) + paths.options(node, nodes, way) if way else route(node, nodes)
+    way = "" if paths.split(way)[1] in past else way
+    path = (["-p", node["port"]] if node.get("port") else []) + paths.options(node, nodes, way, past) if way else route(node, nodes, past)
     # %C names a connection by both ends, not by a program in between. Without the mark, the direct way would go on using
     # a connection that leads through another node. Ref: https://man.openbsd.org/ssh_config#TOKENS
     mark = "".join("-" + hashlib.blake2s(w.encode(), digest_size=4).hexdigest() for w in path if w.startswith("ProxyCommand="))
@@ -588,7 +593,7 @@ def carries(node, nodes, way, seconds=3.0):
     address, relay = paths.split(way)
     direct = not relay and not (not way and node.get("via"))
     ping = ["ping", "-n", "-c", "12", "-i", "0.2", "-W", "1", address or node["address"]]
-    out = {"direct": direct, "empty": audit.pinged(audit.run(*ping, seconds=20)) if direct else {}}
+    out = {"direct": direct, "relay": relay or (not way and node.get("via", "")), "empty": audit.pinged(audit.run(*ping, seconds=20)) if direct else {}}
     argv, text = agent(node, nodes, "audit", "flood", str(seconds), share=False, way=way)
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=RUN) as err, subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=quiet_env()) as proc:
@@ -597,9 +602,16 @@ def carries(node, nodes, way, seconds=3.0):
             proc.stdin.flush()
         while (line := proc.stdout.readline()) not in (b"{}\n", b""):
             pass  # a greeting that the shell there prints
-        busy = threading.Thread(target=lambda: out.update(full=audit.pinged(audit.run(*ping, seconds=20)))) if direct and line else None
-        if busy:
-            busy.start()
+        def meanwhile():
+            if direct:
+                out["full"] = audit.pinged(audit.run(*ping, seconds=20))
+
+        def cards():
+            time.sleep(seconds * 0.6)
+            out["here"] = audit.radios_now()
+        busy = [threading.Thread(target=t) for t in (meanwhile, cards)] if line else []
+        for thread in busy:
+            thread.start()
         # What comes in at the card, not only what this test gets: when the live picture runs meanwhile, both share the way.
         base = f"/sys/class/net/{audit.door(address or node['address'])}/statistics/rx_bytes" if direct else ""
         begun, size, since, tail, card = time.monotonic(), 0, None, b"", 0
@@ -612,8 +624,8 @@ def carries(node, nodes, way, seconds=3.0):
         with contextlib.suppress(OSError):
             proc.stdin.close()
         proc.wait()
-        if busy:
-            busy.join()
+        for thread in busy:
+            thread.join()
         err.seek(0)
         said = err.read().decode(errors="replace").strip()
     if not line or since is None or took < 0.5:
@@ -638,6 +650,9 @@ def audited(names, nodes):
             seen[node["name"]] = json.loads(ask(node, nodes, "audit", "look", str(seconds), seconds=60))
         except (Problem, ValueError) as problem:
             failed[node["name"]] = str(problem)
+        except Exception as fault:  # said below, and the others go on
+            traceback.print_exc()
+            failed[node["name"]] = f"{node['name']}: a fault of this program: {fault!r}"[:300]
     print(f"[INFO] measuring this computer{' and ' if chosen else ''}{', '.join(n['name'] for n in chosen)} for {seconds} s, all at once. Let the live picture run if you want to know what happens then", flush=True)
     threads = [threading.Thread(target=one, args=(n,)) for n in chosen]
     for thread in threads:
@@ -650,40 +665,63 @@ def audited(names, nodes):
     print(audit.told("this computer", here), flush=True)
     for name, row in seen.items():
         print(audit.told(name, row), flush=True)
-    bad, rows = 0, []
+    bad = 0
     for node in chosen:
         name = node["name"]
-        if name in failed:
-            bad += 1
-            print(f"[FAILURE] {paths.PLACES.sub('(address)', failed[name])}", flush=True)
-            continue
-        print(f"[INFO] {name}: how much each direct way carries, one after another", flush=True)
+        before = audit.past(name)
+        print(f"  {name}, {audit.in_words(before)}", flush=True)
         try:
-            found = speed(node, nodes)
+            if name in failed:
+                raise Problem(failed[name])
+            bad += audited_ways(node, nodes, here, seen[name], before)
         except Problem as problem:
-            found, bad = None, bad + 1
+            bad += 1
             print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
-        used, tests, ways = paths.now(node), paths.entry(node).get("tests", {}), []
-        for way in sorted(paths.ways(node, nodes), key=lambda w: w["key"] != used)[:6]:
-            if way["key"] != used and (way["hops"] > 1 or not tests.get(way["key"], {}).get("ok", False)):
-                continue
-            row = {"kind": way["kind"] + (f", {way['card']} there" if way["card"] else ""), "used": way["key"] == used, "key": way["key"], **carries(node, nodes, way["key"])}
-            ways.append(row)
-            print(f"  {'used  ' if row['used'] else '      '} {row['kind']}: " + (f"{row['mbit']} Mbit/s" if "mbit" in row else f"nothing ({paths.PLACES.sub('(address)', row['why'])})")
-                  + (f". An answer takes {row['empty']['ms']:.0f} ms, at most {row['empty']['most']:.0f}, lost {row['empty']['lost']} %" if row["empty"] else "") + (f"; when it is full {row['full']['ms']:.0f} ms" if row.get("full") else ""), flush=True)
-        for row in ways:
-            row["next"] = row["key"] == paths.widest(node, audit.MUCH)
-        texts = audit.reasons(name, here, seen[name], ways, found)
-        rows.append({"at": int(time.time()), "node": name, "ways": [{k: w.get(k) for k in ("kind", "used", "mbit")} for w in ways], **({k: found.get(k) for k in ("read", "jpeg", "film", "load")} if found else {}), "cpu": seen[name]["cpu"], "waits": seen[name]["waits"]})
-        before = earlier(name)
-        print(f"[{'INFO' if texts else 'SUCCESS'}] {name}: " + ("what slows its picture down, the worst first" if texts else "nothing found that would slow its picture down"), flush=True)
-        for n, text in enumerate(texts, 1):
-            print(f"  {n}. {text}", flush=True)
-        if before:
-            print(f"  Before, on {time.strftime('%d %b, %H:%M', time.localtime(before['at']))}: " + ", ".join(f"{w['kind']} {w['mbit']} Mbit/s" for w in before["ways"] if w.get("mbit")) + f"; its processor was busy to {before['cpu']} %", flush=True)
-    if rows:
-        with open(AUDITS, "a") as f:
-            f.writelines(json.dumps(r) + "\n" for r in rows)
+        except Exception as fault:
+            bad += 1
+            traceback.print_exc()
+            print(f"[FAILURE] {name}: a fault of this program: {paths.PLACES.sub('(address)', repr(fault))[:300]}", flush=True)
+    return bad
+
+
+def audited_ways(node, nodes, here, there, before):
+    """One node: how much its ways carry, and everything that slows its picture down. Gives the number of failures."""
+    import audit
+    import paths
+    name, bad, found = node["name"], 0, None
+    print(f"[INFO] {name}: how much each direct way carries, one after another", flush=True)
+    try:
+        found = speed(node, nodes)
+    except Problem as problem:
+        bad += 1
+        print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
+    used, tests, ways, left = paths.now(node), paths.entry(node).get("tests", {}), [], []
+    for way in sorted(paths.ways(node, nodes), key=lambda w: w["key"] != used):
+        kind = way["kind"] + (f", {way['card']} there" if way["card"] else "")
+        if way["key"] != used and (way["hops"] > 1 or len(ways) > 5):
+            continue
+        if way["key"] != used and not tests.get(way["key"], {}).get("ok", False):
+            left += [kind] if way["key"] in tests and not tests[way["key"]].get("away") else []
+            continue
+        row = {"kind": kind, "used": way["key"] == used, "key": way["key"], **carries(node, nodes, way["key"])}
+        ways.append(row)
+        air = [f"{card} {where} {w[k]:.0f}" for where, all_, k in (("there", row.get("tcp", {}).get("cards", {}), "to"), ("here", row.get("here", {}), "from")) for card, w in all_.items() if k in w]
+        print(f"  {'used  ' if row['used'] else '      '} {kind}: " + (f"{row['mbit']} Mbit/s" if "mbit" in row else f"nothing ({paths.PLACES.sub('(address)', row['why'])})")
+              + (f". An answer takes {row['empty']['ms']:.0f} ms, at most {row['empty']['most']:.0f}, lost {row['empty']['lost']} %" if row["empty"] else "") + (f"; when it is full {row['full']['ms']:.0f} ms" if row.get("full") else "")
+              + (f". Wi-Fi speed agreed on meanwhile, in Mbit/s: {', '.join(air)}" if air else ""), flush=True)
+    if left:
+        print(f"         not measured, because the last sign-in failed there: {'; '.join(left)}", flush=True)
+    for row in ways:
+        row["next"] = row["key"] == paths.widest(node, audit.MUCH)
+    texts, last = audit.reasons(name, here, there, ways, found, before), earlier(name)
+    print(f"[{'INFO' if texts else 'SUCCESS'}] {name}: " + ("what slows its picture down, the worst first" if texts else "nothing found that would slow its picture down"), flush=True)
+    for n, text in enumerate(texts, 1):
+        print(f"  {n}. {text}", flush=True)
+    if last:
+        print(f"  Before, on {time.strftime('%d %b, %H:%M', time.localtime(last['at']))}: " + ", ".join(f"{w['kind']} {w['mbit']} Mbit/s" for w in last["ways"] if w.get("mbit")) + f"; its processor was busy to {last['cpu']} %", flush=True)
+    row = {"at": int(time.time()), "node": name, "ways": [{k: w.get(k) for k in ("kind", "used", "mbit")} for w in ways], **({k: found.get(k) for k in ("read", "jpeg", "film", "load")} if found else {}), "cpu": there["cpu"], "waits": there["waits"]}
+    with open(AUDITS, "a") as f:
+        f.write(json.dumps(row) + "\n")
     return bad
 
 
@@ -857,6 +895,7 @@ def main(args):
 
 
 if __name__ == "__main__":
+    sys.tracebacklimit = 12  # the last steps say it; an endless circle once printed 4000 lines
     try:
         sys.exit(main(sys.argv[1:]))
     except Problem as problem:

@@ -51,6 +51,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 
@@ -298,8 +299,8 @@ class Far:
         def work():
             try:
                 self.changed(node, todo())
-            except (nodes.Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
-                print(f"the ways to {name} could not be tested: {exc}", flush=True)
+            except Exception as exc:
+                print(f"the ways to {name} could not be tested: {exc!r}", flush=True)
             finally:
                 self.testing.discard(name)
                 self.news.tell()
@@ -356,6 +357,9 @@ class Far:
             state, text = nodes.why(note.read_text(errors="replace"))
         except (nodes.Problem, OSError) as exc:
             state, text = "failed", str(exc)
+        except Exception as exc:  # a fault of this program. If it ended this thread, nobody would ask this node ever again
+            traceback.print_exc()
+            state, text = "failed", f"a fault of this desk: {exc!r}"[:300]
         moved = name in self.moved  # it was ended here: nobody looks any more, or it comes back at once over another way
         self.moved.discard(name)
         self.rows[name] = {"state": "checking"} if moved else {"state": state, "why": text}
@@ -368,8 +372,8 @@ class Far:
                     self.changed(node, news)
                     self.moved.discard(name)  # there is nothing left to end
                     wait = 0
-        except (nodes.Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
-            print(f"no other way to {name} could be looked for: {exc}", flush=True)
+        except Exception as exc:
+            print(f"no other way to {name} could be looked for: {exc!r}", flush=True)
         self.next[name] = time.monotonic() + wait
         self.procs.pop(name, None)
         self.news.tell()
@@ -497,6 +501,9 @@ class Feed:
                 reason = self.why()
             except (Refused, nodes.Problem, OSError) as exc:
                 reason = str(exc)
+            except Exception as exc:
+                traceback.print_exc()
+                reason = f"a fault of this desk: {exc!r}"[:300]
             with self.feeds.lock:
                 self.rows, self.whole, self.net = {}, None, {}
                 if not self.needed():
@@ -1356,6 +1363,7 @@ def address(info, public=""):
 
 
 if __name__ == "__main__":
+    sys.tracebacklimit = 12  # the last steps say it; an endless circle once printed 4000 lines
     todo = sys.argv[1] if len(sys.argv) == 2 else "start" if len(sys.argv) == 1 else ""
     if sys.argv[1:2] == ["nodes"] and len(sys.argv) > 2:
         try:
@@ -1368,9 +1376,16 @@ if __name__ == "__main__":
     elif todo == "start":
         start()
     elif todo == "site" or sys.argv[1:] in (["site", "speed"], ["site", "tasks"], ["site", "messages"], ["site", "cost"], ["site", "ways"], ["site", "radios"], ["site", "check"]):
+        fault = None
         if todo != "site":
-            nodes.main([sys.argv[2]])
+            try:
+                nodes.main([sys.argv[2]])
+            except Exception as exc:  # the page is opened all the same: it is another thing that you asked for
+                fault = exc
+                traceback.print_exc()
         start(site())
+        if fault:
+            raise SystemExit(f"[FAILURE] the page is open, but “{sys.argv[2]}” before it failed: {fault!r}"[:400])
     elif todo == "stop":
         print("the helper has ended; your programs stay open" if stop() else "the helper was not running")
     elif todo == "menu":

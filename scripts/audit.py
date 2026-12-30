@@ -11,6 +11,7 @@ What each number is, and why it is asked for:
     (link and station; the page does not explain the retries and the survey: general knowledge -- not retrieved)
   * Each way: how much it carries, how long an answer takes on an empty way and on a full one, and what got lost. A sign-in
     can be quick over a way that carries little. Ref: https://www.rfc-editor.org/rfc/rfc7567 (section 1.2: why a full way answers late)
+  * The last 24 hours, from the history on this computer: a way that is fine now may have been bad an hour ago.
 No name of a network and no address is printed. To see whether two ends hear the same access point, only a short hash of its
 address is compared.
 """
@@ -19,12 +20,14 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
 import threading
 import time
 
+BACK = 3  # as in paths.py
 MUCH = 1.3  # a way has to carry so much more than the used one before the live picture changes to it
 WAITS = {"cpu": "a processor", "memory": "memory", "io": "the disk"}
 OWN = ("_own=sys.stdin.buffer.read(int(sys.argv[1]))", "/scripts/control.py", "/scripts/tasks.py", "/scripts/windows.py")  # how this desk's programs are recognised
@@ -64,10 +67,58 @@ def radio(card):
         found = re.search(rf"^\s*{name}:\s*(-?[\d.]+)", where, re.M)
         return kind(found[1]) if found else None
     point = re.search(r"Connected to ([0-9a-f:]{17})", link)
-    out = {"point": hashlib.sha256(point[1].encode()).hexdigest()[:8] if point else "", "signal": of(link, "signal"), "to": of(link, "tx bitrate"), "from": of(link, "rx bitrate"), "band": of(link, "freq"),
+    out = {"point": hashlib.sha256(point[1].encode()).hexdigest()[:8] if point else "", "signal": of(link, "signal") or of(station, "signal") or of(station, "signal avg"), "to": of(link, "tx bitrate"), "from": of(link, "rx bitrate"), "band": of(link, "freq"),
            "sent": of(station, "tx packets", int), "again": of(station, "tx retries", int), "active": of(channel, "channel active time", int), "busy": of(channel, "channel busy time", int),
            "sleeps": "Power save: on" in run("iw", "dev", card, "get", "power_save")}
     return {k: v for k, v in out.items() if v is not None}
+
+
+def radios_now():
+    """All Wi-Fi cards that are connected. While a way is full, the speeds that they agreed on mean something; a card with nothing to
+    do often stays at a low one."""
+    cards = sorted(os.listdir("/sys/class/net")) if os.path.isdir("/sys/class/net") else []
+    out = {c: radio(c) for c in cards if os.path.isdir(f"/sys/class/net/{c}/wireless") or os.path.exists(f"/sys/class/net/{c}/phy80211")}
+    return {c: {k: w[k] for k in ("to", "from", "signal") if k in w} for c, w in out.items() if "to" in w or "from" in w}
+
+
+def past(name, hours=24, file=None):
+    """What the history on this computer says about the way to this node: how many pings to the way in use were answered and how
+    fast, the worst hour, how often another way was taken, and for how long it led through another node."""
+    import history
+    file, since = file or history.FILE, time.time() - hours * 3600
+    try:
+        db = sqlite3.connect(f"file:{file}?mode=ro", uri=True, timeout=5)
+        try:
+            each = db.execute("SELECT at / 3600, sum(sent), sum(got), count(*), avg(CASE WHEN got > 0 THEN ms END) FROM way WHERE node = ? AND used = 1 AND sent > 0 AND at >= ? GROUP BY at / 3600", (name, since)).fetchall()
+            said = db.execute("SELECT last, text FROM message WHERE node = ? AND source = 'task manager' AND who = 'connections' AND last >= ? ORDER BY last", (name, since)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        return {"why": str(exc)}
+    out, sent = {"minutes": sum(e[3] for e in each), "changes": 0, "through": {}}, sum(e[1] for e in each)
+    if sent:
+        worst = max(each, key=lambda e: 1 - e[2] / e[1] if e[1] >= 30 else 0)
+        out.update(lost=round(100 * (1 - sum(e[2] for e in each) / sent)), ms=round(sum((e[4] or 0) * e[1] for e in each) / sent, 1), worst=[worst[0] * 3600, round(100 * (1 - worst[2] / worst[1]))])
+    at, relay = None, ""
+    for when, text in [*said, (time.time(), "")]:
+        found = re.search(r"is now reached by (?:its usual address|\S+(?: via (\S+))?)(?: \(|,)", text)
+        if not found and text:
+            continue
+        if relay:
+            out["through"][relay] = out["through"].get(relay, 0) + round((when - at) / 60)
+        at, relay = when, (found[1] or "") if found else ""
+        out["changes"] += bool(found)
+    return out
+
+
+def in_words(p):
+    """One line about the last 24 hours."""
+    if "why" in p:
+        return f"the history cannot be read: {p['why']}"
+    said = [f"of the pings to the way in use {p['lost']} % got lost, an answer took {p['ms']:.0f} ms on average; the worst hour began at {time.strftime('%H:%M', time.localtime(p['worst'][0]))}, with {p['worst'][1]} % lost" if "lost" in p else "nothing was measured, since no page was open and nothing was recorded"]
+    said += [f"another way was taken {p['changes']} times"] if p["changes"] else []
+    said += [f"it was reached through {relay} for {minutes} min" for relay, minutes in p["through"].items()]
+    return f"in {p['minutes']} minutes of the last 24 h: " * ("lost" in p) + "; ".join(said)
 
 
 def counters():
@@ -144,7 +195,9 @@ def flood(seconds):
     ends, seen = os.environ.get("SSH_CONNECTION", "").split(), {}
 
     def note():
-        time.sleep(seconds * 0.8)
+        time.sleep(seconds * 0.6)
+        seen["cards"] = radios_now()
+        time.sleep(seconds * 0.2)
         said = run("ss", "-tinHO", "state", "established", f"( sport = :{ends[3]} and dport = :{ends[1]} )") if len(ends) == 4 else ""
         for name, form in (("rtt", r"\brtt:([\d.]+)"), ("least", r"\bminrtt:([\d.]+)"), ("again", r"\bbytes_retrans:(\d+)"), ("sent", r"\bbytes_sent:(\d+)")):
             if found := re.search(form, said):
@@ -213,7 +266,7 @@ def short(name, r):
     for card, c in r["cards"].items():
         w = c.get("wifi") or {}
         bad = [t for t in (f"it hears the access point only weakly ({w.get('signal', 0):.0f} dBm)" if w.get("signal", 0) <= -70 else "", f"{w.get('again')} of 100 packets had to be sent again" if w.get("again", 0) >= 10 else "",
-                           f"the channel was busy in {w.get('air')} % of the time, with everybody who uses it" if w.get("air", 0) >= 60 else "", f"it agreed on only {min(w.get('to', 999), w.get('from', 999)):.0f} Mbit/s with the access point" if 6 < min(w.get("to", 999), w.get("from", 999)) < 40 else "") if t]
+                           f"the channel was busy in {w.get('air')} % of the time, with everybody who uses it" if w.get("air", 0) >= 60 else "") if t]
         if bad:
             out.append((65, f"the Wi-Fi card {card} of {name}: " + ", and ".join(bad)))
     return out
@@ -228,7 +281,7 @@ def same_air(here, there):
 def told(name, r):
     """One line with the numbers of one computer."""
     waits = ", ".join(f"{WAITS[k]} {v} %" for k, v in r["waits"].items()) or "not counted there"
-    line = f"  {name}: processor {r['cpu']} % of {r['cores']} cores" + (f" at {r['clock'][0]} of {r['clock'][1]} GHz" if r.get("clock") else "") + f", memory {r['memory']} %, disk {r['disk']} %. Waited for: {waits}. This desk: {r['desk']} % of one core" + ("" if r["lines"] is not None else ". Its journal gave nothing, so it is not known who writes there")
+    line = f"  {name}: processor {r['cpu']} % of {r['cores']} cores" + (f" at {r['clock'][0]} of {r['clock'][1]} GHz" if r.get("clock") else "") + f", memory {r['memory']} %, disk {r['disk']} %. Waited for: {waits}. This desk: {r['desk']} % of one core" + (". Its journal gave nothing, so it is not known who writes there" if r["lines"] is None else ". Lines a second in its journal: " + list_of(r["lines"], "") if r["lines"] else "")
     for card, c in r["cards"].items():
         w = c.get("wifi")
         said = ", ".join(filter(None, (f"{w['signal']:.0f} dBm" if "signal" in w else "", f"agreed on {w.get('to', 0):.0f} and {w.get('from', 0):.0f} Mbit/s" if "to" in w else "", f"sent again {w['again']} %" if "again" in w else "", f"air busy {w['air']} %" if "air" in w else "",
@@ -237,10 +290,23 @@ def told(name, r):
     return line + (f"\n    busiest: {list_of(r['programs'])}" if r["programs"] else "")
 
 
-def reasons(name, here, there, ways, found=None):
-    """Everything that slows the live picture of NAME down, the worst first. WAYS: rows of nodes.carries; one of them is used."""
+def reasons(name, here, there, ways, found=None, before=None):
+    """Everything that slows the live picture of NAME down, the worst first. WAYS: rows of nodes.carries; one of them is used.
+    BEFORE: what past() said."""
     out = short("this computer", here) + short(name, there)
-    used = next((w for w in ways if w["used"]), None)
+    used, before = next((w for w in ways if w["used"]), None), before or {}
+    for relay, minutes in before.get("through", {}).items():
+        if minutes >= 3 and not (used and used.get("relay")):
+            out.append((58, f"in the last 24 h {name} was reached through {relay} for {minutes} min. Then every picture travels twice, and that is slower"))
+    if before.get("lost", 0) >= 3 or before.get("worst", [0, 0])[1] >= 10:
+        out.append((57, f"in the last 24 h {before['lost']} % of the pings to {name} got lost, and {before['worst'][1]} % in the hour from {time.strftime('%H:%M', time.localtime(before['worst'][0]))}"))
+    if used and used.get("relay"):
+        out.append((88, f"{name} is reached through {used['relay']} now, because its direct ways failed. Every picture travels twice. When its usual address answers {BACK} times in a row, that is used again"))
+    # 54 Mbit/s is the most that 802.11a and g can agree on, and about half of it arrives (general knowledge -- not retrieved).
+    for who, cards, way in (("this computer", used.get("here", {}), "from"), (name, used.get("tcp", {}).get("cards", {}), "to")) if used else ():
+        for card, w in cards.items():
+            if 0 < w.get(way, 999) <= 54:
+                out.append((78, f"even while the way is full, the Wi-Fi card {card} of {who} only agreed on {w[way]:.0f} Mbit/s with its access point" + (f" ({w['signal']:.0f} dBm)" if "signal" in w else "") + ", and about half of that can arrive at most. A cable, a newer card, or a place nearer to the access point helps"))
     if used and "mbit" in used:
         other = max((w for w in ways if "mbit" in w and not w["used"]), key=lambda w: w["mbit"], default=None)
         if other and other["mbit"] >= used["mbit"] * MUCH:

@@ -79,6 +79,10 @@ def changing(node):
         seen["stamp"] = None
         everything = dict(read())
         mine = {"for": [node["address"], node.get("port", ""), node.get("via", "")], "known": [], "now": "", "since": 0, "searched": 0, "good": 0, "tests": {}, **json.loads(json.dumps(entry(node)))}
+        relay = split(mine["now"])[1]
+        if relay and leads(relay):  # saved before 30 Dec 2026, see now(). Both begin at their usual address again
+            mine.update(now="", good=0)
+            everything[relay] = {**everything[relay], "now": "" if leads(relay) == node["name"] else everything[relay]["now"]}
         yield mine
         everything[node["name"]] = mine
         part = FILE.with_name(f"ways.json.{os.getpid()}")
@@ -88,9 +92,18 @@ def changing(node):
         seen["stamp"] = None
 
 
+def leads(name):
+    """Through which other node the way to this one goes, as it is saved; "" when it needs none."""
+    return split(read().get(name, {}).get("now", ""))[1]
+
+
 def now(node):
-    """The way that is used now: "" is the usual address."""
-    return entry(node).get("now", "")
+    """The way that is used now: "" is the usual address. A way through a node that needs another node itself does not count. On
+    30 Dec 2026 each of two nodes was to be reached through the other, and every command ended in "maximum recursion depth
+    exceeded". A test gets there when both drop out at once: each search still sees the other node as reached directly."""
+    way = entry(node).get("now", "")
+    relay = split(way)[1]
+    return "" if relay and leads(relay) else way
 
 
 def learn(node, found):
@@ -159,13 +172,14 @@ def alias(name, port):
     return has.get("hostkeyalias") or (host if port == "22" else f"[{host}]:{port}")
 
 
-def options(node, every, way):
-    """For ssh: another address, but still the key of this node. The target stays the usual one, so your settings for it count."""
+def options(node, every, way, past=()):
+    """For ssh: another address, but still the key of this node. The target stays the usual one, so your settings for it count.
+    PAST: the nodes that are to be reached by means of this one."""
     address, relay = split(way)
     out = ["-o", "HostName=" + address.replace("%", "%%"), "-o", "HostKeyAlias=" + alias(nodes.target(node), node.get("port", ""))]
     if not relay:
         return [*out, "-o", "ProxyJump=none"]
-    return out + through(nodes.find(relay, every), every)
+    return out + through(nodes.find(relay, every), every, (*past, node["name"]))
 
 
 # A connection to ARGV[1], port ARGV[2], in the input and output of a command: what "ssh -W" does, without the ssh server's consent.
@@ -200,13 +214,13 @@ except OSError: pass
 os._exit(0)'''
 
 
-def through(jump, every):
+def through(jump, every, past=()):
     """Like -J: the connection goes through another node, which may itself be reached another way or through a third one.
     "ssh -J" and "ssh -W" need the forwarding of the ssh server on that node. Its settings may forbid it, and so do some
     SELinux rules of Fedora 44 and later. A command that runs there as you may connect.
     Ref: https://man.openbsd.org/ssh_config#ProxyCommand and https://bugzilla.redhat.com/show_bug.cgi?id=2523732"""
     host, port = "XLAB-HOST", "XLAB-PORT"
-    first = [*nodes.ssh(jump, every, "-T", share=False), nodes.shlex.join(["python3", "-c", PIPE]) + f" {host} {port}"]
+    first = [*nodes.ssh(jump, every, "-T", share=False, past=past), nodes.shlex.join(["python3", "-c", PIPE]) + f" {host} {port}"]
     # Both ssh and the shell read this line. A % is doubled for ssh; only the place of the address and port are its own.
     return ["-o", "ProxyCommand=" + nodes.shlex.join(first).replace("%", "%%").replace(host, "%h").replace(port, "%p")]
 
@@ -390,7 +404,15 @@ def recover(node, every, told=None, patient=True):
     before = now(node)
     with changing(node) as mine:
         mine["searched"] = time.time()
-    return settle(node, *test(node, every, first=True), before, told)
+    rows, best = test(node, every, first=True)
+    if best and split(best)[1]:
+        # Only a way through another node works. That node answers, so this computer is connected now. If it was not a moment ago,
+        # nothing is wrong with the direct way. Every byte would travel twice, so ask the direct one once more.
+        key = "" if split(before)[1] else before
+        again = {"key": key, "at": int(time.time()), **prove(node, every, key)}
+        rows = [*(r for r in rows if r["key"] != key), again]
+        best = key if again["ok"] else best
+    return settle(node, rows, best, before, told)
 
 
 def settle(node, rows, best, before=None, told=None):
@@ -401,6 +423,8 @@ def settle(node, rows, best, before=None, told=None):
         for r in rows:
             note(mine, r)
         before = mine["now"] if before is None else before
+        # Meanwhile another search may have chosen a way to the node in between that leads through a node. Under this lock it shows.
+        best = next((k for k in [best, *(r["key"] for r in rows if r["ok"])] if k is not None and not (split(k)[1] and leads(split(k)[1]))), None)
         failed = next((r for r in rows if r["key"] == before), {"ok": False, "why": "it failed"})
         if best is None or best == before or mine["now"] != before or failed["ok"]:
             return ""
@@ -440,7 +464,7 @@ def view(node, every):
         return None
     tests = mine.get("tests", {})
     rows = [{"key": w["key"], "address": w["key"] or node["address"], "kind": w["kind"], "card": w["card"], "hops": w["hops"], **tests.get(w["key"], {}), "held": held(tests.get(w["key"], {}))} for w in ways(node, every)]
-    return {"now": mine.get("now", ""), "since": mine.get("since", 0), "slow": verdict(node["name"], rows), "rows": [{**r, "slowest": slowest(r)} for r in rows]}
+    return {"now": now(node), "since": mine.get("since", 0), "slow": verdict(node["name"], rows), "rows": [{**r, "slowest": slowest(r)} for r in rows]}
 
 
 def show(node, every, addresses=True):

@@ -95,12 +95,88 @@ def audit_tests():
             ("weak Wi-Fi", {**good, "cards": {"wlan0": {"mbit": 1, "wifi": {**wifi, "signal": -79.0}}}}, [fine], "only weakly (-79 dBm)"),
             ("a narrow way", good, [{**fine, "mbit": 4.0}], "carries only 4.0"), ("a wider way", good, [{**fine, "mbit": 4.0}, {"kind": "Wi-Fi", "used": False, "mbit": 30.0, "next": True}], "the live picture takes that one"),
             ("a wider way that drops out", good, [{**fine, "mbit": 4.0}, {"kind": "Wi-Fi", "used": False, "mbit": 30.0, "next": False}], "does not take that one"), ("packets get lost", good, [{**fine, "empty": {"lost": 17, "ms": 4.0, "most": 9.0}}], "17 of 100"),
-            ("a card that sleeps", {**good, "cards": {"wlan0": {"mbit": 1, "wifi": {**wifi, "again": 5, "air": 20, "sleeps": True}}}}, [{**fine, "empty": {"lost": 0, "ms": 5.0, "most": 190.0}}], "saves power"), ("sent again", good, [{**fine, "tcp": {"sent": 1000.0, "again": 60.0}}], "6 %")):
+            ("a card that sleeps", {**good, "cards": {"wlan0": {"mbit": 1, "wifi": {**wifi, "again": 5, "air": 20, "sleeps": True}}}}, [{**fine, "empty": {"lost": 0, "ms": 5.0, "most": 190.0}}], "saves power"), ("sent again", good, [{**fine, "tcp": {"sent": 1000.0, "again": 60.0}}], "6 %"),
+            ("slow Wi-Fi here, while full", good, [{**fine, "here": {"wlan1": {"from": 54.0, "to": 12.0}}}], "wlan1 of this computer only agreed on 54"), ("slow Wi-Fi there, while full", good, [{**fine, "tcp": {"cards": {"wlan0": {"to": 48.0, "signal": -70.0}}}}], "wlan0 of attic only agreed on 48 Mbit/s with its access point (-70 dBm)"),
+            ("a card that does nothing may be at a low speed", {**good, "cards": {"wlan0": {"mbit": 0, "wifi": {**wifi, "to": 12.0, "signal": -75.0}}}}, [{**fine, "here": {"wlan1": {"from": 400.0, "to": 12.0}}}], "only weakly"), ("through another node", good, [{**fine, "relay": "gate"}], "through gate now")):
         said = audit.reasons("attic", here, row, ways)
         same(name, (len(said), word in said[0] if said else said), (1, True))
+    same("an hour ago", [w in " ".join(audit.reasons("attic", here, good, [fine], None, {"lost": 1, "worst": [0, 30], "through": {"gate": 40}})) for w in ("through gate for 40 min", "30 % in the hour")], [True, True])
     same("through the air twice", "twice" in audit.reasons("attic", good, good, [fine])[0], True)
     same("what ping says", (audit.pinged("64 bytes from x: icmp_seq=1 ttl=64 time=3.10 ms\n64 bytes from x: icmp_seq=2 ttl=64 time=9.00 ms\n64 bytes from x: icmp_seq=3 ttl=64 time=4.00 ms\n4 packets transmitted, 3 received, 25% packet loss, time 3003ms\n"), audit.pinged("")), ({"lost": 25, "ms": 4.0, "most": 9.0}, {}))
     same("no address and no name of a network is told", any(w in audit.told("attic", good) for w in ("ab", "10.")), False)
+
+
+def circle_tests(nodes, work):
+    """Two nodes that are both to be reached through the other one: never saved, never followed when it is saved already, and healed."""
+    import control
+    import paths
+    pair = [{"name": "one", "address": "192.0.2.31"}, {"name": "two", "address": "192.0.2.32"}]
+    kept, real, now = nodes.FILE.read_text(), paths.alias, int(time.time())
+    paths.alias = lambda name, port: name
+    try:
+        nodes.save(pair)
+        choice = {}
+        for n in pair:
+            paths.learn(n, [{"address": "198.51.100." + n["address"][-2:], "card": "w", "kind": "Wi-Fi"}])
+        for n in pair:  # both searches list their ways while the other node is still reached directly
+            choice[n["name"]] = next(w for w in paths.ways(n, pair) if w["hops"] == 2)["key"]
+        said = [paths.settle(n, [{"key": "", "ok": False, "why": "off", "at": now}, {"key": choice[n["name"]], "ok": True, "ms": 9, "at": now}], choice[n["name"]]) for n in pair]
+        same("only one of two nodes goes through the other", ([bool(s) for s in said], [paths.now(n) for n in pair]), ([True, False], ["192.0.2.31 via two", ""]))
+        saved = json.loads(paths.FILE.read_text())
+        for n in pair:
+            saved[n["name"]]["now"] = choice[n["name"]]
+        paths.FILE.write_text(json.dumps(saved))
+        paths.seen["stamp"] = None
+        same("a circle that was saved is not followed", ([paths.now(n) for n in pair], paths.view(pair[0], pair)["now"], len(nodes.ssh(pair[0], pair)) > 5), (["", ""], "", True))
+        with paths.changing(pair[0]):
+            pass
+        same("and is gone after the next change", [json.loads(paths.FILE.read_text())[n["name"]]["now"] for n in pair], ["", ""])
+        line = nodes.ssh(pair[0], pair, way=choice["one"], past=("two",))
+        same("not back through the one that is on its way", [w for w in line if w.startswith("ProxyCommand=")], [])
+        round_ = [{**pair[0], "via": "two"}, {**pair[1], "via": "one"}]
+        try:
+            said = str(nodes.ssh(round_[0], round_))
+        except nodes.Problem as problem:
+            said = str(problem)
+        same("a list with a circle says so", said, "one would be reached through itself: one via two via one")
+        # Only the way through the other node worked. Was this computer cut off for a moment? Then the direct way is well again.
+        tested, proved = paths.test, paths.prove
+        try:
+            for well, want in ((True, ""), (False, choice["one"])):
+                paths.test = lambda *_, **__: ([{"key": "", "ok": False, "why": "off", "at": now}, {"key": choice["one"], "ok": True, "ms": 9, "at": now}], choice["one"])
+                paths.prove = lambda *_, well=well: {"ok": well, "ms": 5, "why": "off"}
+                paths.recover(pair[0], pair, patient=False)
+                same(f"asked once more: {well}", paths.now(pair[0]), want)
+        finally:
+            paths.test, paths.prove = tested, proved
+        # A fault of this program ends one attempt, not the thread that asks this node again and again.
+        desk = types.SimpleNamespace(rows={}, procs={"two": None}, moved=set(), next={}, list=pair, WAIT={}, news=types.SimpleNamespace(tell=lambda: None), found=lambda _: None)
+        real_agent, nodes.agent = nodes.agent, lambda *_, **__: 1 / 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                control.Far.follow(desk, pair[1])
+        finally:
+            nodes.agent = real_agent
+        same("a fault is said, and the node is asked again", (desk.rows["two"]["state"], "ZeroDivisionError" in desk.rows["two"]["why"], "two" in desk.procs, "two" in desk.next, "Traceback" in err.getvalue()), ("failed", True, False, True, True))
+    finally:
+        paths.alias = real
+        nodes.FILE.write_text(kept)
+        paths.FILE.unlink(missing_ok=True)
+
+
+def past_tests(work):
+    """What the history says about the last 24 hours."""
+    import audit
+    import history
+    store, now = history.History(work / "past.db"), time.time()
+    for minute in range(120):
+        store.ways([("attic", "", 20, 18 if minute < 60 else 20, 14.0, 1)], at=now - 7200 + 60 * minute)
+    for ago, text, level in ((7000, "attic is now reached by 192.0.2.24 via gate (the usual address, through gate), because x", 4), (5500, "attic is now reached by its usual address, because it answered 3 times in a row", 5), (90000, "attic is now reached by 192.0.2.24 via gate, because x", 4)):
+        store.tell("attic", now - ago, "way", "connections", 0, text, level)
+    p = audit.past("attic", file=work / "past.db")
+    same("the last 24 hours", (p["minutes"], p["lost"], p["ms"], p["changes"], p["through"]), (120, 5, 14.0, 2, {"gate": 25}))
+    same("in words, without an address", ("5 % got lost" in audit.in_words(p), "through gate for 25 min" in audit.in_words(p), "192." in audit.in_words(p)), (True, True, False))
+    same("nothing recorded, or no history", ("nothing was measured" in audit.in_words(audit.past("cellar", file=work / "past.db")), "cannot be read" in audit.in_words(audit.past("attic", file=work / "none.db"))), (True, True))
 
 
 def gpu_tests(work):
@@ -845,6 +921,8 @@ def main(folder):
         pass  # this computer has no libvpx, so there are single pictures only
     picture_tests()
     audit_tests()
+    past_tests(work)
+    circle_tests(nodes, work)
     gpu_tests(work)
     card = work / "drm"
     for name, driver in (("card0", "simple-framebuffer"), ("card1", "amdgpu")):
