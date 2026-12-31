@@ -85,6 +85,22 @@ def together(rows):
     return list(out.values())
 
 
+def gently(*argv):
+    """In front of a command that searches the journal: the disk only while nobody else wants it, and the processor last. On 30 Dec 2026 two such searches kept
+    the hard disk of Darkhouse busy for 99 % of the time, and everything else there waited for it. Whether this desk had started them was not recorded.
+    Ref: https://man7.org/linux/man-pages/man1/ionice.1.html (class 3, idle)"""
+    return [*(["ionice", "-c", "3"] if shutil.which("ionice") else []), *(["nice", "-n", "19"] if shutil.which("nice") else []), *argv]
+
+
+def kernel(run, pattern):
+    """What the kernel said since the start, only lines with PATTERN. Its own memory of that needs no disk, but not every system shows it to everybody; else the
+    journal of a day. RUN runs a command and gives (code, text)."""
+    code, said = run("dmesg")
+    if code:
+        said = run(*gently("journalctl", "-k", "-q", "--no-pager", "-o", "cat", "-S", "-24h", "-g", pattern))[1]
+    return "\n".join(line for line in said.splitlines() if re.search(pattern, line))
+
+
 def journal(*more):
     # Without --all a text over 4096 bytes comes as null, and that is every report of a crash.
     return ["journalctl", "-o", "json", "--all", "--no-pager", "--output-fields=" + FIELDS, *more]
@@ -181,7 +197,7 @@ class Said:
         self.old, self.over = [], threading.Event()
         threading.Thread(target=self.older, daemon=True).start()
         if self.there and follow:
-            proc = self.proc = subprocess.Popen(journal("-f", "--since", f"@{now}", "-n", "all", "-p", "info"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            proc = self.proc = subprocess.Popen(gently(*journal("-f", "--since", f"@{now}", "-n", "all", "-p", "info")), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             threading.Thread(target=self.follow, args=(proc,), daemon=True).start()
 
     def follow(self, proc):
@@ -200,7 +216,7 @@ class Said:
                 self.old = [b"journalctl is not installed there, so messages of the system cannot be read"]
             self.over.set()
             return
-        with subprocess.Popen(journal("--since", f"@{self.since}", "--until", f"@{self.now}", "--reverse", "-n", "2000", "-p", "warning"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        with subprocess.Popen(gently(*journal("--since", f"@{self.since}", "--until", f"@{self.now}", "--reverse", "-n", "500", "-p", "warning")), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
             for line in proc.stdout:
                 with self.lock:
                     self.old.append(line)

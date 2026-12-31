@@ -31,6 +31,8 @@ import re
 import subprocess
 import time
 
+import messages
+
 PLACES = re.compile(r"\d+(?:\.\d+){3}")
 STEPS = ("on", "joined", "address", "router", "internet")
 CARD = re.compile(r"[A-Za-z0-9_.:-]{1,15}")
@@ -266,7 +268,7 @@ def card_of(mac, root="/sys/class/net"):
 
 
 def journal():
-    return run("journalctl", "--since", "-1h", "--no-pager", "-o", "short-unix", "-n", "3000", "-t", "kernel", "-t", "NetworkManager", "-t", "wpa_supplicant", seconds=15)[1]
+    return run(*messages.gently("journalctl", "--since", "-1h", "--no-pager", "-o", "short-unix", "-n", "3000", "-t", "kernel", "-t", "NetworkManager", "-t", "wpa_supplicant"), seconds=15)[1]
 
 
 def events(cards, text, now):

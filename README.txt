@@ -77,6 +77,8 @@ YOUR OTHER COMPUTERS
   scripts/xlab.sh node picture [NAME]              how smooth it was the last times,
                                                    and what was different on days
                                                    when it was better
+  scripts/xlab.sh node try [NAME]                  sends a made-up video from
+                                                   there: how smooth is it?
   scripts/xlab.sh node speed [NAME]                only how fast it could be
   scripts/xlab.sh node why [NAME]                  what holds a computer up: which
                                                    program, what it waits for

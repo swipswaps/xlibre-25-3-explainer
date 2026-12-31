@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
+import { lag } from './even.js';
 import { follow, newName } from './stream.js';
 
 // What the speakers of another node play, heard here: pieces of 20 ms, two channels, 48000 values a second. They come packed with Opus
 // if this browser can unpack that (0.1 instead of 1.5 Mbit/s), each with its length in two bytes ahead of it. They are put one behind
-// the other. If they come too late there is a gap; then the next ones wait a little longer, so that it does not happen again.
+// the other. If they come too late there is a gap; then the next ones wait a little longer, so that it does not happen again. When the
+// pictures wait (even.js), the sound waits as long: more than 80 ms ahead of the lips would be noticed.
 // Ref: https://www.w3.org/TR/webcodecs/#audiodecoder-interface and https://www.w3.org/TR/webaudio-1.1/#AudioBufferSourceNode
 const SIZE = 3840;
 const OPUS = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
@@ -20,8 +22,9 @@ export default function Sound({ link, node, ask, onState }) {
     onState('');
     const play = (size, fill) => {
       const now = player.currentTime;
-      if (next < now + 0.005) { if (next > now - 1) reserve = Math.min(0.3, reserve + 0.03); next = now + reserve; }
-      if (next > now + reserve + 0.25) return; // the clocks differ, or a lot came at once: catch up
+      const wait = Math.max(reserve, lag.ms / 1000);
+      if (next < now + 0.005) { if (next > now - 1) reserve = Math.min(0.3, reserve + 0.03); next = now + wait; } else if (next < now + lag.ms / 1000 - 0.08) next = now + wait;
+      if (next > now + wait + 0.25) return; // the clocks differ, or a lot came at once: catch up
       const piece = player.createBuffer(2, size, 48000);
       for (const side of [0, 1]) fill(piece.getChannelData(side), side);
       const source = player.createBufferSource();

@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 
+import messages
 import tasks
 
 WAITS = {"cpu": "a processor", "io": "the disk", "memory": "memory"}
@@ -39,6 +40,7 @@ CALLS = (("folio_wait|wait_on_page|io_schedule|filemap", "a piece of a file from
 # What the threads of a program that read and write are for. The names of Firefox are in its source:
 # Ref: https://github.com/mozilla-firefox/firefox/blob/main/netwerk/cache2/CacheIOThread.cpp and
 # https://github.com/mozilla-firefox/firefox/blob/main/storage/mozStorageConnection.cpp ("sqldb:"), and MediaCache.cpp, dom/indexedDB, dom/localstorage
+TELLS = ("journalctl", "updatedb", "dnf", "dnf5", "dnf5daemon-serve", "packagekitd", "rpm", "fstrim")  # their words say what they do, and hold nothing private
 THREADS = (("Cache2 I/O", "its cache of web pages"), ("MediaCache", "video and sound that it keeps for a while"), ("sqldb:|mozStorage", "its databases"), ("IndexedDB|LS Thread|QuotaManager", "what web sites have stored"), ("StreamTrans", "files that it loads"))
 
 
@@ -307,7 +309,7 @@ def why(seconds=6):
     now, kernel, bad = counted(), {}, {}
     waits = shares(first.waits, second.waits, took)
     if waits.get("io", 0) >= SHORT["io"]:
-        bad = failed(run("journalctl", "-k", "-q", "--no-pager", "-o", "cat", "-S", "-24h", "-g", "error, dev ", seconds=10)[1])
+        bad = failed(messages.kernel(run, "error, dev "))
     drives = disks_between(drives, now, took, bad)
     for pid in still.keys() - rows.keys():  # parts of the kernel, or gone meanwhile
         try:
@@ -325,6 +327,9 @@ def why(seconds=6):
     for p in next((f["who"] for f in found if f["what"] == "io"), []):
         pids = {int(i.split(":")[0]) for i in p["items"]}
         p["for"], p["files"] = purposes(pids, first.rows, second.rows, took), files(pids) if p["mine"] else []
+        one = rows.get(min(pids), {})  # the same program may work for anybody, so who started it?
+        p["as"] = one["command"][:200] if one.get("comm") in TELLS else ""
+        p["by"] = rows.get(one.get("parent"), {}).get("name", "")
     return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": found, "screen": screen,
             "limited": [{"name": name, **now} for name, now in groups.items() if now["most"]], "paused": paused(rows) + [holding(rows, now) for now in groups.values() if now["held"]]}
 
@@ -363,6 +368,7 @@ def in_words(row):
     elif row["what"] == "io":
         said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
         said += [f"{r['name']} used it for: " + ", ".join(f"{what} {n:g} MB/s" for what, n in r["for"]) for r in row["who"] if r.get("for")]
+        said += [f"{r['name']} [{r['pid']}] was started by {r['by']}" + (f" as: {r['as']}" if r.get("as") else "") for r in row["who"] if r.get("by")]
         said += ["Files that " + r["name"] + " went through meanwhile: " + ", ".join(f"{path} {n:g} MB/s" for path, n in r["files"]) for r in row["who"] if r.get("files")]
         said += ["By service, in MB/s: " + ", ".join(f"{s['name']} {s['read']:g} read, {s['wrote']:g} written" for s in row["services"])] if row["services"] else []
         said += row["words"]

@@ -63,11 +63,13 @@ def stall_tests():
 def opened_tests():
     """How long the picture took to open comes with a picture. A line of its own stopped pages from before that version."""
     import control
+    import packets
     look = control.Look.__new__(control.Look)
     heads = [{"n": 1, "rects": [[0, 0, 1, 1, 3, "png"]]}, {"n": 2, "rects": []}, {"n": 3, "rects": [[0, 0, 1, 1, 2, "png"]]}]
     look.op, look.count, look.how, look.news, look.since = "view", collections.Counter(), [], {}, time.monotonic()
     look.steps, look.why = {"signing in": 0.2}, lambda: "end"
-    look.proc = types.SimpleNamespace(stdout=io.BytesIO(b"".join(json.dumps(h).encode() + b"\n" + b"abc"[:sum(r[4] for r in h["rects"])] for h in heads)))
+    parts = [json.dumps(h).encode() + b"\n" + b"abc"[:sum(r[4] for r in h["rects"])] for h in heads]
+    look.line = packets.In(io.BytesIO(b"".join(packets.HEAD.pack(b"\0", n, len(p)) + p for n, p in enumerate(parts, 1))), None)
     lines = [json.loads(p.partition(b"\n")[0]) for p in look.pieces()]
     same("every line has parts of a picture, except the last", ["rects" in line for line in lines], [True, True, True, False])
     same("how long it took comes with the second one", [list(line.get("opened", {})) for line in lines], [[], ["signing in", "the first picture"], [], []])

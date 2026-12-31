@@ -277,14 +277,16 @@ def main(op, rest):
         setup(*rest)
     elif op == "plan" and rest:
         print(json.dumps(plan([os.path.expanduser(w) if w.startswith("~/") else w for w in rest])))
-    elif op in ("view", "speed") and not rest:
+    elif op == "trial":
+        screens.serve(rest, screens.Trial())
+    elif op in ("view", "speed"):
         env = desktop()
         if not env:
             raise SystemExit("nobody is logged in at that node's screen as you, so there is nothing to see")
         if env.get("XDG_SESSION_TYPE") == "wayland":
             raise SystemExit("that desktop uses Wayland, which does not let other programs see the screen. Log in there with an X11 session")
         os.environ.update(env)
-        screens.serve() if op == "view" else screens.speed()
+        screens.serve(rest) if op == "view" else screens.speed()
     elif op == "tasks" and rest:
         tasks.main(rest)
     elif op == "audit" and rest:

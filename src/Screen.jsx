@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { evenly, stops } from './even.js';
+import { evenly, lag, stops } from './even.js';
 import { follow, newName } from './stream.js';
 
 // The desktop of another node, live, with mouse and keyboard. scripts/screen.py on that node makes the pictures and
@@ -54,7 +54,7 @@ function copyOld(text) {
 // What the node says once in a second about its picture, in words.
 const SHORT = { cpu: 'a processor', io: 'the disk', memory: 'memory' };
 const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
-export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.packets ? ` ${how.lost || 'Less than 1'} of 100 packets get lost and are sent again.` : how.packets === false && how.film ? ' Single packets do not come through, so all goes through ssh, and each lost one holds up the rest.' : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
 const seconds = (steps) => `Opened in ${Object.values(steps).reduce((a, b) => a + b, 0).toFixed(1)} s: ${Object.entries(steps).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', ')}.`;
 
 export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
@@ -109,15 +109,15 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     const drawDue = () => {
       frameAsked = 0;
       const now = performance.now() + 4; // the screen here changes a few ms later
-      while (ready.length && (ready[0].due <= now || ready.length > 10 || live.current)) draw(ready.shift());
+      while (ready.length && (ready[0].due <= now || ready.length > 24 || live.current)) draw(ready.shift());
       if (ready.length) frameAsked = requestAnimationFrame(drawDue);
     };
     const show = async (one) => {
       still.current = stops();
       const even = evenly();
       by.current = newName(); drawn.current = 0; pace.current = { came: 0, work: 0, waited: false };
-      const stream = await follow(link, `/screen?node=${node}&by=${by.current}`, one);
       const can = noFilm.current ? [] : await canPlay();
+      const stream = await follow(link, `/screen?node=${node}&by=${by.current}&film=${can.join(',')}`, one);
       const films = can.length ? player() : null;
       one.addEventListener('abort', () => { films?.end(); cancelAnimationFrame(frameAsked); frameAsked = 0; ready.forEach(({ done }) => new Set(done).forEach((picture) => picture.close())); ready = []; });
       if (films) ask(link, '/do', { do: 'input', by: by.current, film: can, events: [] }).catch(() => {});
@@ -169,7 +169,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
         if (!stop.signal.aborted) await new Promise((ok) => { setTimeout(ok, 300); });
       }
     })();
-    return () => { stop.abort(); clearInterval(clock); };
+    return () => { stop.abort(); clearInterval(clock); lag.ms = 0; };
   }, [link, node, round]);
 
   // Text that was copied there goes into the clipboard here. The browser allows that for some seconds after a key or a click,

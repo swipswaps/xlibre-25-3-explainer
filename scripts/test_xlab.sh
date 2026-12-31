@@ -114,6 +114,7 @@ for i in "ok 3 - a Python error is a reason" "  ✓  1 tests/x.spec.ts:60:1 › 
   no "ship.sh: not an error: ${i:0:24}" grep -qE "$UNCAUGHT" <<< "$i"
 done
 is "control: obeys only your page" "$(python3 "$HERE/scripts/test_control.py" "$(mktemp -d -p "$work")")" fine
+is "the live picture in single packets: all arrives, in order, or through ssh" "$(python3 "$HERE/scripts/test_packets.py")" fine
 is "nodes: ssh gets words, never options or commands" "$(python3 "$HERE/scripts/test_nodes.py" "$(mktemp -d -p "$work")")" fine
 echo "1..$n"
 [ "$bad" -eq 0 ]

@@ -53,6 +53,7 @@ import sys
 import threading
 import time
 import traceback
+import typing
 import urllib.parse
 import urllib.request
 
@@ -61,6 +62,7 @@ import host_probe
 import menu_entry
 import menus
 import nodes
+import packets
 import paths
 import pulse
 import radios
@@ -466,7 +468,10 @@ def screen_env(name):
 class Look:
     """The desktop or the sound of a node, for as long as one page has it open."""
 
-    def __init__(self, node, every, op, way=None, tell=None, words=()):
+    LAST: typing.ClassVar = {}  # node: bytes a second that the way carried for the last picture
+
+    def __init__(self, node, every, op, way=None, tell=None, words=(), alone=False):
+        """WORDS: what the page can play. ALONE: no single packets, only ssh, to compare."""
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
         self.how, self.tell = [], tell  # what the node said about the picture, once in a second
         self.still = [0, 0]  # how often the page stood still for more than 0.2 s while the screen there changed, and for how many ms at most
@@ -481,6 +486,10 @@ class Look:
         self.control, began = ready.get("control"), min(float(ready.get("began") or 0), time.monotonic() - self.since)
         self.steps = {"signing in": time.monotonic() - self.since - began, "starting there": began}
         self.news = {}  # to be sent with the next picture
+        if op != "listen":
+            self.line = packets.In(self.proc.stdout, lambda told: self.write(json.dumps(told).encode() + b"\n"))
+            offer = ready.get("packets") or {"none": "that node runs an older version"}
+            self.single = "ssh alone" if alone else offer.get("none") or self.line.meet(offer, paths.reach(node, way), self.LAST.get(self.name) or paths.took(node, way))  # why only ssh is used, or nothing
 
     def write(self, data):
         with self.typing:
@@ -516,7 +525,11 @@ class Look:
                 self.count["bytes"] += long
                 yield size + piece
             while True:
-                head, line = self.head()
+                blob = self.line.take()
+                if blob is None:
+                    raise Refused(self.why())
+                line, data = blob[:blob.index(b"\n") + 1], blob[blob.index(b"\n") + 1:]
+                head = json.loads(line)
                 if "clip" in head:  # what was copied there. It goes to the page that shows the desktop, and nowhere else
                     yield line
                     continue
@@ -524,10 +537,11 @@ class Look:
                 self.count["pictures"] += bool(head["rects"])
                 if "how" in head:
                     self.how = [*self.how[-3599:], head["how"]]
+                    if head["how"].get("film") and head["how"].get("flow"):
+                        self.LAST[self.name] = head["how"]["flow"] * 125000
                 for r in head["rects"]:
                     self.count[r[5]] += 1
                     self.count["bytes"] += r[4]
-                data = self.proc.stdout.read(sum(r[4] for r in head["rects"]))
                 if self.news:  # with a picture, not as a line of its own: a page from before this version stops at a line that it does not know
                     line, self.news = json.dumps({**head, **self.news}).encode() + b"\n", {}
                 yield line + data
@@ -539,6 +553,8 @@ class Look:
 
     def end(self):
         self.proc.terminate()
+        if self.op != "listen":
+            self.line.over = True
         took, n = time.monotonic() - self.since, self.count
         if self.op == "listen" and n["pieces"]:
             print(f"{self.name}: sound for {took:.0f} s, {'packed with Opus' if self.sound == 'opus' else 'not packed'}, {n['bytes'] / 20 / n['pieces'] / 125:.2f} Mbit/s while something played", flush=True)
@@ -556,8 +572,9 @@ class Look:
     def smooth(self):
         """Many pictures on average can still stutter, so this counts the stops, as they were on the page."""
         times, worst = self.still
-        moved = sum(h.get("changes", 0) >= 10 for h in self.how)
-        return f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}" if moved else ""
+        moved, lost = sum(h.get("changes", 0) >= 10 for h in self.how), sorted(h.get("lost", 0) for h in self.how if h.get("packets"))
+        way = f". {min(self.line.count['in packets'], self.line.next - 1)} of {self.line.next - 1} parts came in single packets, of which {lost[len(lost) // 2]} % got lost and were sent again" if lost else f". All of it went through ssh{f', since single packets are not possible: {self.single}' if self.single else ', since single packets did not come through'}"
+        return way + (f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}" if moved else "")
 
     @staticmethod
     def held(how):
@@ -915,19 +932,20 @@ class Control:
             return store.messages(names, start, end, int(number("level", 4)), words.get("find", "")[:200], words.get("program", ""), words.get("run", ""), words.get("group") != "no", int(min(500, number("most", 100))))
         raise Refused("unknown request")
 
-    def look(self, name, by, op, sound=""):
-        """The desktop or the sound of a node, for the page that calls itself BY. SOUND: what that page can play."""
+    def look(self, name, by, op, can=""):
+        """The desktop or the sound of a node, for the page that calls itself BY. CAN: the films or the kind of sound that it can play."""
         node = self.far.node(name)
         if not re.fullmatch(r"[a-z0-9]{4,40}", by):
             raise Refused("not a request that I know")
         way, tell = paths.widest(node) if op == "view" else None, self.feeds.history.tell
+        words = [w for w in can.split(",") if w in (("vp9", "vp8") if op == "view" else ("opus", "raw"))]
         try:
-            look = Look(node, self.far.list, op, way, tell, [sound] if sound in ("opus", "raw") else [])
+            look = Look(node, self.far.list, op, way, tell, words)
         except Refused as exc:
             if way is None:
                 raise
             print(f"{name}: the way that carried most does not work now ({exc}), so the live picture takes the usual choice", flush=True)
-            look = Look(node, self.far.list, op, None, tell)
+            look = Look(node, self.far.list, op, None, tell, words)
         with self.opening:
             self.looks = {k: v for k, v in self.looks.items() if v.proc.poll() is None}
             if len(self.looks) > 5:  # the oldest makes room
@@ -1011,7 +1029,7 @@ class Control:
                 look.write(json.dumps({"clip": bool(want["clip"])}).encode() + b"\n")
             if want.get("seen"):
                 ms, work = (min(5000, max(0, int(want.get(k) or 0))) for k in ("ms", "work"))
-                look.write(json.dumps({"seen": int(want["seen"]), "ms": ms, "work": work, "waited": want.get("waited") is not False}).encode() + b"\n")
+                look.line.tell({"seen": int(want["seen"]), "ms": ms, "work": work, "waited": want.get("waited") is not False})
             if not events:
                 return None
             if not look.control:
@@ -1254,12 +1272,12 @@ def handler(control, key, port, origins):
                 except (Refused, sqlite3.Error) as exc:
                     self.reply(400, {"error": str(exc)})
             elif path in ("/menus", "/screen", "/sound"):
-                node, by, sound = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by", "as"))
+                node, by, sound, film = (urllib.parse.parse_qs(query).get(k, [""])[0] for k in ("node", "by", "as", "film"))
                 try:
                     if path == "/menus":
                         self.reply(200, control.items(node))
                     else:
-                        self.stream(control.look(node, by, *(["view"] if path == "/screen" else ["listen", sound])))
+                        self.stream(control.look(node, by, *(["view", film] if path == "/screen" else ["listen", sound])))
                 except (Refused, nodes.Problem, ValueError, OSError) as exc:
                     self.reply(400, {"error": str(exc)})
             else:

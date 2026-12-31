@@ -359,6 +359,19 @@ def carried(node, way, mbit):
         mine["carry"] = {**{k: v for k, v in mine.get("carry", {}).items() if time.time() - v[1] < KEPT}, way: [mbit, int(time.time())]}
 
 
+def took(node, way=None):
+    """Bytes a second that this way carried when it was measured last, or 0 if that is too long ago."""
+    speed, at = entry(node).get("carry", {}).get(now(node) if way is None else way, (0, 0))
+    return speed * 125000 if time.time() - at < KEPT else 0
+
+
+def reach(node, way=None):
+    """The address for packets of a live picture, if this computer has to use another one than the node itself says: such an address counts
+    only together with the own card. Through another node there is no way for them."""
+    way = now(node) if way is None else way
+    return split(way)[0] if way.lower().startswith("fe80:") else ""
+
+
 def widest(node, much=1.3):
     """The way for a live picture: another one than the used, if that carried clearly more when it was measured last and still
     works. The usual choice goes by the sign-in, and that can be quick over a way that carries little."""

@@ -63,7 +63,7 @@ def stat_of(pid, proc="/proc"):
     return text[end + 2:].split(), text[text.index("(") + 1:end]
 
 
-OURS = {"view": "live picture", "listen": "sound", "watch": "watches this computer", "windows": "lists the windows", "tasks": "task manager", "stalls": "this look", "audit": "measures"}
+OURS = {"view": "live picture", "trial": "a made-up video", "listen": "sound", "watch": "watches this computer", "windows": "lists the windows", "tasks": "task manager", "stalls": "this look", "audit": "measures"}
 
 
 def title(comm, words):

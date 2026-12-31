@@ -14,6 +14,7 @@
   node window NAME front|back|hide|zoom|close ID
   node copy FROM:PATH TO:FOLDER               a file or folder, between any two nodes. "here" is this computer
   node speed [NAME]                           what limits the live picture of its desktop: processor or connection
+  node try [NAME]                             sends a made-up video from there, in single packets and through ssh alone: how smooth is each?
   node picture [NAME]                         how smooth its picture was the last times, and what was different on better days
   node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
   node why [NAME]                             what holds it up now: who uses the processor, the disk and the memory, and who waits
@@ -32,8 +33,8 @@
   node setup NAME [--check]                   put this project there too, so that you can manage all nodes from it;
                                               with --check only say what is missing there
 
-Everything goes through ssh with your own keys. Nothing listens on the network because of this, nothing is installed on
-the other nodes, and no password is stored or passes through this program or the page: ssh itself asks you, in a terminal.
+Everything goes through ssh with your own keys. Only the live picture also sends encrypted packets beside it, while you look (packets.py).
+Nothing is installed on the other nodes, and no password is stored or passes through this program or the page: ssh itself asks you, in a terminal.
 Ideas from Detour, an ssh client: one list of nodes, jump hosts, and a changed server key stops everything before
 anything is sent. No code was taken from it. Ref: https://github.com/INotSleep/Detour (license: AGPL-3.0)
 Ref: https://man.openbsd.org/ssh and https://man.openbsd.org/ssh_config
@@ -42,6 +43,7 @@ import base64
 import contextlib
 import functools
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -65,7 +67,7 @@ RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
 AUDITS = HERE.parent / "data/audits.jsonl"
-PARTS = ("host_probe", "close_windows", "windows", "menus", "screen", "gpu_use", "network", "radios", "relay", "messages", "links", "tasks", "units", "audit", "stalls", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "packets", "screen", "gpu_use", "network", "messages", "radios", "relay", "links", "tasks", "units", "audit", "stalls", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -161,7 +163,7 @@ def quiet_env():
 # Read once, at the start. A helper that goes on running during an update would otherwise send the new files with its old list of them:
 # on 30 Dec 2026 both nodes answered "No module named 'stalls'" that way.
 SOURCES = {name: (HERE / f"{name}.py").read_text() for name in PARTS}
-STARTS_IN = {"view": "screen", "speed": "screen", "listen": "screen", "window": "windows", "windows": "windows", "start": "menus", "menus": "menus"}
+STARTS_IN = {"view": "screen", "trial": "screen", "speed": "screen", "listen": "screen", "window": "windows", "windows": "windows", "start": "menus", "menus": "menus"}
 
 
 @functools.lru_cache(maxsize=None)
@@ -581,6 +583,54 @@ def copy(source, to):
     print(f"[SUCCESS] {item} ({size[0] if size else 'empty'}) was copied from {source} to {to}: {into if into != '.' else 'the home folder'}")
 
 
+class Even:
+    """When the page would show each picture: the same rule as in src/even.js."""
+
+    def __init__(self):
+        self.trips, self.hold, self.before, self.last = [], 40.0, 0.0, 0.0
+
+    def plan(self, at, now):
+        self.trips = [t for t in self.trips if now - t[0] < 10000] + [(now, now - at)]
+        least, most = min(t for _, t in self.trips), max(t for _, t in self.trips)
+        self.hold = min(700, max((most - least) * 1.25, self.hold - (now - self.before) / 100))
+        self.before, self.last = now, max(self.last, now, at + least + self.hold)
+        return self.last
+
+
+def trial(node, nodes, seconds=12):
+    """The live picture as the page would have it, but with a made-up video: once as it is, once through ssh alone as before 31 Dec 2026. So nobody has to look, and
+    what is compared is the same. The first 5 s do not count, since the node finds out in them what the way takes."""
+    import control
+    control.DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for words, alone in (("in single packets", False), ("through ssh alone", True)):
+        try:
+            look = control.Look(node, nodes, "trial", None, None, ["vp9", "vp8"], alone)
+        except (control.Refused, control.nodes.Problem) as exc:
+            raise Problem(f"{node['name']}: {exc}") from None
+        even, begun, shown, size, news = Even(), time.monotonic(), [], 0, {}
+        ended = threading.Timer(seconds + 5, look.end)
+        ended.start()
+        for part in look.pieces():
+            now, head = time.monotonic(), json.loads(part[:part.index(b"\n")])
+            if "end" in head:
+                break
+            look.line.tell({"seen": head["n"], "ms": 0, "work": 0, "waited": True})
+            news = head.get("how", news)
+            if head["rects"]:
+                due = even.plan(head["at"], now * 1000)
+                if now - begun > 5:
+                    shown, size = [*shown, due], size + len(part)
+        ended.cancel()
+        gaps = [b - a for a, b in itertools.pairwise(shown)]
+        stops = [g for g in gaps if g > 200]
+        if len(shown) < 2:
+            print(f"[WARN] {node['name']}, {words}: only {len(shown)} pictures came in {seconds} s: {look.single or head.get('end', '')}")
+            continue
+        packets = f", {news.get('lost', 0)} of 100 packets lost and sent again" if news.get("packets") else "" if alone else f". No single packets came through{f' ({look.single})' if look.single else ''}, so this is ssh as well"
+        print(f"[INFO] {node['name']}, {words}: {len(gaps) * 1000 / max(1, shown[-1] - shown[0], seconds * 900):.1f} pictures/s of 30, stood still {len(stops)} {'time' if len(stops) == 1 else 'times'} for more than 0.2 s{f', {max(stops) / 1000:.1f} s at most' if stops else ''}. "
+              f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}", flush=True)
+
+
 def speed(node, nodes):
     """Measured over a connection of its own, as the live picture has."""
     argv, text = agent(node, nodes, "speed", share=False)
@@ -865,6 +915,15 @@ def main(args):
         for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
             try:
                 speed(node, nodes)
+            except Problem as problem:
+                bad += 1
+                print(f"[FAILURE] {problem}", flush=True)
+        return 1 if bad else 0
+    elif op == "try" and len(rest) < 2:
+        nodes, bad = load(), 0
+        for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
+            try:
+                trial(node, nodes)
             except Problem as problem:
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)

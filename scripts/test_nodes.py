@@ -13,6 +13,7 @@ import os
 import pathlib
 import pty
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -83,9 +84,9 @@ def picture_tests():
         for name, way, works in (("a way that becomes longer", lambda s: (0.01 if s < 10 else 0.18, 20), 0), ("a way that was slow for 6 s", lambda s: (0.01, 1.5 if 10 < s < 16 else 20), 0),
                                  ("a slow browser", lambda s: (0.005, 20), 0.03)):
             stream, each = seen(way, 32, works)
-            same(f"{name} does not keep the picture poor", (each > 22, stream.rate > 5000 if stream.playing else stream.quality >= 75, stream.flow * 8 / 1e6 > 6), (True, True, True))
+            same(f"{name} does not keep the picture poor", (each > 22, stream.rate > 0.95 * stream.top() if stream.playing else stream.quality >= 75, stream.flow * 8 / 1e6 > 4), (True, True, True))
         stream, each = seen(lambda s: (0.005, 20 if s < 10 else 3), 32)
-        stream.told = 0.0
+        stream.told, stream.able = 0.0, 8000.0
         same("a way that stays slow gets less, and it comes in time", (each > 22, stream.playing, 1000 < min(stream.rate, stream.most()) < 3400, stream.late() < 0.25, stream.how()["how"]["limit"]), (True, True, True, True, "way"))
     finally:
         screen.time = real
@@ -282,6 +283,15 @@ def history_tests(work):
     backward = messages.together([messages.from_journal(line(n, "again", _PID=str(n))) for n in (5, 4, 3)])[0]
     same("the newest first makes no difference", (backward["at"], backward["last"], backward["pid"], messages.often({"at": 0, "last": 90, "times": 10})), (1003.0, 1005.0, 5, ", about every 10 s"))
     same("long texts are asked for whole", "--all" in messages.journal(), True)
+    # A search in the journal waits for everybody else, and what the kernel still has in its own memory needs no disk at all.
+    asked = []
+
+    def says(code):
+        return lambda *argv: asked.append(argv[0]) or ((code, "") if argv[0] == "dmesg" and code else (0, "[1.0] sda: error, dev sda\n[2.0] all is well"))
+    same("the kernel's own memory first", (messages.kernel(says(0), "error, dev "), asked), ("[1.0] sda: error, dev sda", ["dmesg"]))
+    asked.clear()
+    same("else the journal, and gently", (messages.kernel(says(1), "error, dev "), asked[1] in ("ionice", "nice", "journalctl")), ("[1.0] sda: error, dev sda", True))
+    same("the disk only when nobody else needs it", [w in messages.gently("journalctl") for w in ("ionice", "nice")], [bool(shutil.which(w)) for w in ("ionice", "nice")])
     same("alike", messages.alike("unit a.service: restart 512, pid 0x7f, id deadbeef01") == messages.alike("unit a.service: restart 9, pid 0x1, id 0123456789"), True)
     twice = messages.together([messages.from_journal(line(n, "again")) for n in (3, 5)])
     same("the same words are one row", (len(twice), twice[0]["times"], twice[0]["at"], twice[0]["last"]), (1, 2, 1003.0, 1005.0))
@@ -609,7 +619,7 @@ def stall_tests(nodes, work):
     done = subprocess.run([sys.executable, "-c", code], cwd=work / "copy", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=False)
     same("an update does not change what a running helper sends", done.stdout.decode().strip(), "True True")
     # Only what an operation needs is sent, and that is enough for it.
-    same("what each needs", [nodes.needs(op) for op in ("view", "windows", "menus")] + [nodes.needs("health") == nodes.PARTS], [("screen", "node_agent"), ("close_windows", "windows", "node_agent"), ("host_probe", "menus", "node_agent"), True])
+    same("what each needs", [nodes.needs(op) for op in ("view", "windows", "menus")] + [nodes.needs("health") == nodes.PARTS], [("packets", "screen", "node_agent"), ("close_windows", "windows", "node_agent"), ("host_probe", "menus", "node_agent"), True])
     # Read from the code and not tried out: that would open the real desktop of whoever runs this, and listen to its sound.
     tree = ast.parse((nodes.HERE / "node_agent.py").read_text())
     known = {a.asname or a.name: a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name in nodes.PARTS}
@@ -646,6 +656,15 @@ def stall_tests(nodes, work):
         same("20 ms of sound are packed into less than a tenth", all(3 <= s < 384 for s in sizes), True)
     except OSError:
         pass  # this computer has no libopus, so the sound is not packed, and the page says so
+    # The made-up video of "node try": always whole, and something new in every picture.
+    video, seen = screen.Trial((640, 480)), []
+    for n in range(3):
+        video.begun = time.monotonic() - n / 30 - 0.01
+        seen.append(video.grab())
+    same("a made-up video", ({len(s) for s in seen}, len(set(seen)), video.measure(), screen.Stream(video).damage), ({640 * 480 * 4}, 3, (640, 480), 0))
+    even = nodes.Even()
+    shown = [even.plan(n * 33, n * 33 + (400 if 100 < n < 110 else 50)) for n in range(300)]
+    same("evened out as the page does it: one stop, then none", sum(b - a > 100 for a, b in zip(shown, shown[1:])), 1)
     # Half the size, when a whole film does not fit.
     data = bytearray(b"".join(bytes([x, y, 7, 255]) for y in range(8) for x in range(16)))
     small = screen.smaller(data, 16, [4, 2, 8, 4])
@@ -657,11 +676,30 @@ def stall_tests(nodes, work):
     screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
     try:
         stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
-        stream.size, stream.cost, stream.turned, seen = (1280, 720), 0.005, 0.0, []
-        for moment, rough, flow in ((100, 0, 60000), (103, 20, 250000), (106, 20, 250000), (109, 60, 250000), (112, 60, 250000)):
-            clock[0], stream.rough_now, stream.flow = moment, rough, flow
-            seen.append(stream.thin(921600))
-        same("half the size on a very slow way, whole from 2 Mbit/s on, and no to and fro", seen, [True, True, False, False, True])
+        stream.size, stream.kinds, seen = (1280, 720), ["vp9", "vp8"], []
+        for moment, rate, cost, pieces in ((100, 200, 0.01, 1), (103, 900, 0.01, 90), (106, 420, 0.01, 90), (112, 900, 0.01, 90), (118, 350, 0.01, 90), (124, 900, 0.01, 90), (130, 900, 0.04, 90), (140, 1200, 0.02, 90), (150, 1500, 0.02, 90), (160, 1000, 0.02, 90)):
+            clock[0], stream.rate, stream.cost, stream.pieces, stream.flow = moment, rate, cost, pieces, 1e6
+            seen.append(stream.form(921600))
+        whole, half, other = ("vp9", False), ("vp9", True), ("vp8", False)
+        same("the kind and the size of a film follow the way and the computer, and no to and fro", seen, [half, half, half, whole, whole, whole, half, half, other, other])
+        stream.kinds = ["vp8"]
+        clock[0], stream.rate = 170, 300
+        same("a page without VP9", stream.form(921600), ("vp8", True))
+        # Nothing is known of the way yet: one picture, a small one, and the next only when that has arrived.
+        stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
+        stream.size, open_ = (1280, 720), [stream.room()]
+        hand = screen.Hand(stream, lambda: None)
+        hand.at = 1.0  # it packs the first one
+        hand.give([], False, 0.0, 0.0)
+        open_.append(stream.room())
+        same("one picture while nothing is known of the way", open_, [True, False])
+        # The packets say how long the way is and what it takes.
+        pace = types.SimpleNamespace(near=0.04, rate=100_000.0, lost=0.1, proven=90_000.0, sure=lambda: 100_000.0)
+        stream.air, stream.film = types.SimpleNamespace(live=True, pace=pace, late=lambda: 0.0, waiting=60_000), None
+        same("the packets lead", (stream.follow(), stream.flow, round(stream.rate), stream.best), (True, 100_000.0, 648, 0.04))
+        same("what waits for less than the page can bridge is no reason to look away", stream.room(), True)
+        stream.quick = True
+        same("but it is while mouse and keyboard are used", stream.room(), False)
     finally:
         screen.time = real
 
@@ -809,6 +847,7 @@ def way_tests(nodes, work):
     same("not one that failed, was measured long ago, was never compared, or drops out", (widest({"": (9.0, 0), "198.51.100.7": (30.0, 0)}, {**two, "198.51.100.7": {**fine, "ok": False}}), widest({"": (9.0, 0), "198.51.100.7": (30.0, 9e5)}, two),
          widest({"198.51.100.7": (30.0, 0)}, two), widest({"": (9.0, 0), "198.51.100.7": (30.0, 0)}, {**two, "198.51.100.7": {**fine, "worn": 9000, "held": True}})), (None, None, None, None))
     paths.carried(far, "198.51.100.7", 44.0)
+    same("what a way took last time", (paths.took(far, "198.51.100.7"), paths.took(far, "198.51.100.8")), (5_500_000.0, 0))
     same("what it carried is kept", paths.entry(far)["carry"]["198.51.100.7"][0], 44.0)
     with paths.changing(far) as mine:
         mine.clear()
@@ -1184,11 +1223,15 @@ def main(folder):
             same("a film in VP9, and a new scene is packed roughly at first", ([p[0] & 4 for p in pieces], used), ([0, 4, 4], [film.NEW, film.FINE]))
             film.end()
             stream.play(["vp9", "vp8"])
-            film = stream.filmed((640, 256))
-            stream.pieces, stream.cost, stream.playing, stream.flow, stream.film, stream.apart = 31, 0.03, True, 1000, film, 0.05
+            film = stream.filmed((640, 256), "vp9")
+            stream.pieces, stream.cost, stream.playing, stream.flow, stream.film, stream.apart, stream.is_, stream.turned = 31, 0.03, True, 1e6, film, 0.05, ("vp9", False), 1.0
+            stream.heavy = 1e6
             fake.dots = b"\5" * len(fake.dots)
             rows = stream.pack(stream.look())
-            same("a computer that is too slow for VP9 makes VP8", (film.kind, rows[0][2], stream.kinds), ("vp9", "vp8", ["vp8"]))
+            same("a computer that is too slow for VP9 makes VP8", (film.kind, rows[0][2], stream.slow), ("vp9", "vp8", True))
+            film = stream.film
+            stream.play(stream.kinds)
+            same("told twice what the page can play, it goes on", stream.film is film, True)
             stream.play(False)
         except OSError:
             pass  # a libvpx without VP9

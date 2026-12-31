@@ -27,6 +27,8 @@ import sys
 import threading
 import time
 
+import messages
+
 BACK = 3  # as in paths.py
 MUCH = 1.3  # a way has to carry so much more than the used one before the live picture changes to it
 WAITS = {"cpu": "a processor", "memory": "memory", "io": "the disk"}
@@ -93,7 +95,7 @@ def old_speeds(link, station, able, said):
 def why_old(card):
     phy = text_of(f"/sys/class/net/{card}/phy80211/name").strip()
     link = run("iw", "dev", card, "link")
-    return old_speeds(link, run("iw", "dev", card, "station", "dump"), run("iw", "phy", phy, "info") if phy else "", run("journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat", "-g", f"{card}: .*(limiting to legacy|WEP/TKIP)"))
+    return old_speeds(link, run("iw", "dev", card, "station", "dump"), run("iw", "phy", phy, "info") if phy else "", messages.kernel(lambda *argv: (0 if (said := run(*argv)) else 1, said), f"{card}: .*(limiting to legacy|WEP/TKIP)"))
 
 
 def common(rows):
@@ -287,7 +289,7 @@ def flood(seconds):
 
 def talkers(seconds):
     """Who fills the journal: every line is written to the disk. Only names and numbers, never what was said."""
-    said = run("journalctl", "-q", "--no-pager", "-n", "4000", "--since", f"-{seconds}s", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,_COMM", seconds=8)
+    said = run(*messages.gently("journalctl", "-q", "--no-pager", "-n", "4000", "--since", f"-{seconds}s", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,_COMM"), seconds=8)
     if not said:
         return None  # not allowed, too slow, or really nothing: that is not the same as a quiet journal
     count = {}

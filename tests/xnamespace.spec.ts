@@ -171,6 +171,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/xlab\.sh run try kate notes\.txt$/);
 
   const asked: object[] = [];
+  let films = '';
   const asks: Record<string, string>[] = []; // what the page wanted from the history
   const sounds: string[] = []; // which kind of sound the page asked for
   let on = true;
@@ -204,7 +205,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       if (want.do === 'why') {
         const p = { name: 'kate', pid: 7, start: 70, user: 'me', mine: true, needed: false, items: ['7:70', '8:70'], unit: '', scope: '', calls: '' };
         const cpu = (asked as { do: string }[]).filter((a) => a.do === 'why').length > 1 ? 12 : 89;
-        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2, for: [['its cache of web pages (Cache2 I/O)', 1.1]], files: [['~/<b>film</b>', 0.4]] }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
+        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2, for: [['its cache of web pages (Cache2 I/O)', 1.1]], files: [['~/<b>film</b>', 0.4]], by: 'bash', as: 'journalctl -k' }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
         return;
       }
       const words: Record<string, object | string> = { prove: { proven: true, text: 'Proven: <b>kate</b> is a cause' }, wake: 'is on now', package: 'It opened in a terminal', about: { exe: '/usr/bin/kate', package: 'kate', version: '1-2', old: true, libraries: ['libQt6Core.so.6'], damaged: [], unit: '' } };
@@ -213,6 +214,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       return;
     }
     if (url.pathname === '/screen') { // one red dot as a whole desktop, then nothing new for a while
+      films = url.searchParams.get('film') || '';
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
       picture = Buffer.concat([Buffer.from(`${JSON.stringify({ n: 1, w: 1000, h: 500, rects: [[0, 0, 1, 1, dot.length, 'png']] })}\n`), dot,
         // Then a piece of film (VP8), all blue, of which two parts are new.
@@ -379,6 +381,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect.poll(() => asked).toContainEqual(expect.objectContaining({ do: 'input', seen: 10, events: [] })); // and how much of the sound has arrived
   expect(sounds).toEqual(['opus']);
   expect(asked).toContainEqual(expect.objectContaining({ film: ['vp9', 'vp8'] })); // this browser can play both
+  expect(films).toBe('vp9,vp8'); // and the node knows it before its first picture
   expect(await canvas.evaluate((c: HTMLCanvasElement) => [[70, 70], [520, 300], [200, 200]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200))).toEqual([true, true, false]);
   // It says how long its own work took, so that the node does not take a slow browser for a slow way. And it can say why it is slow.
   expect((asked as { seen?: number, ms?: number, work?: number, waited?: boolean }[]).filter((a) => a.seen && 'ms' in a).every((a) => a.ms! >= 0 && a.work! >= 0 && typeof a.waited === 'boolean')).toBe(true);
@@ -406,7 +409,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   far!.write(`${JSON.stringify({ clip: '', why: 'nothing was copied there' })}\n`);
   await expect(view.getByTestId('desk-copied')).toContainText('attic: nothing was copied there.');
   // A film with half the size fills the same place, and what the page does not know is no reason to stop.
-  const how = { film: true, fine: 900, way: 8, now: 9, flow: 1.8, limit: 'way', half: true, changes: 1, cpu: 5, io: 66, memory: 0, monitor: 'standby' };
+  const how = { film: true, fine: 900, way: 8, now: 9, flow: 1.8, limit: 'way', half: true, changes: 1, cpu: 5, io: 66, memory: 0, monitor: 'standby', packets: true, lost: 7 };
   far!.write(Buffer.concat([Buffer.from(`${JSON.stringify({ n: 3, w: 2000, h: 1000, ms: 9, rects: [[128, 128, 128, 128, FILM.length, 'vp8']], how, new: 1 })}\n`), FILM]));
   await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.width, ...[[130, 130], [250, 250], [600, 600]].map(([x, y]) => c.getContext('2d')!.getImageData(x, y, 1, 1).data[2] > 200)])).toEqual([2000, true, true, false]);
   // A monitor in standby gives everything there one picture a second. It says so, and one button switches it on.
@@ -415,6 +418,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   far!.write(`${JSON.stringify({ n: 4, w: 1000, h: 500, rects: [], opened: { 'signing in': 0.4, 'the first picture': 0.2 }, how: { ...how, monitor: '' } })}\n`);
   await expect(view.getByTestId('desk-asleep')).toHaveCount(0);
   await expect(view.getByTestId('desk-rate')).toContainText('Opened in 0.6 s: signing in 0.4 s, the first picture 0.2 s.');
+  await expect(view.getByTestId('desk-rate')).toContainText('7 of 100 packets get lost and are sent again.');
   // Full screen is all picture, and no message moves it or changes its size, neither there nor in the page.
   const place = () => view.locator('canvas').evaluate((c) => { const r = c.getBoundingClientRect(); return [r.x, r.y + (document.fullscreenElement ? 0 : scrollY), r.width, r.height].map(Math.round); });
   const before2 = await place();
@@ -520,7 +524,7 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(stalls.getByTestId('stall').first()).toContainText('Programs waited for a processor in 89 % of 6 s');
   await expect(stalls.getByTestId('stall-who')).toHaveCount(2);
   await expect(stalls.getByTestId('stall-who').nth(1).getByRole('button')).toHaveCount(0);
-  await expect(stalls.getByTestId('stall-who').first()).toContainText('It used the disk for its cache of web pages (Cache2 I/O) 1.1 MB/s.It went through ~/<b>film</b> 0.4 MB/s.');
+  await expect(stalls.getByTestId('stall-who').first()).toContainText('It used the disk for its cache of web pages (Cache2 I/O) 1.1 MB/s.It was started by bash as journalctl -k.It went through ~/<b>film</b> 0.4 MB/s.');
   await stalls.getByRole('button', { name: 'Prove it' }).click();
   await expect(stalls.getByTestId('stall-proof')).toHaveText('✔ Proven: <b>kate</b> is a cause.');
   await stalls.getByLabel('Limit kate').selectOption('limit50');
