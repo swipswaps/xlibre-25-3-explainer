@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -522,6 +523,29 @@ def stall_tests(nodes, work):
     read = lambda n: {"threads": {str(os.getpid()): (n, 0), "999999999": (n // 2, n // 2)}}  # noqa: E731
     mine = pathlib.Path("/proc/self/comm").read_text().strip()
     pathlib.Path("/proc/self/comm").write_text("Cache2 I/O")
+    # Who started it, if that was another computer. A script that is called ssh stands for the real one.
+    with tempfile.TemporaryDirectory(dir=work) as place:
+        fake = pathlib.Path(place, "ssh")
+        fake.write_text("#!/bin/sh\nsleep 20; true\n")
+        fake.chmod(0o755)
+        one, two = (subprocess.Popen([str(fake), "me@attic", f"printf x; journalctl -k {place}"], env={**os.environ, "SSH_CONNECTION": "192.0.2.7 50000 192.0.2.9 22"}, start_new_session=True) for _ in range(2))
+        try:
+            until, rows = time.monotonic() + 10, {}
+            while time.monotonic() < until and not {one.pid, two.pid} <= {p for p, r in rows.items() if r["comm"] == "ssh"}:
+                rows = tasks.Table().read()
+            known = stalls.origin(rows[one.pid], rows)
+            same("it came in through ssh, twice at once", (known["from"], known["runs"], known["since"] < 30), ("192.0.2.7", 2, True))
+            who = stalls.calls(f"journalctl -k {place}", 5)
+            same("and there it is this program", (who["name"], who["after"] < 5), ("this task manager", True))
+            same("nobody", stalls.calls("a program that nobody has run anywhere", 1), {})
+        finally:
+            for proc in (one, two):
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait()
+    asked = {"what": "io", "who": [{"name": "journalctl", "pid": 5, "n": 3.7, "for": [], "by": "bash", "as": "journalctl -k", "from": "192.0.2.7", "runs": 2, "since": 14}]}
+    same("the name of a node, not its address", [stalls.begun(stalls.named({"found": [asked]}, names)["found"][0]["who"][0]) for names in ({"192.0.2.7": "shed"},)],
+         ["journalctl [5] was started by bash, which came from shed through ssh, as: journalctl -k. 2 of it run at the same time. It has run for 14 s"])
+    same("one that is not known stays without its address", stalls.named({"found": [{"who": [{"from": "192.0.2.8"}]}]}, {})["found"][0]["who"][0]["from"], "another computer")
     # What a program uses the processor for, by the names of its threads. This one is called like the thread of Firefox that unpacks videos.
     stop, ids = threading.Event(), []
 

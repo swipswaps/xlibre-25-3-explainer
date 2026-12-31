@@ -35,19 +35,19 @@ def seal_tests():
     same("and the next good one is read again", here.open(one), (1, b"a picture"))
     for seal in (node, here, other):
         seal.end()
-    real, tried = packets.ctypes.CDLL, []
+    real, tried = packets.ctypes.PyDLL, []
 
     def newer(name):
         tried.append(name)
         if name == "libcrypto.so.3":
             raise OSError(name)
         return real("libcrypto.so.3")
-    packets.ctypes.CDLL = newer
+    packets.ctypes.PyDLL = newer
     try:
         packets.Seal(key, 0).end()
         same("a newer OpenSSL does as well", tried, ["libcrypto.so.3", "libcrypto.so.4"])
     finally:
-        packets.ctypes.CDLL = real
+        packets.ctypes.PyDLL = real
 
 
 class Air:
@@ -130,6 +130,40 @@ def carry(rule, sizes, wait=0.0, open_=True, twice=False):
     return got == sent, out, come
 
 
+def turn_tests():
+    """How often the thread for the packets is woken. Each time it waits for its turn, and where processors are short that costs pictures. Measured on 31 Dec
+    2026: 2.2 to 2.8 turns for each picture, 3.9 to 5.4 before. Here 60 pictures of 5 kB, 20 a second, as Darkhouse sends them."""
+    turns, real = [], packets.select.select
+
+    def count(*words):
+        if threading.current_thread() is not threading.main_thread() and len(words[0]) == 2:
+            turns.append(1)
+        return real(*words)
+    packets.select.select = count
+    try:
+        fine, out, _ = carry(lambda at, r: 1, [5000] * 60, 0.05)
+    finally:
+        packets.select.select = real
+    same("all there, and few turns for each picture", (fine, len(turns) / 60 < 3.5), (True, True))
+    same("by another library call, the same bytes", *there_and_back())
+
+
+def there_and_back():
+    """thrower() against sendto(), with both kinds of addresses."""
+    got = []
+    for address in ("127.0.0.1", "::1"):
+        try:
+            one, two = packets.door(address), packets.door(address)
+        except OSError:  # no IPv6 here
+            continue
+        with one, two:
+            packets.thrower(one)(b"\0a\0b", packets.place(address, two.getsockname()[1]))
+            two.settimeout(5)
+            blob, far = two.recvfrom(100)
+            got.append((blob, far[:2] == one.getsockname()[:2]))
+    return got, [(b"\0a\0b", True)] * len(got)
+
+
 def way_tests():
     sizes = [1, 1149, 1150, 1151, 40_000, *([2300, 700] * 60)]
     fine, out, come = carry(lambda at, r: 1, sizes, 0.003)
@@ -201,6 +235,7 @@ if __name__ == "__main__":
     try:
         packets.Seal(bytes(16), 0).end()
         seal_tests()
+        turn_tests()
         way_tests()
     except (OSError, AttributeError) as exc:
         print(f"[INFO] no single packets on this computer ({exc}), so that part was left out", file=sys.stderr)

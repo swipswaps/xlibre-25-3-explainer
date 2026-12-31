@@ -144,7 +144,8 @@ def pictures(name, called, file=None):
     says.append(f"{called}: " + ("the last times that you looked at its desktop, the newest first" if seen else "nobody has looked at its desktop for 10 s or longer since that is recorded"))
     says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {re.sub(r', opened in [^)]*[)]', '', text.removeprefix('you looked at this desktop '))}" for at, text in seen]
     says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {text.removeprefix('you listened to this computer for ')}" for at, text in heard]
-    says += ["  The most that one connection with it carried, in Mbit/s: " + ", ".join(f"{named(d)} {n * 8 / 1e6:.1f}" for d, n in most)] if most else []
+    most = [m for m in most if m[1] * 8 / 1e6 >= 0.05]  # days on which nobody looked, or on which it all went in single packets, which are not counted there
+    says += ["  The most that one ssh connection with it carried, in Mbit/s: " + ", ".join(f"{named(d)} {n * 8 / 1e6:.1f}" for d, n in most)] if most else []
     says += ["  The way in use, on average: " + ", ".join(f"{named(d)} {ms:.0f} ms, {lost:.0f} % lost" for d, ms, lost in ways)] if ways else []
     for (node, card), days in cards.items():
         last = max((d[3] for d in days if d[3]), default=0)

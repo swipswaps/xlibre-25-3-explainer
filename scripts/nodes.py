@@ -600,19 +600,20 @@ class Even:
         return self.last
 
 
-def trial(node, nodes, seconds=12):
-    """The live picture as the page would have it, but with a made-up video: once as it is, once through ssh alone as before 31 Dec 2026. So nobody has to look, and
-    what is compared is the same. The first 5 s do not count, since the node finds out in them what the way takes."""
+def trial(node, nodes, seconds=9):
+    """The live picture as the page would have it, but with a made-up video: as it is, and through ssh alone as before 31 Dec 2026. So nobody has to look, and what is
+    compared is the same. Twice, in turn, and with what the programs there waited for meanwhile: once ws24 made 6 pictures/s in packets and 10 through ssh, and nothing
+    told whether that was the way or what else ran there. The first 5 s do not count, since the node finds out in them what the way takes."""
     import control
     control.DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for words, alone in (("in single packets", False), ("through ssh alone", True)):
+    for words, alone in (("in single packets", False), ("through ssh alone", True)) * 2:
         try:
             look = control.Look(node, nodes, "trial", None, None, ["vp9", "vp8"], alone)
         except (control.Refused, control.nodes.Problem) as exc:
             raise Problem(f"{node['name']}: {exc}") from None
-        if look.views and not alone:
+        if look.views:
             print(f"[WARN] {node['name']}: somebody looks at its desktop now. Both share its processors and the way, so these numbers are lower than for one alone", flush=True)
-        even, begun, shown, size, news = Even(), time.monotonic(), [], 0, {}
+        even, begun, shown, size, news, busy = Even(), time.monotonic(), [], 0, {}, []
         ended = threading.Timer(seconds + 5, look.end)
         ended.start()
         for part in look.pieces():
@@ -620,7 +621,9 @@ def trial(node, nodes, seconds=12):
             if "end" in head:
                 break
             look.line.tell({"seen": head["n"], "ms": 0, "work": 0, "waited": True})
-            news = head.get("how", news)
+            if "how" in head:
+                news = head["how"]
+                busy.append([news.get(k, 0) for k in ("cpu", "io", "memory")])
             if head["rects"]:
                 due = even.plan(head["at"], now * 1000)
                 if now - begun > 5:
@@ -631,9 +634,10 @@ def trial(node, nodes, seconds=12):
         if len(shown) < 2:
             print(f"[WARN] {node['name']}, {words}: only {len(shown)} pictures came in {seconds} s: {look.single or head.get('end', '')}")
             continue
+        waits = [f"{what} {round(sum(n) / len(n))} %" for what, n in zip(("a processor", "the disk", "memory"), zip(*busy)) if sum(n) >= 5 * len(n)]
         packets = f", {news.get('lost', 0)} of 100 packets lost and sent again" if news.get("packets") else "" if alone else f". No single packets came through{f' ({look.single})' if look.single else ''}, so this is ssh as well"
         print(f"[INFO] {node['name']}, {words}: {len(gaps) * 1000 / max(1, shown[-1] - shown[0], seconds * 900):.1f} pictures/s of 30, stood still {len(stops)} {'time' if len(stops) == 1 else 'times'} for more than 0.2 s{f', {max(stops) / 1000:.1f} s at most' if stops else ''}. "
-              f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}{f", which needs {news['pack']} ms to pack each one" if news.get('limit') == 'node' and news.get('pack') else ''}", flush=True)
+              f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}{f", which needs {news['pack']} ms to pack each one" if news.get('limit') == 'node' and news.get('pack') else ''}. Programs there waited for {', '.join(waits) or 'nothing'}", flush=True)
 
 
 def speed(node, nodes):
@@ -871,6 +875,27 @@ def answer(nodes, name, op, *rest, seconds=60):
     return local(op, *rest) if is_local(name, nodes) else ask(find(name, nodes), nodes, op, *rest, seconds=seconds)
 
 
+def held_up(nodes, name, seconds=60):
+    """What holds this node up, with names for the addresses of nodes."""
+    import paths
+    import stalls
+    names = {a: n["name"] for n in nodes for a in [n["address"], *(w["key"].split("%")[0].split(" ")[0] for w in paths.ways(n, nodes) if w["key"] and w["hops"] == 1)]}
+    return stalls.named(json.loads(answer(nodes, name, "stalls", "why", seconds=seconds)), {**names, **{a["address"]: "this computer" for a in paths.own_addresses(time.monotonic() // 15)}})
+
+
+def behind(nodes, found, called):
+    """If another node had a program started that uses the disk: which program there does that? It can be stopped or changed only there."""
+    out = []
+    for what, where in dict.fromkeys((p["as"].split()[0], p["from"]) for f in found["found"] for p in f["who"] if p.get("as") and p.get("from") not in (None, "", "another computer")):
+        try:
+            who = json.loads(answer(nodes, "here" if where == "this computer" else where, "stalls", "calls", what))
+        except (Problem, ValueError) as problem:
+            who = {}
+            print(f"[WARN] {where} could not be asked who starts {what} on {called}: {why(str(problem))[1]}", flush=True)
+        out += [f"On {where} it is {who['name']}{', the service ' + who['unit'] if who['unit'] else ''}, that has {what} run on {called}, seen after {who['after']} s. So the cure is there, not on {called}"] if who else []
+    return out
+
+
 def package(nodes, name, action, what):
     """Bring a package up to date, or install it anew when its files are damaged. The package manager of that node shows what it is
     going to do and asks you; sudo asks for your password in this terminal. Nothing is stored.
@@ -950,8 +975,10 @@ def main(args):
         for name in rest or ["here", *(n["name"] for n in nodes if not is_here(n))]:
             import stalls
             try:
-                found = json.loads(answer(nodes, name, "stalls", "why"))
-                print("\n  ".join([*stalls.told(found, "this computer" if is_local(name, nodes) else name), *stalls.steps(found, name)]), flush=True)
+                found, called = held_up(nodes, name), "this computer" if is_local(name, nodes) else name
+                print("\n  ".join([*stalls.told(found, called), *stalls.steps(found, name)]), flush=True)
+                for line in behind(nodes, found, called):
+                    print("  " + line, flush=True)
             except (Problem, ValueError) as problem:
                 import paths
                 print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)

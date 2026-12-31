@@ -41,9 +41,11 @@ class Seal:
     """Encrypts and signs. SIDE keeps the two directions apart, since a key must never see the same number twice."""
 
     def __init__(self, key, side):
+        # PyDLL and not CDLL: each of these calls takes a few millionths of a second. To let another thread go on meanwhile, and then to wait until that one lets go
+        # again, takes a thousand times as long where processors are short. Ref: https://docs.python.org/3/library/ctypes.html#ctypes.PyDLL
         for file in ("libcrypto.so.3", "libcrypto.so.4", "libcrypto.so.1.1", ctypes.util.find_library):  # the functions used here are in each of them
             with contextlib.suppress(OSError, TypeError):
-                c = self.c = ctypes.CDLL(file if isinstance(file, str) else file("crypto") or "libcrypto.so")
+                c = self.c = ctypes.PyDLL(file if isinstance(file, str) else file("crypto") or "libcrypto.so")
                 break
         else:
             raise OSError("the library libcrypto is missing")
@@ -59,7 +61,8 @@ class Seal:
         c.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
         self.mine, self.far, self.number = bytes([side]) * 4, bytes([1 - side]) * 4, 0
         self.shutting, self.opening = c.EVP_CIPHER_CTX_new(), c.EVP_CIPHER_CTX_new()
-        self.space, self.n = ctypes.create_string_buffer(2048), ctypes.c_int()
+        self.space, self.n = ctypes.create_string_buffer(2048), ctypes.c_int()  # for shutting; and for opening, which another thread may do meanwhile
+        self.room, self.m = ctypes.create_string_buffer(2048), ctypes.c_int()
         if len(key) != 16 or not c.EVP_EncryptInit_ex(self.shutting, c.EVP_aes_128_gcm(), None, key, None) or not c.EVP_DecryptInit_ex(self.opening, c.EVP_aes_128_gcm(), None, key, None):
             raise OSError("no AES-GCM here")
 
@@ -79,13 +82,13 @@ class Seal:
         """(number, content), or nothing when the other end did not make it."""
         if not 24 < len(blob) <= 2000:
             return None
-        head, body, sign, c, n = blob[:8], blob[8:-16], blob[-16:], self.c, ctypes.byref(self.n)
+        head, body, sign, c, n = blob[:8], blob[8:-16], blob[-16:], self.c, ctypes.byref(self.m)
         c.EVP_DecryptInit_ex(self.opening, None, None, None, self.far + head)
         c.EVP_DecryptUpdate(self.opening, None, n, head, 8)
-        c.EVP_DecryptUpdate(self.opening, self.space, n, body, len(body))
-        plain = self.space.raw[:self.n.value]
+        c.EVP_DecryptUpdate(self.opening, self.room, n, body, len(body))
+        plain = self.room.raw[:self.m.value]
         c.EVP_CIPHER_CTX_ctrl(self.opening, 0x11, 16, sign)
-        return (int.from_bytes(head, "big"), plain) if c.EVP_DecryptFinal_ex(self.opening, self.space, n) == 1 else None
+        return (int.from_bytes(head, "big"), plain) if c.EVP_DecryptFinal_ex(self.opening, self.room, n) == 1 else None
 
     def end(self):
         for context in (self.shutting, self.opening):
@@ -102,6 +105,26 @@ def door(address=""):
         s.setsockopt(socket.IPPROTO_IPV6 if kind == socket.AF_INET6 else socket.IPPROTO_IP, 67 if kind == socket.AF_INET6 else socket.IP_TOS, 0x88)  # a picture: some Wi-Fi cards let it go first
     s.bind(place(address, 0) if address else ("", 0))
     return s
+
+
+def thrower(sock):
+    """sock.sendto() that does not let other threads go on meanwhile, for the same reason. It never waits either: the socket does not."""
+    try:
+        out = ctypes.PyDLL(None, use_errno=True).sendto
+    except (OSError, AttributeError):
+        return sock.sendto
+    out.argtypes, out.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint], ctypes.c_ssize_t
+    known = {}
+
+    def throw(blob, far):
+        if far not in known:
+            known.clear()
+            if sock.family == socket.AF_INET6:
+                known[far] = struct.pack("=H", socket.AF_INET6) + struct.pack(">HI", far[1], far[2]) + socket.inet_pton(socket.AF_INET6, far[0].split("%")[0]) + struct.pack("=I", far[3])
+            else:
+                known[far] = struct.pack("=H", socket.AF_INET) + struct.pack(">H", far[1]) + socket.inet_aton(far[0]) + bytes(8)
+        out(sock.fileno(), blob, len(blob), 0, known[far], len(known[far]))
+    return throw
 
 
 def place(address, port):
@@ -205,6 +228,8 @@ class Out:
         self.least, self.asked, self.tries = 0, 0.0, 0
         self.eager = True  # MAIN waits for room on the way, so it wants to hear of every answer, not only of news. Each time costs a slow computer a turn
         self.sent, self.repeated, self.over = 0, 0, False
+        self.allowed, self.reckoned = 3000.0, time.monotonic()  # bytes that may go out at once, and when that was reckoned last
+        self.wakes = 0.0  # when run() looks again by itself
         self.hands = os.pipe()
 
     def offer(self):
@@ -214,6 +239,7 @@ class Out:
             self.client, server = mine[0], mine[2]
             key = secrets.token_bytes(16)
             self.seal, self.sock = Seal(key, 0), door(server)
+            self.away = thrower(self.sock)
             return {"port": self.sock.getsockname()[1], "key": key.hex(), "at": server}
         except (OSError, IndexError, AttributeError) as exc:
             return {"none": f"{type(exc).__name__}: {exc}"[:200]}
@@ -240,7 +266,9 @@ class Out:
                 self.main(HEAD.pack(b"\0", self.number, len(blob)) + blob)
                 return
             self.plan(self.number)
-        os.write(self.hands[1], b".")
+            wait = self.push(time.monotonic())  # most pictures go out here as a whole, and nobody has to be woken for that
+        if time.monotonic() + wait < self.wakes:
+            os.write(self.hands[1], b".")
 
     def plan(self, number):
         blob = self.left[number][0]
@@ -263,24 +291,39 @@ class Out:
             self.waiting = self.flying = 0
         self.wake()
 
+    def push(self, now):
+        """Send what may go out now. Gives the seconds until there is something to do again if no answer comes. Each time that this thread is woken it has to wait
+        for its turn, and the thread that packs the pictures waits with it, because both are Python. So a picture goes out in few pieces, and nobody looks in
+        between. Measured on 31 Dec 2026 with 60 small pictures, 20 a second: 2.2 to 2.8 turns for each, 3.9 to 5.4 before. On a crowded test computer with 5 Mbit/s
+        it was 29 before, and packets made 21 pictures/s where ssh made 24; now both are equal there. How much of that a real node has is not measured.
+        Ref: https://docs.python.org/3/glossary.html#term-global-interpreter-lock"""
+        speed = self.pace.rate * 2  # each picture is spread over about half the time until the next one
+        self.allowed, self.reckoned = min(3000 + speed * 0.025, self.allowed + (now - self.reckoned) * speed), now
+        free = self.live and now - self.heard < self.pace.near + 0.4 and self.flying < self.pace.sure() * (self.pace.near + 0.4) + 3000  # more would only wait on the way
+        while free and (self.again or self.new) and self.allowed > 0:
+            self.allowed -= self.part(now)
+        if free and (self.again or self.new):
+            return max(0.006, -self.allowed / speed)
+        return max(0.005, self.unheard() - now) if self.live and self.open and self.tries < 5 else 1.0
+
+    def unheard(self):
+        """Until when an answer to the newest packet should be there."""
+        return max(next(reversed(self.open.values()))[1], self.asked) + (self.pace.trip * 2 + 0.05) * 2 ** self.tries
+
     def run(self):
-        hello, begun, allowed, before = 0.0, time.monotonic(), 3000.0, time.monotonic()
+        hello, begun = 0.0, time.monotonic()
         while not self.over:
             now = time.monotonic()
-            if self.live and self.open and now - max(self.heard, next(iter(self.open.values()))[1]) > GONE:
-                self.give_up()
-            if now >= hello:
-                self.throw(HELLO.pack(b"H", 0))
-                hello = now + (0.1 if now - begun < 3 else 1)
-            with self.lock:
-                speed = self.pace.rate * 2  # each picture is spread over about half the time until the next one
-                allowed, before = min(3000 + speed * 0.01, allowed + (now - before) * speed), now
+            with self.lock:  # send() may be at work at the same time
+                if self.live and self.open and now - max(self.heard, next(iter(self.open.values()))[1]) > GONE:
+                    self.give_up()
+                if now >= hello:
+                    self.throw(HELLO.pack(b"H", 0))
+                    hello = now + (0.1 if now - begun < 3 else 1)
                 self.look_for_lost(now)
-                free = self.live and now - self.heard < self.pace.near + 0.4 and self.flying < self.pace.sure() * (self.pace.near + 0.4) + 3000  # more would only wait on the way
-                while free and (self.again or self.new) and allowed > 0:
-                    allowed -= self.part(now)
-                wait = max(0.0, -allowed) / speed + 0.001 if free and (self.again or self.new) else max(0.01, self.pace.trip / 4) if self.open else 1
-            for f in select.select([self.sock, self.hands[0]], [], [], max(0.0, min(wait, hello - now)))[0]:
+                wait = min(self.push(now), hello - now)
+                self.wakes = now + wait
+            for f in select.select([self.sock, self.hands[0]], [], [], max(0.0, wait))[0]:
                 if f is self.sock:
                     self.hear()
                 else:
@@ -289,7 +332,7 @@ class Out:
     def throw(self, plain):
         """Off it goes. If the card takes no more, it counts as lost."""
         with contextlib.suppress(OSError):
-            self.sock.sendto(self.seal.shut(plain), self.far)
+            self.away(self.seal.shut(plain), self.far)
         return self.seal.number
 
     def part(self, now):
@@ -320,9 +363,8 @@ class Out:
                 self.repeated += 1
                 self.bad += 1
         if self.live and self.open:
-            part, when, _ = next(reversed(self.open.values()))
-            if now - max(when, self.asked) > (trip * 2 + 0.05) * 2 ** self.tries and self.tries < 5:
-                self.again.appendleft(part)
+            if self.tries < 5 and now >= self.unheard():
+                self.again.appendleft(next(reversed(self.open.values()))[0])
                 self.asked, self.tries = now, self.tries + 1
                 self.repeated += 1
 
@@ -441,7 +483,7 @@ class In:
             if since and now >= due or since > 24 or self.news and top:
                 extra, self.news = json.dumps(self.news, separators=(",", ":")).encode() if self.news else b"", None
                 self.throw(BACK.pack(b"F", self.next, top, had & (1 << 64) - 1, had >> 64 & (1 << 64) - 1, least if least is not None else NONE, min(65535, round((now - came) * 1000))) + extra)
-                least, since, due = None, 0, now + 0.02
+                least, since, due = None, 0, now + (0.02 if had & 255 != 255 else 0.04)  # sooner while something is missing. Each answer costs the node a turn
                 hello = now + 1
             elif now >= hello:
                 self.throw(HELLO.pack(b"H", self.next))

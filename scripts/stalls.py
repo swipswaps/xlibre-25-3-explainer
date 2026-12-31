@@ -196,6 +196,32 @@ def by_hand(program):
     return share >= 30 and bool(card) and not card.get("dec") and not card.get("video")
 
 
+def origin(one, rows):
+    """More about who started a program: the address of the other computer when that came in through ssh, how many of it run at once, and for how many seconds this
+    one has. A program that starts itself again, or is about to start something else, counts once. On 31 Dec 2026 two searches in the journal kept the disk of
+    Darkhouse busy, and "started by bash" was all that this said. A program on ws24 had asked for them every 30 s and waited 12 s for the answer. The searches took
+    longer, went on without it, and the next ones came on top."""
+    asked = re.search(r"(?:^|\0)SSH_CONNECTION=([^\s\0]+) ", text(f"/proc/{one['pid']}/environ", 1 << 17))
+    return {"from": asked[1] if asked else "", "runs": sum(r["command"] == one["command"] != rows.get(r["parent"], {}).get("command") and r["mine"] for r in rows.values()),
+            "since": round(max(0.0, float((text("/proc/uptime") or "0").split()[0]) - one["start"] / os.sysconf("SC_CLK_TCK")))}
+
+
+def calls(what, seconds=40):
+    """Which program here has other computers run WHAT, through ssh? It may do so only now and then, so this looks for a while. It gives its name, its service, and
+    after how many seconds it was seen."""
+    begun = time.monotonic()
+    while (gone := time.monotonic() - begun) < seconds:
+        rows = tasks.Table().read()
+        for row in rows.values():
+            if row["comm"] == "ssh" and what in text(f"/proc/{row['pid']}/cmdline", 1 << 17).split("\0", 1)[-1]:
+                one = row
+                while one["comm"] in ("ssh", "bash", "sh", "timeout") and rows.get(one["parent"]):
+                    one = rows[one["parent"]]
+                return {"name": one["name"], "unit": unit_of(group_of(one["pid"]))[1], "after": round(gone)}
+        time.sleep(0.5)
+    return {}
+
+
 def files(pids, seconds=1.0):
     """Which files these processes read or write now, as far as they do it from one end to the other: the place in an open file moves then.
     [(file, MB/s)]. Ref: https://docs.kernel.org/filesystems/proc.html (fdinfo, pos)"""
@@ -379,6 +405,7 @@ def why(seconds=6):
         one = rows.get(min(pids), {})  # the same program may work for anybody, so who started it?
         p["as"] = one["command"][:200] if one.get("comm") in TELLS else ""
         p["by"] = rows.get(one.get("parent"), {}).get("name", "")
+        p.update(origin(one, rows) if one else {})
     for p in next((f["who"] for f in found if f["what"] == "cpu"), [])[:3]:
         pids = {int(i.split(":")[0]) for i in p["items"]}
         if p["n"] >= 15 and p["mine"] and (does := works(pids, first.rows, second.rows, took)) and does[0][0] != "other things":
@@ -420,6 +447,21 @@ def spent(p):
             + (". So it unpacks the film with the processor, and the graphics card, which may be able to do that, does not help" if p.get("hand") else ""))
 
 
+def begun(p):
+    """Who started it. "from" is the name of a node here: named() has put that in the place of the address."""
+    return (f"{p['name']} [{p['pid']}] was started by {p['by']}" + (f", which came from {p['from']} through ssh" if p.get("from") else "") + (f", as: {p['as']}" if p.get("as") else "")
+            + (f". {p['runs']} of it run at the same time" if p.get("runs", 0) > 1 else "") + (f". It has run for {p['since']} s" if p.get("from") and p.get("since") else ""))
+
+
+def named(found, names):
+    """The answer of a node with the names of computers for their addresses, since what is said here is also published. NAMES: {address: name}"""
+    for row in found["found"]:
+        for p in row["who"]:
+            if p.get("from"):
+                p["from"] = names.get(p["from"].split("%")[0], "another computer")
+    return found
+
+
 def in_words(row):
     """One thing that was waited for, in one sentence after the other."""
     many = lambda rows, unit: ", ".join(f"{r['name']}{'' if unit else '[' + str(r['pid']) + ']'} {r['n']:g}{unit}" for r in rows)  # noqa: E731
@@ -430,8 +472,8 @@ def in_words(row):
         said += [f"Ready to go on, but not their turn, all their threads together: {many(row['hurt'], ' %')}"] if row["hurt"] else []
     elif row["what"] == "io":
         said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
-        said += [f"{r['name']} used it for: " + ", ".join(f"{what} {n:g} MB/s" for what, n in r["for"]) for r in row["who"] if r.get("for")]
-        said += [f"{r['name']} [{r['pid']}] was started by {r['by']}" + (f" as: {r['as']}" if r.get("as") else "") for r in row["who"] if r.get("by")]
+        said += [f"{r['name']} used it for: " + ", ".join(f"{what} {n:g} MB/s" for what, n in r["for"]) for r in row["who"] if [what for what, _ in r.get("for", [])] not in ([], [r["name"]])]
+        said += [begun(r) for r in {(r.get("as") or r["pid"]): r for r in reversed(row["who"]) if r.get("by")}.values()][::-1]  # the same one, twice at once, is told once
         said += ["Files that " + r["name"] + " went through meanwhile: " + ", ".join(f"{path} {n:g} MB/s" for path, n in r["files"]) for r in row["who"] if r.get("files")]
         said += ["By service, in MB/s: " + ", ".join(f"{s['name']} {s['read']:g} read, {s['wrote']:g} written" for s in row["services"])] if row["services"] else []
         said += row["words"]
@@ -634,6 +676,8 @@ def main(words):
         print(json.dumps(prove(words[1:])))
     elif words[:1] == ["about"] and len(words) == 2:
         print(json.dumps(about(words[1])))
+    elif words[:1] == ["calls"] and len(words) == 2:
+        print(json.dumps(calls(words[1])))
     else:
         raise SystemExit("unknown operation")
 

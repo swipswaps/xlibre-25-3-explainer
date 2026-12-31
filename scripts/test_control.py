@@ -4,6 +4,7 @@
   python3 scripts/test_control.py FOLDER      FOLDER must be empty; everything is written there
 """
 import collections
+import contextlib
 import io
 import json
 import os
@@ -36,6 +37,25 @@ def port_tests(work):
     same("and stays there while Docker says nothing", file.read_text(), "8123\n")
 
 
+def open_tests():
+    """The public page needs a permission. Without an answer to that question your own copy comes, and only when neither comes something failed."""
+    import control
+    real = control.visit
+    try:
+        for name, comes, end in (("the public page", [""], ""), ("no permission, so your own copy", ["it waits", ""], "[WARN]"), ("nothing opens", ["it waits", "no window"], "[FAILURE]")):
+            tried, words = [], io.StringIO()
+            control.visit = lambda info, opener, public, patience, comes=comes, tried=tried: tried.append(public) or comes[len(tried) - 1]
+            with contextlib.redirect_stdout(words):
+                try:
+                    control.show({}, "", "https://example.org/")
+                except SystemExit as exc:
+                    print(exc)
+            said = words.getvalue().splitlines()
+            same(name, (tried, said[-1].split()[0] if said else ""), (["https://example.org/", ""][:len(comes)], end))
+    finally:
+        control.visit = real
+
+
 def stall_tests():
     """A node that is held up: looked at once while it lasts, written down with its cause, and its end as well."""
     import control
@@ -44,7 +64,7 @@ def stall_tests():
     far.stall, far.asking, far.list, far.news = {}, set(), [], types.SimpleNamespace(tell=lambda: None)
     far.tell = lambda name, at, source, *more: said.append((name, source, more[2]))
     who = {"name": "opencode", "pid": 5, "n": 117.0}
-    nodes.answer = lambda *words: asked.append(words[1:]) or json.dumps({"took": 6.0, "waits": {"cpu": 90}, "found": [{"what": "cpu", "share": 90, "who": [who], "hurt": []}], "screen": {}, "limited": [], "paused": []})
+    nodes.answer = lambda *words, seconds=0: asked.append(words[1:]) or json.dumps({"took": 6.0, "waits": {"cpu": 90}, "found": [{"what": "cpu", "share": 90, "who": [who], "hurt": []}], "screen": {}, "limited": [], "paused": []})
     try:
         for cpu in (10, 39, 60, 55, 30, 25, 15, 10):
             far.pressed("attic", {"cpu": cpu, "io": 3, "memory": 0})
@@ -141,6 +161,7 @@ def main(folder):
     entries.mkdir(parents=True)
     port_tests(work)
     browser_tests()
+    open_tests()
     stall_tests()
     opened_tests()
     sound_tests()

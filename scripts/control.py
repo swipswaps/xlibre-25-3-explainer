@@ -290,7 +290,7 @@ class Far:
 
     def ask_why(self, name):
         try:
-            found = json.loads(nodes.answer(self.list, name, "stalls", "why"))
+            found = nodes.held_up(self.list, name)
             text = " ".join(stalls.told(found, name)[1:])
             row = next((f for f in found["found"] if f["who"]), None)
             if name in self.stall:
@@ -1097,8 +1097,8 @@ class Control:
             return "A terminal has opened. The package manager shows what it is going to do, and asks you."
         words = {"why": ("stalls", "why"), "prove": ("stalls", "prove", *items), "about": ("stalls", "about", *items[:1]), "wake": ("wake",)}[act]
         try:
-            said = nodes.answer(self.far.list, name, *words, seconds=90)
-            out = said.strip() if act == "wake" else json.loads(said)
+            said = nodes.held_up(self.far.list, name, seconds=90) if act == "why" else nodes.answer(self.far.list, name, *words, seconds=90)
+            out = said if act == "why" else said.strip() if act == "wake" else json.loads(said)
         except (nodes.Problem, ValueError, subprocess.SubprocessError) as exc:
             if act != "why":
                 self.feeds.history.tell(name, time.time(), "you", str(want.get("program", ""))[:80] or act, 0, f"you chose {act}: {exc}", level=4)
@@ -1445,15 +1445,14 @@ def how_far(names, public):
 
 
 def connect(info, url, opener, since, public, patience=115):
-    """Wait until the page has traded in its code, which works for 2 minutes. Until then say where it stopped."""
+    """Wait until the page has traded in its code, which works for 2 minutes. Nothing when it did, else where it stopped."""
     far, look, began = "", 15, time.monotonic()
-    again = "To try again: scripts/xlab.sh control" + (" site" if public else "")
     while (gone := time.monotonic() - began) < patience:
         time.sleep(0.5)
         try:
             if not tell(info, "/code", {"waiting": url.rsplit(".", 1)[1]})["waiting"]:
                 print(f"[SUCCESS] that page is connected after {gone:.0f} s, so its buttons work")
-                return
+                return ""
         except OSError as exc:
             raise SystemExit(f"[FAILURE] the helper does not answer: {exc}. {host_probe.read(DIR / 'control.log')[-500:]}") from None
         if gone < look:
@@ -1473,7 +1472,7 @@ def connect(info, url, opener, since, public, patience=115):
             far = now
         if opener.returncode and not names:
             break
-    raise SystemExit(f"[FAILURE] the page did not connect. {far or 'It did not say why'}. {again}")
+    return far or "It did not say why"
 
 
 def leave():
@@ -1522,13 +1521,33 @@ def start(public=""):
     info = info or begin()
     opener = shutil.which("xdg-open")
     if opener and os.environ.get("DISPLAY"):
-        url, since = address(info, public), datetime.datetime.now(datetime.timezone.utc).isoformat()
-        with open(DIR / "open.log", "w") as log:  # Ref: https://portland.freedesktop.org/doc/xdg-open.html
-            opened = subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-        print(f"opening {public or info['page'] + '/'} in your browser" + (". If it asks, choose Allow" if public else ""), flush=True)
-        connect(info, url, opened, since, public)  # say that the buttons work only when they do
+        show(info, opener, public)
     else:
         print("no desktop here. The page's address: scripts/xlab.sh control url")
+
+
+def show(info, opener, public):
+    """Open the page, and say that its buttons work only when they do."""
+    far = visit(info, opener, public, 45 if public else 115)
+    if far and public:
+        # Again and again, last on 31 Dec 2026, the browser got no answer to its question, and this waited 2 minutes for nothing. Your own copy needs no permission.
+        # And if that one does not come either, it was not the question: then no window opens at all.
+        print("[INFO] so your own copy of the page is opened instead. It is the same page, and needs no permission", flush=True)
+        if not visit(info, opener, "", 60):
+            print(f"[WARN] the public page is not connected yet. {far}. To try again: scripts/xlab.sh control site")
+            return
+        far = "Neither did your own copy, which needs no permission. So it is not the permission: your browser did not open or load a page. " + far
+    if far:
+        raise SystemExit(f"[FAILURE] the page did not connect. {far}. To try again: scripts/xlab.sh control" + (" site" if public else ""))
+
+
+def visit(info, opener, public, patience):
+    """Open the page in your browser, and wait until it is connected. Nothing when it is, else how far it came."""
+    url, since = address(info, public), datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with open(DIR / "open.log", "w") as log:  # Ref: https://portland.freedesktop.org/doc/xdg-open.html
+        opened = subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    print(f"opening {public or info['page'] + '/'} in your browser" + (". If it asks, choose Allow" if public else ""), flush=True)
+    return connect(info, url, opened, since, public, patience)
 
 
 def tell(info, path, body):
