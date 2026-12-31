@@ -2,7 +2,7 @@
 // Ref: https://nodejs.org/api/test.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evenly, stops } from '../src/even.js';
+import { evenly, inTime, lag, stops } from '../src/even.js';
 import * as L from '../src/labs.js';
 
 test('explicit sync never flips an unfinished frame; no fence does', () => {
@@ -126,8 +126,49 @@ test('pictures are shown as evenly as they were made', () => {
   assert.ok(Math.min(...gaps) >= 0);
   assert.equal(even.plan(10000, 15020, true), 15020); // mouse and keyboard are in use: at once
   assert.equal(evenly().plan(5, 900, false), 900); // a single change as well
+  // A slow computer makes about 10 pictures in a second. Whether that counts as moving must not go to and fro: the sound waits as long as the pictures do.
+  for (const rate of [6, 9, 10, 11, 12]) {
+    const slow = evenly();
+    const late = [];
+    const at = [];
+    let made = 0;
+    for (let n = 0; n < rate * 20; n += 1) {
+      made += 1000 / rate * (n % 2 ? 1.3 : 0.7);
+      at.push(slow.plan(made, 5000 + made + (n % 7 ? 20 : 90), false)); late.push(lag.ms);
+    }
+    const steps = late.slice(rate * 3).map((ms, i) => Math.abs(ms - late[rate * 3 - 1 + i]));
+    assert.ok(Math.max(...steps) < 20, `${rate} a second: the delay jumps by ${Math.max(...steps)} ms`);
+    assert.ok(at.every((t, i) => !i || t >= at[i - 1]));
+  }
   const still = stops();
   for (const [now, moves] of [[1000, true], [1030, true], [1400, true], [2400, false], [2430, true]]) still.shown(now, moves);
   assert.deepEqual(still.sum, [1, 370]);
   assert.match(still.inWords(), /stood still once, for 370 ms at most/);
+});
+
+test('sound has no holes when the pictures begin to wait, and only real ones are counted', () => {
+  // 50 pieces a second, each with up to 15 ms of delay. After 5 s the pictures are 0.4 s late, and after 30 s they are not any more.
+  const play = (late, aim, silent = () => false) => {
+    const when = inTime();
+    const heard = [];
+    for (let n = 0; n < 2500; n += 1) { const how = when.plan(n / 50 + late(n), 0.02, aim(n), silent(n)); if (how) heard.push([how.at, how.at + 0.02 / how.rate, how.rate]); }
+    return { when, heard, holes: heard.slice(1).filter(([a], i) => a - heard[i][1] > 0.001).length };
+  };
+  const jitter = (n) => (n * 7 % 4) * 0.005;
+  const calm = play(jitter, (n) => (n > 250 && n < 1500 ? 0.4 : 0));
+  assert.equal(calm.holes, 0);
+  assert.deepEqual(calm.when.holes, [0, 0]);
+  assert.equal(calm.heard.length, 2500); // nothing is left out
+  const ahead = (n) => calm.heard[n][0] - n / 50;
+  assert.ok(ahead(1400) > 0.3 && ahead(2499) < 0.15, `${ahead(1400)} ${ahead(2499)}`); // it follows
+  assert.ok(calm.heard.every(([, , rate]) => Math.abs(rate - 1) < 0.031));
+  const stall = play((n) => (n >= 500 && n < 520 ? (520 - n) / 50 : 0), () => 0); // everything is held up for 0.4 s, once
+  assert.equal(stall.when.holes[0], 1);
+  assert.ok(stall.when.holes[1] > 300 && stall.when.holes[1] < 500, `${stall.when.holes[1]}`);
+  const quiet = play(() => 0, () => 0, (n) => n > 480 && n <= 500);
+  assert.equal(quiet.when.holes[0], 0);
+  const pause = inTime();
+  for (let n = 0; n < 50; n += 1) pause.plan(n / 50, 0.02, 0, n > 40);
+  pause.plan(1.5, 0.02, 0, false); // the node leaves out silence, so nothing was missing here
+  assert.equal(pause.holes[0], 0);
 });

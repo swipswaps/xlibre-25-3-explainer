@@ -42,6 +42,10 @@ CALLS = (("folio_wait|wait_on_page|io_schedule|filemap", "a piece of a file from
 # https://github.com/mozilla-firefox/firefox/blob/main/storage/mozStorageConnection.cpp ("sqldb:"), and MediaCache.cpp, dom/indexedDB, dom/localstorage
 TELLS = ("journalctl", "updatedb", "dnf", "dnf5", "dnf5daemon-serve", "packagekitd", "rpm", "fstrim")  # their words say what they do, and hold nothing private
 THREADS = (("Cache2 I/O", "its cache of web pages"), ("MediaCache", "video and sound that it keeps for a while"), ("sqldb:|mozStorage", "its databases"), ("IndexedDB|LS Thread|QuotaManager", "what web sites have stored"), ("StreamTrans", "files that it loads"))
+# And what those do that use a processor. Seen on 31 Dec 2026 in Firefox while it played VP8, VP9, AV1 and H.264 (the kernel keeps 15 letters: MediaPD~oder #2).
+# SwComposite works only where the graphics card does not put the windows together. Ref: https://fedoraproject.org/wiki/Firefox_Hardware_acceleration
+WORKS = (("^MediaPD|^av:|^dav1d|^VPX|^vd-lavc", "unpacking video"), ("^SwComposite", "putting windows together without the graphics card"), ("^Renderer|^WRRend|^WRWork|^WRScene|^Compositor", "drawing windows"),
+         ("^JS Helper|^DOM Worker|^Web Content|^Isolated |^WebExt", "the web pages themselves"))
 
 
 def text(path, most=65536):
@@ -101,12 +105,13 @@ class Look:
     def __init__(self):
         self.at, self.waits, self.rows = time.monotonic(), waited(), {}
         for pid in filter(str.isdigit, os.listdir("/proc")):
-            row, start = {"late": 0, "faults": 0, "read": None, "wrote": None}, None
+            row, start = {"late": 0, "faults": 0, "read": None, "wrote": None, "runs": {}}, None
             try:
                 fields = tasks.stat_of(pid)[0]
                 start, row["faults"] = int(fields[19]), int(fields[9])
                 for thread in os.listdir(f"/proc/{pid}/task"):
-                    row["late"] += int(tasks.small(f"/proc/{pid}/task/{thread}/schedstat").split()[1])
+                    ran, waits = tasks.small(f"/proc/{pid}/task/{thread}/schedstat").split()[:2]
+                    row["late"], row["runs"][thread] = row["late"] + int(waits), int(ran)
             except (OSError, ValueError, IndexError):
                 if start is None:
                     continue
@@ -145,6 +150,50 @@ def purposes(pids, first, second, took):
                 name = next((f"{words} ({name})" for form, words in THREADS if re.search(form, name)), name)
                 sums[name] = sums.get(name, 0) + sum(now) - sum(old)
     return [(k, round(v / 1e6 / took, 1)) for k, v in sorted(sums.items(), key=lambda s: -s[1]) if v / 1e6 / took >= 0.05][:4]
+
+
+def works(pids, first, second, took):
+    """What the threads of a program used the processor for: [(what for, % of one processor)]."""
+    sums = {}
+    for key, b in second.items():
+        a = first.get(key)
+        for thread, now in (b.get("runs") or {}).items() if a and key[0] in pids else ():
+            used = now - (a.get("runs") or {}).get(thread, 0)
+            if used > 0:
+                name = text(f"/proc/{key[0]}/task/{thread}/comm", 100).strip()
+                name = next((words for form, words in WORKS if re.search(form, name)), "other things")
+                sums[name] = sums.get(name, 0) + used / 1e7 / took
+    return [(k, round(v)) for k, v in sorted(sums.items(), key=lambda s: -s[1]) if v >= 5][:4]
+
+
+def engines(pids, seconds=1.0):
+    """For how much of the time each part of the graphics card worked for these processes: {"gfx": %, "dec": %}, and {} if its driver does not tell. "dec" of an AMD
+    card and "video" of an Intel one unpack films. AMD leaves out what was never used.
+    Ref: https://docs.kernel.org/gpu/drm-usage-stats.html and https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/amdgpu/amdgpu_fdinfo.c"""
+    def read():
+        out = {}
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                for handle in os.listdir(f"/proc/{pid}/fd"):
+                    with contextlib.suppress(OSError):
+                        if os.readlink(f"/proc/{pid}/fd/{handle}").startswith("/dev/dri/"):
+                            said = text(f"/proc/{pid}/fdinfo/{handle}", 4000)
+                            client = re.search(r"^drm-client-id:\s+(\d+)", said, re.M)
+                            out.setdefault(client[1] if client else (pid, handle), dict(re.findall(r"^drm-engine-(?!capacity)([\w-]+):\s+(\d+) ns", said, re.M)))
+        return out
+    a, begun = read(), time.monotonic()
+    time.sleep(seconds)
+    b, took, sums = read(), time.monotonic() - begun, {}
+    for client, parts in b.items():
+        for part, now in parts.items():
+            sums[part] = sums.get(part, 0) + max(0, int(now) - int(a.get(client, {}).get(part, now))) / 1e7 / took
+    return {k: round(v) for k, v in sums.items()}
+
+
+def by_hand(program):
+    """Does it unpack a film with the processor, although it could have the graphics card do that? Only where the driver tells what the card does."""
+    share, card = dict(program.get("does") or []).get("unpacking video", 0), program.get("card") or {}
+    return share >= 30 and bool(card) and not card.get("dec") and not card.get("video")
 
 
 def files(pids, seconds=1.0):
@@ -330,6 +379,11 @@ def why(seconds=6):
         one = rows.get(min(pids), {})  # the same program may work for anybody, so who started it?
         p["as"] = one["command"][:200] if one.get("comm") in TELLS else ""
         p["by"] = rows.get(one.get("parent"), {}).get("name", "")
+    for p in next((f["who"] for f in found if f["what"] == "cpu"), [])[:3]:
+        pids = {int(i.split(":")[0]) for i in p["items"]}
+        if p["n"] >= 15 and p["mine"] and (does := works(pids, first.rows, second.rows, took)) and does[0][0] != "other things":
+            p["does"], p["card"] = does, engines(pids)
+            p["hand"] = by_hand(p)
     return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": found, "screen": screen,
             "limited": [{"name": name, **now} for name, now in groups.items() if now["most"]], "paused": paused(rows) + [holding(rows, now) for now in groups.values() if now["held"]]}
 
@@ -358,12 +412,21 @@ def drive(d):
             + (", which is long: they stand in a queue, or the disk is failing" if slow else ", and that is about the most that a hard disk can do with small pieces all over it" if full else "") + (f". The kernel says that {d['failed']} requests failed in the last 24 hours: save what matters, and look with sudo smartctl -a /dev/{d['name']}" if d["failed"] else ""))
 
 
+def spent(p):
+    """What a program used the processor for, and what the graphics card did for it meanwhile."""
+    names = {"gfx": "drawing", "render": "drawing", "dec": "unpacking films", "video": "unpacking films"}
+    card = ", ".join(f"{names[k]} {v} %" for k, v in sorted(p["card"].items()) if k in names)
+    return (f"{p['name']} used it for: " + ", ".join(f"{what} {n} %" for what, n in p["does"]) + (f". The graphics card worked for it meanwhile: {card}" if card else "")
+            + (". So it unpacks the film with the processor, and the graphics card, which may be able to do that, does not help" if p.get("hand") else ""))
+
+
 def in_words(row):
     """One thing that was waited for, in one sentence after the other."""
     many = lambda rows, unit: ", ".join(f"{r['name']}{'' if unit else '[' + str(r['pid']) + ']'} {r['n']:g}{unit}" for r in rows)  # noqa: E731
     said = [f"Programs waited for {WAITS[row['what']]} in {row['share']} % of the time"]
     if row["what"] == "cpu":
         said += [f"Used most, in % of one processor: {many(row['who'], '')}"] if row["who"] else ["No single program used much"]
+        said += [spent(r) for r in row["who"] if r.get("does")]
         said += [f"Ready to go on, but not their turn, all their threads together: {many(row['hurt'], ' %')}"] if row["hurt"] else []
     elif row["what"] == "io":
         said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
@@ -424,6 +487,8 @@ def suspects(found, most=2):
 def steps(found, node):
     """What can be typed next, ready to be copied."""
     out = [f"To have that proven ({' and '.join(p['name'] for p in who)}: 4 s paused, then on as before): scripts/xlab.sh node prove {node}"] if (who := suspects(found)) else []
+    if any(p.get("hand") for f in found["found"] for p in f["who"]):
+        out.append("To have the graphics card there unpack films, or to have films that need less: README, “A film makes a node slow”")
     return out + ([f"To switch its monitor on: scripts/xlab.sh node wake {node}"] if found["screen"].get("standby") else [])
 
 

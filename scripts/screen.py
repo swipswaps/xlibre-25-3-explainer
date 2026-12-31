@@ -70,22 +70,28 @@ def png(rows, width, height):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", body) + chunk(b"IEND", b"")
 
 
-def changed(old, new, width, height, top=0, bottom=None):
+def changed(old, new, width, height, tile=TILE):
     """The parts that differ between two rows of dots, as x, y, width, height. Whole bands are compared first, because most are the same."""
     line, out = width * 4, []
     old, new = memoryview(old), memoryview(new)
-    for y in range(top // TILE * TILE, height if bottom is None else min(height, bottom), TILE):
-        tall = min(TILE, height - y)
+    for y in range(0, height, tile):
+        tall = min(tile, height - y)
         if old[y * line:(y + tall) * line] == new[y * line:(y + tall) * line]:
             continue
-        hit = [x for x in range(0, line, TILE * 4)
-               if any(old[r * line + x:min((r + 1) * line, r * line + x + TILE * 4)] != new[r * line + x:min((r + 1) * line, r * line + x + TILE * 4)] for r in range(y, y + tall))]
-        left, right = hit[0] // 4, min(width, hit[-1] // 4 + TILE)
+        hit = [x for x in range(0, line, tile * 4)
+               if any(old[r * line + x:min((r + 1) * line, r * line + x + tile * 4)] != new[r * line + x:min((r + 1) * line, r * line + x + tile * 4)] for r in range(y, y + tall))]
+        left, right = hit[0] // 4, min(width, hit[-1] // 4 + tile)
         if out and out[-1][0] == left and out[-1][2] == right - left and out[-1][1] + out[-1][3] == y:
             out[-1][3] += tall
         else:
             out.append([left, y, right - left, tall])
     return out
+
+
+def squares(part):
+    """The squares of 64 dots that it touches, as (row, column)."""
+    x, y, w, h = part
+    return [(r, c) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1)]
 
 
 def cut(data, width, part):
@@ -163,7 +169,7 @@ class Film:
         "vp8": ((13, -12), (17, 100), (26, 400)), "vp9": ((13, 9), (26, 400), (33, 2), (36, 3), (55, 1), (46, 3))}
     FINE, NEW = 4, 50  # the finest that it may pack, of 0 to 63, and the finest for the first picture of a new scene
 
-    def __init__(self, width, height, kind="vp8"):
+    def __init__(self, width, height, kind="vp8", threads=0):
         if ctypes.sizeof(ctypes.c_void_p) != 8 or width % 2 or height % 2:
             raise OSError("not a 64-bit computer, or an odd size")
         for number in (9, 12, 11, 10, 8):
@@ -187,7 +193,7 @@ class Film:
         if v.vpx_codec_enc_config_default(made, self.cfg, 0):
             raise OSError(f"no {kind}")
         self.size, self.rate, self.start = (width, height), 0, time.monotonic()
-        self.put(4, min(4, max(1, (os.cpu_count() or 1) // 2)), 0, width, height)  # threads, profile, size
+        self.put(4, threads or min(4, max(1, (os.cpu_count() or 1) // 2)), 0, width, height)  # threads, profile, size
         self.put(28, 1, 1000)  # time in thousandths of a second
         self.put(44, 0, 0, 0)  # no waiting for later pictures, none left out, none resized
         self.put(72, 1)  # an even stream
@@ -253,11 +259,16 @@ class Film:
             out += b"".join(self.dots[r * wide + x:r * wide + x + w:across] for r in range(y, y + h, down))
         return out
 
-    def make(self, data, wide, parts, shrink=None):
-        half = self.size[0] * 2 == wide
+    def make(self, data, wide, parts, shrink=None, small=False):
+        """DATA: the desktop, WIDE dots in a row, of which PARTS are new. SMALL: it has half the width and height already, as the film has."""
+        half = small or self.size[0] * 2 == wide
         places = [[v // 2 for v in p] for p in parts] if half else parts
         before = self.glance(places) if self.last >= 0 else b""
-        if half:
+        if small:
+            parts = places
+            for part in parts:
+                self.take(data, wide, part)
+        elif half:
             for n, part in enumerate(parts):
                 small, w, h = smaller(data, wide, part, shrink)
                 parts = [*parts[:n], [part[0] // 2, part[1] // 2, w, h], *parts[n + 1:]]
@@ -406,7 +417,7 @@ class Screen:
         x.XkbKeycodeToKeysym.argtypes, x.XkbKeycodeToKeysym.restype = [ptr, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int], num
         x.XkbGetState.argtypes = [ptr, ctypes.c_uint, ptr]
         x.XChangeKeyboardMapping.argtypes = [ptr, ctypes.c_int, ctypes.c_int, ptr, ctypes.c_int]
-        self.failed, self.shared, self.shape = 0, None, None
+        self.failed, self.shared, self.shape, self.far, self.timing = 0, None, None, None, {"until": 0.0, "left": []}
 
         def note(*_):  # the size may change while we ask
             self.failed += 1
@@ -519,8 +530,8 @@ class Screen:
             image.contents.data = part.place
             self.shared = e, part, image, (ctypes.c_char * (w * h * 4)).from_address(part.place)
 
-    def grab(self, part=None):
-        """The dots of the desktop or of one part, or nothing while its size changes. Good until the next call."""
+    def grab(self, part=None, of=0):
+        """The dots of the desktop or of one part, or nothing while its size changes. Good until the next call. OF: something else that is no larger."""
         x, y, w, h = part or (0, 0, *self.measure())
         if not part and self.shape != (w, h):
             self.share(w, h)
@@ -528,7 +539,7 @@ class Screen:
             e, _, image, dots = self.shared
             image.contents.width, image.contents.height, image.contents.line = w, h, w * 4
             before = self.failed
-            if not e.XShmGetImage(self.d, self.root, image, x, y, 0xFFFFFFFF) or self.failed != before:
+            if not e.XShmGetImage(self.d, of or self.root, image, x, y, 0xFFFFFFFF) or self.failed != before:
                 return None
             if not part:
                 self.size = w, h
@@ -545,6 +556,80 @@ class Screen:
             return ctypes.string_at(i.data, i.line * i.height)
         finally:
             self.x.XDestroyImage(image)
+
+    def little(self, part, shrink):
+        """One part with half the width and height, as (dots, width, height). The X server can do that before anything is read, and where there is a graphics card
+        that one does it: then only a quarter comes out of its memory, which is what takes long there. Without one it may take longer. So both ways are timed at
+        first, and again every half minute. Ref: https://www.x.org/releases/current/doc/renderproto/renderproto.txt (section 11: transform and filter)"""
+        now, timing = time.monotonic(), self.timing
+        if self.far is None or self.far[0] != self.shape:
+            self.far, timing["until"] = (self.shape, *self.farther()), 0.0
+            if self.far[1:] and not self.alike(shrink):
+                self.far = (self.shape,)
+            now = time.monotonic()
+        ways = ("server", "here") if self.far[1:] else ("here",)
+        if now > timing["until"]:
+            timing.update(until=now + 30, left=[k for k in ways for _ in range(4)], server=1.0, here=1.0)
+        way = timing["left"].pop() if timing["left"] else timing["best"]
+        found = self.there(part) if way == "server" else self.here(part, shrink)
+        if way == "server" and not found:
+            self.far, timing["until"] = (self.shape,), 0.0  # not that way
+            return self.little(part, shrink)
+        timing[way] = min(timing[way], (time.monotonic() - now) / (part[2] * part[3]))  # for each dot, since not all parts have the same size
+        if not timing["left"]:
+            timing["best"] = min(ways, key=lambda k: timing[k])
+        return found
+
+    def there(self, part):
+        """The X server makes it small."""
+        (x, y, w, h), (_, r, pixmap, source, target) = part, self.far
+        r.XRenderComposite(self.d, 1, source, 0, target, x // 2, y // 2, 0, 0, 0, 0, w // 2, h // 2)
+        data = self.grab((0, 0, w // 2, h // 2), pixmap)
+        return None if data is None else (data, w // 2, h // 2)
+
+    def here(self, part, shrink):
+        data = self.grab(part)
+        return None if data is None else smaller(data if self.shared else bytearray(data), part[2], [0, 0, *part[2:]], shrink)
+
+    def alike(self, shrink):
+        """Do both ways show the same? A driver that got this wrong would show a black or torn desktop, and nobody could tell why. What moves differs a little."""
+        whole = 0, 0, *self.shape
+        for _ in range(3):
+            one = self.there(whole)
+            one = one and bytes(one[0])[::997]  # 997: not always the same colour, and few enough
+            two = self.here(whole, shrink)
+            two = two and bytes(two[0])[::997]
+            if one and two and sum(abs(a - b) > 48 for n, (a, b) in enumerate(zip(one, two)) if n * 997 % 4 != 3) < len(one) / 5:
+                return True
+        return False
+
+    def farther(self):
+        """What the X server needs for that: the desktop seen from twice as far, and a place for the result. Nothing where it cannot."""
+        ptr, num, flags, long = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong
+        try:
+            r = ctypes.CDLL(ctypes.util.find_library("Xrender") or "libXrender.so.1")
+        except OSError:
+            return ()
+        x, one, two, before = self.x, num(), num(), self.failed
+        r.XRenderQueryExtension.argtypes = [ptr] * 3
+        r.XRenderFindVisualFormat.argtypes, r.XRenderFindVisualFormat.restype = [ptr, ptr], ptr
+        r.XRenderCreatePicture.argtypes, r.XRenderCreatePicture.restype = [ptr, long, ptr, long, ptr], long
+        r.XRenderSetPictureTransform.argtypes, r.XRenderSetPictureFilter.argtypes = [ptr, long, ptr], [ptr, long, ctypes.c_char_p, ptr, num]
+        r.XRenderComposite.argtypes = [ptr, num] + [long] * 3 + [num] * 6 + [flags] * 2
+        x.XCreatePixmap.argtypes, x.XCreatePixmap.restype = [ptr, long, flags, flags, flags], long
+        if not self.shared or ctypes.sizeof(ptr) != 8 or not r.XRenderQueryExtension(self.d, ctypes.byref(one), ctypes.byref(two)):
+            return ()
+        form = r.XRenderFindVisualFormat(self.d, x.XDefaultVisual(self.d, 0))
+        if not form:
+            return ()
+        pixmap = x.XCreatePixmap(self.d, self.root, self.shape[0] // 2, self.shape[1] // 2, x.XDefaultDepth(self.d, 0))
+        kind = (num * 32)()  # XRenderPictureAttributes. Its subwindow_mode: all windows on the desktop belong to it
+        kind[11] = 1
+        source, target = r.XRenderCreatePicture(self.d, self.root, form, 1 << 8, kind), r.XRenderCreatePicture(self.d, pixmap, form, 0, None)
+        r.XRenderSetPictureTransform(self.d, source, (num * 9)(2 << 16, 0, 0, 0, 2 << 16, 0, 0, 0, 1 << 16))
+        r.XRenderSetPictureFilter(self.d, source, b"bilinear", None, 0)  # it falls just between four dots: their average
+        x.XSync(self.d, 0)
+        return (r, pixmap, source, target) if self.failed == before else ()
 
     def state(self):
         """The active layout, and which of Shift, Caps Lock and the rest are on."""
@@ -777,12 +862,16 @@ class Stream:
         self.usual, self.first, self.cut = 0.0, (0, 0.0), 0  # the most that the way took lately; bytes and trip of the first picture; the last picture before it stepped back
         self.eyes, self.work, self.came = 0.0, 0.0, 0.0  # how much of its time the browser works on the pictures, 0 to 1
         self.shrink, self.is_, self.turned = shrinker(), ("", False), 0.0  # kind of the film, and whether it has a quarter of the dots; since when
-        self.slow, self.half_only = False, False  # VP9 with the whole size, or any film with it, takes too long here
+        self.slow, self.half_only, self.cheap = False, 0.0, 0.0  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
         self.able = 3000.0  # kbit/s that this computer packs in time: more bits need more of the processor
         self.counted = 0  # changes of the screen when the page was told last
         self.fine, self.enough = 3.0, 0.0  # bytes for each dot of an exact picture; since when single pictures would do again
         self.rough = {}  # parts that were sent as JPEG: (row, column) of 64 dots: when
+        # While the film has half the width and height, only that much is read and compared: SMALL is the desktop so. STALE: squares of NOW from before that.
+        # From LOOKED: the last look was such a one. MEASURED: when the size of the desktop was asked for last.
+        self.small, self.stale, self.looked, self.measured = None, set(), False, 0.0
         self.air = None  # the pictures go out in packets of their own: packets.py
+        self.held, self.made = {"way": 0.0, "node": 0.0}, 0  # since the page was told last: for how long something new had to wait for what, and pictures made
         self.missed, self.mean, self.told = 0, 0.0, 0.0  # seconds that a picture takes here on average, and when the page heard how it goes
 
     def drawn(self, number, ms=0, work=None, waited=True):
@@ -914,11 +1003,14 @@ class Stream:
             VP9, half       32.0     33.4   34.3    34.8   35.4   3 to 6
             VP8, whole      30.4     30.6   33.3    35.1   37.5   4 to 6    (below 640 kbit/s it cannot get any smaller)
         Darkhouse needs five times as long, and with more than 30 ms for each the film stutters. So there VP9 with the whole size is out, and half the size is the
-        best up to 1100. What moves is to go on moving. Ref: https://www.w3.org/TR/mst-content-hint/ (motion: maintain-framerate)"""
+        best up to 1100. When even that takes too long, because other programs need the processors as well, VP8 with half the size is what is left: 1.7 ms instead of 3
+        on that test computer, for 1.4 dB less at 500 kbit/s and 0.5 at 1000. More pictures are worth more than that. After a minute it tries the better one again. What moves is to go on moving. Ref: https://www.w3.org/TR/mst-content-hint/ (motion: maintain-framerate)"""
         now, rate = time.monotonic(), min(self.rate, self.most()) * 921600 / count
         kind, half = self.is_ = self.is_ if self.is_[0] in self.kinds else (self.kinds[0], self.is_[1])
         if kind == "vp9" and not half and self.pieces > 8 and (self.cost > 0.03 or self.pieces > 30 and self.apart > 0.036):
             self.slow = True  # it stays so for as long as this desktop is shown
+        elif half and kind == "vp9" and self.pieces > 20 and self.cost > 0.028 and "vp8" in self.kinds:
+            self.cheap, self.turned = now + 60, now - 9
         elif self.turned and now - self.turned < 5:
             return self.is_
         if "vp9" not in self.kinds:
@@ -927,12 +1019,12 @@ class Stream:
             new, border = ("vp9", "vp8"), 1100
         else:
             new, border = ("vp9", "vp9"), 380
-        less = rate < border * (1.25 if half else 0.8 if self.is_[0] == new[1] and self.turned else 1) or self.half_only
-        new = new[not less], less and not self.size[0] % 4 and not self.size[1] % 4
+        less = rate < border * (1.25 if half else 0.8 if self.is_[0] == new[1] and self.turned else 1) or now < self.half_only
+        new = "vp8" if less and now < self.cheap else new[not less], less and not self.size[0] % 4 and not self.size[1] % 4
         if new != self.is_ or not self.turned:
             self.is_, self.turned, self.cost, self.pieces = new, now, 0.0, 0
-        elif self.pieces > 60 and self.cost > 0.05 and self.able < 1100 and not less:  # even that takes too long here
-            self.half_only = True
+        elif self.pieces > 30 and self.cost > 0.036 and not less:  # even that takes too long here
+            self.half_only = now + 60
         return self.is_
 
     def doubt(self):
@@ -983,14 +1075,26 @@ class Stream:
         some = 1 if late > 0.5 else 2 if late > 0.2 or self.eyes > 0.7 else 5
         return open_ < some + (min(10, round(self.best * 40)) if late < 0.2 else 0)  # a long way holds more
 
+    def same(self):
+        """Has the desktop still the same size? The answer needs two turns of a processor, so it is asked for twice in a second."""
+        now = time.monotonic()
+        if now - self.measured > 0.5:
+            self.measured = now
+            return self.screen.measure() == self.size
+        return True
+
     def look(self, whole=False):
         """Read what changed and say which parts differ from what the page has."""
-        if self.now is None or whole or not self.damage or self.screen.measure() != self.size:
+        self.looked, half = False, bool(self.playing and self.film and self.is_[1] and self.film.size[0] * 2 == self.size[0])
+        self.small = self.small if half else None
+        if self.now is None or not self.damage and not half or whole and not half or not self.same():
             if self.damage:
                 self.screen.where()
             new = self.screen.grab()
             if new is None:
                 return []
+            self.small = None
+            self.stale.clear()
             if self.now is None or self.size != self.screen.size:
                 self.now, self.size, self.rough = bytearray(new), self.screen.size, {}
                 return [[0, 0, *self.size]]
@@ -999,7 +1103,12 @@ class Stream:
                 self.now = bytearray(new)
             return parts
         wide, out = self.size[0], []
-        for x, y, w, h in self.screen.where():
+        news = self.screen.where() if self.damage else []
+        if whole or not self.damage:
+            news = [[0, 0, *self.size]]
+        if half and sum(w * h for _, _, w, h in news) >= 40 * TILE * TILE:
+            return self.glimpse(news)
+        for x, y, w, h in news:
             data = self.screen.grab((x, y, w, h))
             if data is None:
                 return out
@@ -1011,26 +1120,82 @@ class Stream:
                 parts = changed(cut(self.now, wide, (x, y, w, h)), data, w, h)
                 for r in range(h) if parts else ():
                     self.now[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
-            out += [[x + left, y + down, *size] for left, down, *size in parts]
+            self.stale.difference_update(squares((x, y, w, h)))
+            found = [[x + left, y + down, *size] for left, down, *size in parts]
+            for part in found if self.small else ():
+                self.shrunk(part, smaller(self.now, wide, part, self.shrink)[0])
+            out += found
         return out
 
-    def pack(self, parts, exact=False):
-        with self.busy:
-            return self.packed(parts, exact)
+    def shrunk(self, part, dots):
+        """This part of SMALL is new."""
+        x, y, w, h = (v // 2 for v in part)
+        wide = self.size[0] // 2
+        for r in range(h) if w < wide else ():
+            self.small[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = dots[r * w * 4:(r + 1) * w * 4]
+        if w == wide:
+            self.small[y * wide * 4:(y + h) * wide * 4] = dots
 
-    def packed(self, parts, exact):
+    def glimpse(self, news):
+        """The same with half the width and height, which is all that the film shows now. On Darkhouse reading, comparing and copying the whole desktop took as long
+        as packing it. What stands still again is read once more, and sent exactly: still()."""
+        wide, tall = (v // 2 for v in self.size)
+        if not self.small:
+            news = [[0, 0, *self.size]]
+        out, self.looked = [], True
+        for part in news:
+            found = self.screen.little(part, self.shrink)
+            if not found:  # its size changes just now
+                self.small, self.measured = None, 0.0
+                return []
+            data, w, h = found
+            x, y = part[0] // 2, part[1] // 2
+            if self.small:
+                old = memoryview(self.small)[y * wide * 4:(y + h) * wide * 4] if w == wide else cut(self.small, wide, (x, y, w, h))
+                parts = changed(old, data, w, h, TILE // 2)
+                del old
+                if parts:
+                    self.shrunk(part, data)
+            else:
+                self.small, parts = bytearray(data), [[0, 0, wide, tall]]
+            out += [[2 * (x + left), 2 * (y + down), 2 * a, 2 * b] for left, down, a, b in parts]
+        for part in out:
+            self.stale.update(squares(part))
+        return out
+
+    def renew(self, parts):
+        """These are to be sent exactly, so read them as they are, if only half of them was read last."""
+        for part in parts:
+            if self.stale.intersection(squares(part)):
+                x, y, w, h = part
+                data, wide = self.screen.grab(part) if self.damage else None, self.size[0]
+                for r in range(h) if data is not None else ():
+                    self.now[((y + r) * wide + x) * 4:((y + r) * wide + x + w) * 4] = data[r * w * 4:(r + 1) * w * 4]
+                self.stale.difference_update(squares(part))
+        return parts
+
+    def pack(self, parts, exact=False, small=None):
+        with self.busy:
+            return self.packed(parts, exact, small)
+
+    def packed(self, parts, exact, small):
+        """SMALL: only half the width and height was read, and this is it. So it is for the film, even if the next one will be another."""
         rows, now = [], time.monotonic()
-        moving = [] if exact else [p for p in parts if p[2] * p[3] > 4 * TILE * TILE and not p[2] % 2 and not p[3] % 2]
+        moving = [] if exact else parts if small else [p for p in parts if p[2] * p[3] > 4 * TILE * TILE and not p[2] % 2 and not p[3] % 2]
         large = sum(w * h for _, _, w, h in moving) >= 40 * TILE * TILE  # smaller ones are cheaper as single pictures
-        if large and self.better():
+        if small and (not self.film or self.film.size[0] * 2 != self.size[0]):  # there is another film meanwhile, or none
+            self.rough.update((place, now) for part in parts for place in squares(part))
+            return rows
+        if large and self.better() or small:
             try:
-                kind, half = self.form(self.size[0] * self.size[1])
+                kind, half = self.form(self.size[0] * self.size[1]) if large else self.is_
                 size = tuple(v // 2 for v in self.size) if half else self.size
-                if not self.film or self.film.size != size or self.film.kind != kind:
+                if (half or not small) and (not self.film or self.film.size != size or self.film.kind != kind):
                     self.film = self.filmed(size, kind)
-                self.film.aim(min(self.rate, self.most(), self.able) * self.ease())
+                # With half the size, more than this cannot be seen: 2.5 instead of 1.2 Mbit/s came 0.6 dB nearer, and took a third more of the processor.
+                self.film.aim(min(self.rate, self.most(), self.able, 0.0016 * self.size[0] * self.size[1] if self.film.size[0] < self.size[0] else 9999) * self.ease())
                 since = time.monotonic()
-                piece = self.film.make(self.now, self.size[0], moving, self.shrink if half else None)
+                piece = self.film.make(small or self.now, self.size[0] // (2 if small else 1), moving, self.shrink if half else None, bool(small))
                 if not piece:
                     raise OSError("no piece came")
                 self.pieces += 1
@@ -1039,13 +1204,13 @@ class Stream:
                     self.able = max(1000, min(self.able, self.film.rate) * 0.85) if self.cost > 0.028 else min(8000, self.able * 1.05) if self.cost < 0.022 else self.able
                 rows = [(part, b"" if n else piece, self.film.kind) for n, part in enumerate(moving)]
                 parts = [p for p in parts if p not in moving]
-                for x, y, w, h in moving:
-                    self.rough.update(((r, c), now) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1))
+                for part in moving:
+                    self.rough.update((place, now) for place in squares(part))
             except (OSError, AttributeError):
                 self.play(False)  # single pictures it is
         for part in parts:
             x, y, w, h = part
-            places = [(r, c) for r in range(y // TILE, (y + h - 1) // TILE + 1) for c in range(x // TILE, (x + w - 1) // TILE + 1)]
+            places = squares(part)
             if self.jpeg and not exact and w * h > 4 * TILE * TILE:
                 if not self.sent and not w % 2 and not h % 2:  # the first one shows quickly on a slow way too, and becomes exact after that
                     dots, a, b = smaller(self.now, self.size[0], part, self.shrink)
@@ -1071,7 +1236,9 @@ class Stream:
         self.apart = 0.02
         while True:
             try:
-                return Film(*size, kind)
+                # Several threads wait for each other at every row of squares, and where processors are short, each time for a turn as well. One alone took 40 %
+                # less of the processor for VP8 and 15 % less for VP9 with half the size, and was not slower with either.
+                return Film(*size, kind, 1 if kind == "vp8" or size[0] < self.size[0] or self.waits.get("cpu", 0) > 30 else 0)
             except (OSError, AttributeError):
                 self.kinds = [k for k in self.kinds if k != kind]
                 if not self.kinds:
@@ -1111,11 +1278,15 @@ class Stream:
                 shown[kind] = self.waits[kind] = round(float(found[1]))
         power = getattr(self.screen, "power", None)
         shown["monitor"] = power.state() if power else ""
+        # Fewer pictures than the screen there has: what did the next one wait for? Until 31 Dec 2026 only the amount was looked at. A computer that makes few pictures
+        # sends little, so the way looked narrow, and was blamed for 11 pictures/s although it had nothing to do.
+        live, new, made = self.air and self.air.live, shown.get("changes", getattr(self.screen, "rate", 0)), round(self.made / passed)
+        few, held, self.held, self.made = new >= 8 and made < 0.8 * min(new, 30), self.held, {"way": 0.0, "node": 0.0}, 0
         aim, enough = min(self.rate, self.most()), 0.9 * self.top()
-        full = self.late() > 0.1 or self.flow and (aim < min(enough, self.able) if self.playing else self.quality < 65)
-        limit = "browser" if self.eyes > 0.7 else "way" if full else "node" if self.mean > 0.045 or self.playing and self.able < enough else ""
-        flow = self.air.pace.proven if self.air and self.air.live else self.flow
-        return {"how": {"film": self.playing, "kind": self.film.kind if self.playing and self.film else "", "fine": round(self.film.rate if self.playing and self.film else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(flow / 125000, 1), "limit": limit, "half": self.playing and self.is_[1],
+        full = self.late() > 0.1 or self.flow and (aim < min(enough, self.able) if self.playing else self.quality < 65) and (not live or now - self.air.pace.when < 15)
+        limit = "browser" if self.eyes > 0.7 else max(held, key=held.get) if few else "way" if full else "node" if self.mean > 0.045 or self.playing and self.able < enough else ""
+        flow = self.air.pace.proven if live else self.flow
+        return {"how": {"film": self.playing, "kind": self.film.kind if self.playing and self.film else "", "fine": round(self.film.rate if self.playing and self.film else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(flow / 125000, 1), "limit": limit, "half": self.playing and self.is_[1], "pack": round(self.cost * 1000) if self.playing else 0, "made": made, "slow": self.slow,
                         "packets": bool(self.air and self.air.live), "lost": round(100 * self.air.pace.lost) if self.air and self.air.live else 0, **shown}}
 
     def rest(self, work):
@@ -1127,7 +1298,7 @@ class Stream:
         return wait
 
     def head(self, rows):
-        self.sent += 1
+        self.sent, self.made = self.sent + 1, self.made + bool(rows)
         self.mean = self.mean * 0.9 + self.took * 0.1 if rows else self.mean
         self.times[self.sent] = time.monotonic(), sum(len(r[1]) for r in rows)
         return {"n": self.sent, "at": round((self.at - self.begun) * 1000), "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows], **self.how()}
@@ -1139,6 +1310,15 @@ def small_text(path):
             return f.read(4096)
     except OSError:
         return ""
+
+
+def watched():
+    """How many live pictures of this desktop go out now. They share the processors and the way with whatever is measured here."""
+    views = 0
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        words = small_text(f"/proc/{pid}/cmdline").split("\0")
+        views += len(words) > 4 and "_own=" in words[2] and words[4] == "view"
+    return views
 
 
 def age():
@@ -1159,10 +1339,10 @@ class Hand:
 
     def run(self):
         while True:
-            parts, exact, at, looked = self.jobs.get()
+            parts, exact, small, at, looked = self.jobs.get()
             since, fault, rows = time.monotonic(), None, []
             try:
-                rows = self.stream.pack(parts, exact)
+                rows = self.stream.pack(parts, exact, small)
             except Exception as exc:  # the program ends with it, but not here
                 fault = exc
             took = time.monotonic() - since
@@ -1202,7 +1382,7 @@ class Trial:
         self.x = types.SimpleNamespace(XConnectionNumber=lambda _: read, XPending=nothing, XSync=nothing, XResetScreenSaver=nothing)
         self.clip = types.SimpleNamespace(on=False)
         self.watch = self.told = self.arm = self.end = nothing
-        self.power = types.SimpleNamespace(wake=nothing, state=lambda: "")
+        self.power, self.rate = types.SimpleNamespace(wake=nothing, state=lambda: ""), 30
         some = random.Random(4)
         # Soft hills and valleys of colour, 90 squares high and scrolled by some rows with each picture.
         rows = [b"".join(bytes((40 + c * r % 170, 60 + (c * 3 + r * 5) % 140, some.randrange(30, 220), 255)) * 16 for c in range(size[0] // 16)) for r in range(90)]
@@ -1221,12 +1401,16 @@ class Trial:
                 line = b"".join(self.some[(turn * 7 + r * 31 + c * 17) % 997] * 16 for c in range(20))
                 for y in range(256 + r * 16, 272 + r * 16):
                     dots[y * wide + 1920:y * wide + 1920 + len(line)] = line
-            self.last = turn, bytes(dots)
+            self.last = turn, dots
         return self.last[1]
+
+    def little(self, part, shrink):
+        return smaller(self.grab(), self.size[0], part, shrink)
 
 
 def serve(films=(), screen=None):
-    """FILMS: what the page can play, the best one first. Known from the start, so that no large single pictures go out before that."""
+    """FILMS: what the page can play, the best one first. Known from the start, so that no large single pictures go out before that. "slow" among them: this computer
+    was too slow for the largest film the last time, so it need not find that out again, which takes some seconds that stutter."""
     screen, out = screen or Screen(), sys.stdout.buffer
     stream, rest = Stream(screen), b""
     ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))]
@@ -1250,10 +1434,11 @@ def serve(films=(), screen=None):
     def seen(told):
         stream.drawn(int(told["seen"]), int(told.get("ms", 0)), told.get("work"), told.get("waited", True))
     hand, looks = Hand(stream, ring), 0.005
-    stream.play(list(films))
+    stream.play([f for f in films if f in Film.SETTINGS])
+    stream.slow = "slow" in films
     screen.clip = screen.clip or Clip(screen.x, screen.d, screen.root, send)
     screen.x.XSync(screen.d, 0)
-    write(json.dumps({"ready": 1, "control": bool(screen.t), "began": age(), "packets": air.offer()}).encode() + b"\n")
+    write(json.dumps({"ready": 1, "control": bool(screen.t), "began": age(), "packets": air.offer(), **({"views": watched()} if isinstance(screen, Trial) else {})}).encode() + b"\n")
     ears.append(bell[0])
     try:
         while True:
@@ -1263,11 +1448,18 @@ def serve(films=(), screen=None):
             now = time.monotonic()
             # Wait for the page, for the X server, or for the next thing that is planned.
             plan = [spoke + 10] + ([now + 0.1] if stream.hold else []) + ([screen.armed + 0.008] if screen.waiting and stream.damage else [])
-            if stream.room() and not hand.next and not (hand.at and (now > full or not stream.damage)):
+            room = stream.room()
+            waits = "way" if not room else "node" if hand.next or hand.at or now < due else ""
+            if room and not hand.next and not (hand.at and (now > full or not stream.damage)):
                 soon = max(due, hand.at + hand.took - looks) if hand.at else due  # so that the next one is ready when the hand is
                 plan += [soon if dirty or not stream.damage else max(soon, full)]
                 plan += [] if hand.at else [max(due, min(stream.rough.values()) + stream.calm() + 0.01, now + 0.1 * (stream.late() >= 0.2))] if stream.rough else []
+                air.eager = False
+            else:
+                air.eager = True
             ready = select.select(ears, [], [], max(0, min(plan) - now) if not screen.x.XPending(ctypes.c_void_p(screen.d)) else 0)[0]
+            if waits and (dirty or not stream.damage):
+                stream.held[waits] += time.monotonic() - now
             if bell[0] in ready:
                 os.read(bell[0], 4096)
                 told, air.told = air.told, {}
@@ -1313,7 +1505,7 @@ def serve(films=(), screen=None):
             if now < due or not stream.room() or hand.next or hand.at and now < hand.at + hand.took - looks:
                 continue
             parts, exact, whole = [], False, now > full
-            if hand.at and (whole or not stream.damage or stream.now is None or screen.measure() != stream.size):
+            if hand.at and (whole or not stream.damage or stream.now is None or not stream.same()):
                 continue  # it still needs the old one
             if dirty or whole or not stream.damage:
                 quiet = not dirty and stream.damage and stream.now is not None
@@ -1328,10 +1520,11 @@ def serve(films=(), screen=None):
                         if stream.missed > 2:  # it cannot be relied on here
                             stream.damage = False
                 looks = looks * 0.8 + (time.monotonic() - now) * 0.2
+            small = stream.small if stream.looked and parts else None  # it keeps this one, even if the next look has no more use for it
             if not parts and stream.rough and not hand.at:
-                parts, exact = stream.still(), True
+                parts, exact = stream.renew(stream.still()), True
             if parts:
-                hand.give(parts, exact, now, time.monotonic() - now)
+                hand.give(parts, exact, small, now, time.monotonic() - now)
                 pause = 1 / 60
             elif not stream.damage:
                 pause = min(0.4, pause * 1.2)
@@ -1414,9 +1607,8 @@ class Flow:
     def __init__(self, most=50, few=5):
         self.sent, self.seen, self.most, self.few, self.holds = 0, 0, most, few, False
 
-    def told(self, line):
-        with contextlib.suppress(ValueError, TypeError, AttributeError):
-            self.seen = max(self.seen, int(json.loads(line).get("seen") or 0))
+    def told(self, news):
+        self.seen = max(self.seen, int(news.get("seen") or 0))
 
     def may(self):
         waits = self.sent - self.seen
@@ -1452,13 +1644,21 @@ def listen(how=""):
         except (OSError, AttributeError):
             how = "raw"  # and the page says so
 
+    def write(blob):
+        out.write(blob)
+        out.flush()
+    air = packets.Out(write, lambda: flow.told(air.told), twice=True)  # as the picture does: one lost packet in an ssh connection holds up all that comes after it
+
     def until_gone():
         for line in sys.stdin.buffer:
-            flow.told(line)
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                want = json.loads(line)
+                flow.told(want)
+                if want.get("port"):
+                    air.answer(int(want["port"]), float(want.get("flow", 0)))
         os._exit(0)
     threading.Thread(target=until_gone, daemon=True).start()
-    out.write(json.dumps({"ready": 1, **({"as": how} if how else {})}).encode() + b"\n")
-    out.flush()
+    write(json.dumps({"ready": 1, **({"as": how, "packets": air.offer()} if how else {})}).encode() + b"\n")
     silent, nothing = 0, bytes(len(piece))
     while p.pa_simple_read(link, piece, len(piece), ctypes.byref(error)) == 0:
         silent = silent + 1 if piece.raw == nothing else 0
@@ -1466,7 +1666,9 @@ def listen(how=""):
             if how and not flow.may():
                 continue
             data = pack.pack(piece) if pack else piece.raw
-            out.write((len(data).to_bytes(2, "big") if how else b"") + data)
-            out.flush()
+            if how:
+                air.send(len(data).to_bytes(2, "big") + data)
+            else:
+                write(data)
     raise SystemExit("the sound ended: " + (names.pa_strerror(error) or b"unknown").decode())
 # END screen.py

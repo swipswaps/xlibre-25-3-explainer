@@ -88,9 +88,9 @@ def until(done, seconds=20):
     return done()
 
 
-def carry(rule, sizes, wait=0.0, open_=True):
-    """Send messages of these sizes through such an air. OPEN_: only once the first packets have come through; the seconds of RULE begin then. Gives whether all
-    arrived, the node's end and this computer's."""
+def carry(rule, sizes, wait=0.0, open_=True, twice=False):
+    """Send messages of these sizes through such an air. OPEN_: only once the first packets have come through; the seconds of RULE begin then. TWICE: as sound.
+    Gives whether all arrived, the node's end and this computer's."""
     read, write = os.pipe()
     lock, air = threading.Lock(), Air((lambda at, r: 1) if open_ else rule)
 
@@ -99,7 +99,7 @@ def carry(rule, sizes, wait=0.0, open_=True):
             while blob:
                 blob = blob[os.write(write, blob):]
     os.environ["SSH_CONNECTION"] = "127.0.0.1 1 127.0.0.1 22"
-    out = packets.Out(ssh)
+    out = packets.Out(ssh, twice=twice)
     offer = out.offer()
     real, packets.place = packets.place, lambda address, port: ("127.0.0.1", port)
     try:
@@ -148,6 +148,12 @@ def way_tests():
         same("broken for good: ssh brings what was on its way, and the rest", (fine, out.live), (True, False))
     finally:
         packets.GONE = real
+    # Sound: every packet brings the piece before it as well.
+    turn = iter(range(10_000))
+    fine, out, come = carry(lambda at, r: next(turn) % 9 != 4, [240, 180, 300] * 40, 0.01, twice=True)
+    same("single losses are not missed", (fine, come.count["came twice"] > 3, come.count["in packets"]), (True, True, 120))
+    fine, out, come = carry(lambda at, r: r.random() > 0.3, [240, 1000, 1149, 3000, 5] * 24, 0.01, twice=True)
+    same("a third lost, and some pieces too large to come twice: all there, in order", fine, True)
     same("a node without the library says so, and ssh does it all", "none" in bad_offer(), True)
 
 

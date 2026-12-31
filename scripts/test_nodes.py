@@ -522,6 +522,24 @@ def stall_tests(nodes, work):
     read = lambda n: {"threads": {str(os.getpid()): (n, 0), "999999999": (n // 2, n // 2)}}  # noqa: E731
     mine = pathlib.Path("/proc/self/comm").read_text().strip()
     pathlib.Path("/proc/self/comm").write_text("Cache2 I/O")
+    # What a program uses the processor for, by the names of its threads. This one is called like the thread of Firefox that unpacks videos.
+    stop, ids = threading.Event(), []
+
+    def film():
+        ids.append(str(threading.get_native_id()))
+        with open(f"/proc/self/task/{ids[0]}/comm", "w") as f:
+            f.write("MediaPD~oder #2")
+        stop.wait(20)
+    threading.Thread(target=film, daemon=True).start()
+    while not ids or tasks_name(ids[0]) != "MediaPD~oder #2":
+        time.sleep(0.01)
+    me = (os.getpid(), 1)
+    does = stalls.works({me[0]}, {me: {"runs": {ids[0]: 10**9}}, (7, 1): {"runs": {"7": 0}}}, {me: {"runs": {ids[0]: 6 * 10**9, str(me[0]): 6 * 10**8}}, (7, 1): {"runs": {"7": 9 * 10**9}}}, 6)
+    stop.set()
+    same("what the processor is used for", does, [("unpacking video", 83), ("other things", 10)])
+    same("a film without the graphics card, only where that is known", [stalls.by_hand({"does": does, "card": card}) for card in ({"gfx": 20}, {"gfx": 20, "dec": 9}, {"render": 4, "video": 30}, {}, None)], [True, False, False, False, False])
+    same("in words", stalls.spent({"name": "firefox", "does": does, "card": {"gfx": 20}, "hand": True}),
+         "firefox used it for: unpacking video 83 %, other things 10 %. The graphics card worked for it meanwhile: drawing 20 %. So it unpacks the film with the processor, and the graphics card, which may be able to do that, does not help")
     same("what the disk is used for", stalls.purposes({os.getpid()}, {(os.getpid(), 1): read(0), (7, 1): read(0)}, {(os.getpid(), 1): read(12_000_000), (7, 1): read(5_000_000)}, 6), [("its cache of web pages (Cache2 I/O)", 2.0), ("a thread that has ended", 2.0)])
     pathlib.Path("/proc/self/comm").write_text(mine)
     (work / "film").write_bytes(bytes(3_000_000))
@@ -643,12 +661,12 @@ def stall_tests(nodes, work):
     flow, went = screen.Flow(), []
     for n in range(200):  # the way stands still from the start until piece 100, then all that was sent arrives
         if n >= 100:
-            flow.told(json.dumps({"seen": flow.sent}).encode())
+            flow.told({"seen": flow.sent})
         went.append(flow.may())
     same("a way that stands still gets one second of sound, and then what is new", (sum(went[:100]), went[50:101], all(went[100:])), (51, [True] + [False] * 49 + [True], True))
-    flow.told(b"nonsense")
-    flow.told(b'{"seen": null}')
-    same("what is no number changes nothing", flow.seen, flow.sent - 1)
+    flow.told({})
+    flow.told({"seen": None})
+    same("no number changes nothing", flow.seen, flow.sent - 1)
     try:
         opus = screen.Opus()
         wave = b"".join(int(9000 * math.sin(2 * math.pi * 440 * n / 48000)).to_bytes(2, "little", signed=True) * 2 for n in range(960 * 10))
@@ -660,7 +678,7 @@ def stall_tests(nodes, work):
     video, seen = screen.Trial((640, 480)), []
     for n in range(3):
         video.begun = time.monotonic() - n / 30 - 0.01
-        seen.append(video.grab())
+        seen.append(bytes(video.grab()))
     same("a made-up video", ({len(s) for s in seen}, len(set(seen)), video.measure(), screen.Stream(video).damage), ({640 * 480 * 4}, 3, (640, 480), 0))
     even = nodes.Even()
     shown = [even.plan(n * 33, n * 33 + (400 if 100 < n < 110 else 50)) for n in range(300)]
@@ -680,10 +698,16 @@ def stall_tests(nodes, work):
         for moment, rate, cost, pieces in ((100, 200, 0.01, 1), (103, 900, 0.01, 90), (106, 420, 0.01, 90), (112, 900, 0.01, 90), (118, 350, 0.01, 90), (124, 900, 0.01, 90), (130, 900, 0.04, 90), (140, 1200, 0.02, 90), (150, 1500, 0.02, 90), (160, 1000, 0.02, 90)):
             clock[0], stream.rate, stream.cost, stream.pieces, stream.flow = moment, rate, cost, pieces, 1e6
             seen.append(stream.form(921600))
-        whole, half, other = ("vp9", False), ("vp9", True), ("vp8", False)
+        whole, half, other, least = ("vp9", False), ("vp9", True), ("vp8", False), ("vp8", True)
         same("the kind and the size of a film follow the way and the computer, and no to and fro", seen, [half, half, half, whole, whole, whole, half, half, other, other])
+        # Even half the size takes too long, or the whole one of VP8: what needs least of the processor, for a minute.
+        seen = []
+        for moment, rate, cost, pieces in ((170, 800, 0.02, 90), (180, 800, 0.03, 90), (200, 1500, 0.02, 90), (230, 800, 0.02, 90), (250, 800, 0.02, 90), (260, 1500, 0.02, 90), (270, 1500, 0.04, 90), (271, 1500, 0.04, 90)):
+            clock[0], stream.rate, stream.cost, stream.pieces = moment, rate, cost, pieces
+            seen.append(stream.form(921600))
+        same("a crowded computer makes the cheapest film, and tries the better one again", seen, [half, least, other, least, half, other, other, half])
         stream.kinds = ["vp8"]
-        clock[0], stream.rate = 170, 300
+        clock[0], stream.rate = 370, 300
         same("a page without VP9", stream.form(921600), ("vp8", True))
         # Nothing is known of the way yet: one picture, a small one, and the next only when that has arrived.
         stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720)))
@@ -702,6 +726,96 @@ def stall_tests(nodes, work):
         same("but it is while mouse and keyboard are used", stream.room(), False)
     finally:
         screen.time = real
+
+
+def tasks_name(thread):
+    with open(f"/proc/self/task/{thread}/comm") as f:
+        return f.read().strip()
+
+
+def limit_tests():
+    """What holds the picture back. On 31 Dec 2026 the way was blamed for 11 pictures/s, although that computer had no time for more."""
+    import packets
+    import screen
+    clock, real = [100.0], screen.time
+    screen.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    try:
+        said = []
+        for changes, made, way, node, cut in ((29, 11, 0.0, 0.9, 0), (29, 11, 0.8, 0.1, 0), (29, 28, 0.0, 0.5, 0), (29, 28, 0.0, 0.5, 98), (12, 11, 0.0, 0.5, 0)):
+            stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720), changes=changes))
+            stream.size, stream.playing, stream.rate, stream.able, stream.flow, stream.told, stream.made, stream.held = (1280, 720), True, 300, 8000, 60_000, clock[0] - 1, made, {"way": way, "node": node}
+            stream.air = types.SimpleNamespace(live=True, pace=packets.Pace())
+            stream.air.pace.when = cut
+            told = stream.how()["how"]
+            said.append((told["limit"], told["made"]))
+        same("the computer, the way, nothing, a way that was full just now, a screen that changes no more often", said, [("node", 11), ("way", 11), ("", 28), ("way", 28), ("", 11)])
+    finally:
+        screen.time = real
+
+
+def half_tests():
+    """While the film has half the size, only that much is read, and nothing of it is lost: not when the film changes while a picture waits to be packed, and not
+    when something stands still again."""
+    import screen
+    wide, tall = 1280, 720
+    dots, news, reads = bytearray(b"\x10\x20\x30\0" * (wide * tall)), [], []
+
+    class Desk:
+        size, changes = (wide, tall), 0
+        watch, measure = (lambda s: True), (lambda s: (wide, tall))
+
+        def where(self):
+            found = screen.bands(news, self.size)
+            news.clear()
+            return found
+
+        def grab(self, part=None):
+            reads.append(("whole", part))
+            return bytes(screen.cut(dots, wide, part)) if part else bytes(dots)
+
+        def little(self, part, shrink):
+            reads.append(("half", tuple(part)))
+            return screen.smaller(dots, wide, part, shrink)
+
+    def paint(value, x, y, w, h):
+        for r in range(y, y + h):
+            dots[(r * wide + x) * 4:(r * wide + x + w) * 4] = bytes([value, value, value, 0]) * w
+        news.append((x, y, w, h))
+    stream = screen.Stream(Desk())
+    stream.look()
+    stream.play(["vp9", "vp8"])
+    stream.playing, stream.heavy, stream.flow, stream.rate, stream.slow = True, 1e6, 1e6, 800, True
+    stream.is_, stream.turned = ("vp9", True), time.monotonic()
+    paint(90, 64, 64, 960, 576)
+    rows = stream.pack(stream.look())
+    same("the first one was read as a whole", ([r[2] for r in rows], stream.film.size, stream.looked), (["vp9"], (640, 360), False))
+    reads.clear()
+    for value in (120, 150):
+        paint(value, 64, 64, 960, 576)
+        parts = stream.look()
+        small = stream.small if stream.looked else None
+        rows = stream.pack(parts, small=small)
+    same("then only half of it is read", ({kind for kind, _ in reads}, parts, [r[2] for r in rows]), ({"half"}, [[64, 64, 960, 576]], ["vp9"]))
+    same("and what the encoder got is that", abs(stream.film.dots[200 * 640 + 200] - (16 + 150 * 219 // 255)) <= 2, True)
+    same("nothing new, nothing sent", stream.look(), [])
+    paint(151, 64, 64, 960, 576)
+    parts = stream.look()
+    waiting, stream.is_ = stream.small, ("vp8", False)
+    paint(152, 64, 64, 960, 576)
+    stream.look()
+    same("a picture that waited when the film changed", ([r[2] for r in stream.pack(parts, small=waiting)][:1] in (["vp9"], ["vp8"]), stream.small), (True, None))
+    stream.play(False)
+    same("and one whose film is gone comes later, exactly", (stream.pack(parts, small=waiting), len(stream.rough) >= 15 * 9), ([], True))
+    stream.playing, stream.rough = False, dict.fromkeys(stream.rough, 0.0)
+    paint(200, 0, 0, 64, 64)
+    stream.look()
+    exact, parts = {}, True
+    stream.stale.update(stream.rough)
+    while parts:
+        parts = stream.renew(stream.still())
+        for (x, y, w, h), data, kind in stream.pack(parts, exact=True):
+            exact[y // 64] = kind, zlib.decompress(data[41:-16])[1 + (100 - x) * 3] if x <= 100 < x + w else None
+    same("what stands still is read once more and sent exactly", ({k for k, _ in exact.values()}, {v for _, v in exact.values() if v is not None}, stream.stale), ({"png"}, {0x30, 152}, set()))
 
 
 def unit_tests():
@@ -1129,7 +1243,7 @@ def main(folder):
     same("only the part that changed", (parts, screen.changed(old, old, 200, 100)), ([[128, 64, 64, 36]], []))
     raw = zlib.decompress(screen.png(screen.cut(bytes(new), 200, parts[0]), 64, 36)[41:-16])
     same("its colours", (len(raw), raw[6 * 193 + 1 + 2 * 3:][:3]), (36 * 193, b"\0\0\xff"))
-    same("only the rows asked for", screen.changed(old, bytes(new), 200, 100, 0, 60), [])
+    same("on a finer grid, for half the width and height", screen.changed(old, bytes(new), 200, 100, 32), [[128, 64, 32, 32]])
 
     # A second function of the same name silently replaces the first: that broke `node list` on 28 Dec 2026.
     for path in sorted(pathlib.Path(screen.__file__).parent.glob("*.py")):
@@ -1233,6 +1347,8 @@ def main(folder):
             stream.play(stream.kinds)
             same("told twice what the page can play, it goes on", stream.film is film, True)
             stream.play(False)
+            half_tests()
+            limit_tests()
         except OSError:
             pass  # a libvpx without VP9
         cores, os.cpu_count = os.cpu_count, lambda: 4

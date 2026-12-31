@@ -197,7 +197,7 @@ Ctrl+Shift+C and Ctrl+Shift+V. Text only, up to 1,000,000 bytes. "Get what was c
 "Type what I copied" types it instead, for programs that do not paste. **Hear its sound** plays only the sound,
 for example for a window from that node that is open here; it is packed with Opus and takes about 0.1 Mbit/s. On a slow connection, video comes as a film (VP9, or VP8 from a slow computer) instead of single
 pictures; the node chooses. The pictures travel in encrypted single packets (UDP) beside the ssh connection, so that one lost packet does not hold up all the others; where such packets do not come
-through, all goes through ssh. While you only watch, each picture is shown up to 0.7 s later than it could be, and the sound with it, so that hold-ups of a Wi-Fi do not show; with mouse and keyboard, at once.
+through, all goes through ssh. The sound travels the same way, and each packet brings the piece before it once more. While you only watch, each picture is shown up to 0.7 s later than it could be, and the sound with it, so that hold-ups of a Wi-Fi do not show; with mouse and keyboard, at once.
 The line below the picture says what holds it back: the way there, that computer, or this browser, and how often the picture stood still.
 `scripts/xlab.sh node picture` lists how smooth it was the last times, and what was different on days when it was better: what the way carried, and which network cards were connected.
 `scripts/xlab.sh node try` sends a made-up video from each node for 17 s, once in single packets and once through ssh alone, and says how smooth each was. Nothing shows on that desktop.
@@ -552,6 +552,8 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | What you see | Why | What to do |
 | --- | --- | --- |
 | "that desktop uses Wayland" | there, a program must ask the person at the screen before it may see it ([portal][s-portal]) | choose an X11 session at the login of that node |
+| few pictures/s, "Held back by: that computer" | the processors there have no time: a film that Firefox unpacks with the processor uses most of them | `scripts/xlab.sh node why NAME` says what they are used for. Then [a film makes a node slow](#a-film-makes-a-node-slow) |
+| the sound has holes, or none comes | from 31 December, 14:06 (UTC), to the next update that was a fault of this project | update this project. `scripts/xlab.sh node picture NAME` lists how many holes there were, and whether the sound came in single packets |
 | the picture is slow or rough | the line below it ends with "Held back by": the way there, that computer, or this browser | press "Why is it slow?", or `scripts/xlab.sh node audit NAME`. It lists what it found, the worst first, and what the measurement before said. Then: a cable instead of Wi-Fi, a smaller video window, or fewer programs on the busy computer |
 | many pictures/s, and it still stutters | until 30 December the node raised the rate of a film by a third in a second, so every 2 to 3 seconds the pictures stood in a queue. Later the same day: each lost packet held up all that came after it, see [below](#how-we-got-here). After that: hold-ups longer than 0.7 s, or the video itself stutters there | update this project. The line below the picture counts the stops, and says how many packets get lost. `scripts/xlab.sh node picture NAME` shows whether the way carried more on other days, and through which network card |
 | "Single packets do not come through, so all goes through ssh" | something on the way lets no UDP through, or the node is reached through another one, or `libcrypto` (OpenSSL) is missing there. `scripts/xlab.sh node picture NAME` says which | it works all the same, only less evenly where packets get lost. A direct way to that node, see "Network" |
@@ -570,6 +572,18 @@ If the row you need is missing: [README.txt](README.txt) describes some cases at
 | the sound is connected but silent | nothing plays, or another output became the default after you connected | "Stop its sound", then "Hear its sound" |
 | no sound in the browser at all | browsers may keep a page silent until you click on it ([Web Audio][s-audio]) | click a button of the page; look at the volume of the tab |
 | mouse and keyboard need `libXtst` | the library that presses the keys is missing there | `sudo dnf install libXtst` on that node |
+
+#### A film makes a node slow
+
+"What holds it up?" in the task manager, or `scripts/xlab.sh node why NAME`, shows what a busy program uses the processors for: "firefox used it for: unpacking video 96 %". If a node has no time left for its
+own film, nothing can make the view of it smooth: it shows at most what happens on that screen. The line below the picture says both: how often the screen there changes, and how many pictures are made of that. What helps, the easiest first:
+
+1. **A smaller film.** 1080p has 2.25 times as many dots as 720p, and 720p has 2.25 times as many as 480p.
+2. **Let the graphics card unpack it.** In Firefox on that node, open `about:support`: the row HARDWARE_VIDEO_DECODING says whether it may ([Fedora's page][s-ffhard]). `vainfo` (package `libva-utils`) lists the kinds of films that the card can unpack.
+3. **For H.264 on AMD**, Fedora leaves that part out of its driver. With [RPM Fusion][s-fusion]: `sudo dnf install mesa-va-drivers-freeworld libavcodec-freeworld`, then start Firefox again.
+4. **An older card may know H.264 only**, while web sites send VP9 or AV1. The extension [enhanced-h264ify][s-ffhard] makes Firefox ask for films that the card can unpack.
+
+A card without its own driver (`simple-framebuffer`, as on ws24) can do none of this. `scripts/xlab.sh node audit NAME` says why there is no driver.
 
 **Task manager, history and messages**
 
@@ -654,7 +668,9 @@ Step by step, with what each one taught:
 | 30 Dec, after 19:24 (UTC) | Many pictures, and a stop every two seconds | Two things. First, the update did not install, and rightly put everything back: three checks failed on lighthouse that had passed here and in containers. They stopped a program with a signal, and there they ran in a terminal, where such a program is now held without one. So the tests were wrong; that the hold without a signal works on a real node is what they showed. Second, its owner saw that the desktop of Darkhouse stutters and is less sharp than days before, and was right on both. Old and new versions side by side, on a way of 2 Mbit/s: since the morning a film rose by a third in a second until the pictures stood in a queue, so it stopped 9 times in 24 s, with 25 pictures/s on average. No line said that, since only the average was shown. And since the afternoon each film below 6 Mbit/s began with half the size. Now it follows the rule of WebRTC, comes as VP9, packs a new scene roughly at first, and the page evens out short hold-ups; stops are counted and recorded. Not all of it is the program: the way to Darkhouse carried 10.3 and 8.8 Mbit/s on 27 December, and 1.8 to 2.1 on the 30th. The guess that lighthouse had changed to another Wi-Fi card in between was wrong: `node picture` showed that its built-in card was connected on all of these days. And the made-up ways of this test were far better than the real one, see the next row |
 | 30 Dec, after 22:43 (UTC) | Tested on a way that was too good | "Still stutters. Fix or revert", and its owner was right again. The new `node picture` gave the real numbers for the first time: 0.8 to 6.4 pictures/s from Darkhouse, over a way that took 0.3 to 0.7 Mbit/s. All tests here had used at least 1.8 Mbit/s without a lost packet, and with BBR, another rule for sending than the one that Fedora has. In reality 7 of 100 packets had to be sent again. TCP takes that for a jam and sends less, and everything behind a lost packet waits for it. So a made-up link was built that loses, delays and queues whole packets, and a node that is slowed down to the speed of Darkhouse. There the version before made 0.3 to 4.8 pictures/s, and those of 27 December 0.5 to 0.7: going back would have made it worse. Four ssh connections side by side did not help. Single packets do, as in every video call: 25 pictures/s on the same link. Two more causes on the way: large single pictures went out before the node knew what the page can play, and a longer queue allowed an even longer one. The searches of this desk in the journal now wait until nobody else needs the disk; two such searches had kept that of Darkhouse busy for 99 % of the time, whose they were was not recorded. `node why` names that now |
 
-Eight rules came out of the mistakes on the way:
+| 31 Dec, after 14:17 (UTC) | A sound that this project broke, and a processor without time | "Darkhouse still stutters, frame rate poor, image quality ok, sound very intermittent." Two faults were made here the day before. The sound stopped after a second, because the page's answer "this has arrived" ran into an error on its way to the node. And what evens out the pictures switched itself on at 10 pictures in a second, and off below: Darkhouse makes about 10, so it went to and fro, and tore holes into the sound. All tests had passed, because every one of them had the sound switched off. The measurements from the real nodes also show that single packets did their work: nothing got lost any more, and the way was free. What held the picture back now was the processor of Darkhouse: programs waited for it in 80 % of the time, Firefox alone used 174 % of one. The page blamed the way, which was wrong. So a picture there now needs about half the work: where the film has half the size anyway, the X server makes it small before it is read. The page says what a program uses the processor for, and whether the graphics card helps. The sound has single packets of its own |
+
+Nine rules came out of the mistakes on the way:
 
 1. **Judge a program by its window**, not by its process. `code` ends at once and still works.
 2. **A window is not success either.** It can be a password box, a start-up picture, or empty.
@@ -664,10 +680,11 @@ Eight rules came out of the mistakes on the way:
 6. **An exit code of 0 is no proof.** Read what the program printed as well.
 7. **Test it the way it will run.** GitHub runs everything inside a service, you run it in a terminal, and no computer here did either. And an update has to work when only half of it arrives.
 8. **Test it where it will run.** A test on a good network says nothing about a bad one. First measure the real one, then build one like it.
+9. **Test what a change touches, not only what it is for.** The single packets were made for the picture and stopped the sound. Every test had switched the sound off, so that it did not disturb.
 
 ## Where we are
 
-As of 2026-12-30. Everything described here is on `main` and on the [live site][live].
+As of 2026-12-31. Everything described here is on `main` and on the [live site][live].
 
 | Part | State | How it was checked |
 | --- | --- | --- |
@@ -688,8 +705,9 @@ As of 2026-12-30. Everything described here is on `main` and on the [live site][
 | Who holds a computer up, the proof, limits, restart | new on 30 December | with made-up loads on a second computer in a container: one that computes, one that writes. Both were named, and proven for the right reason. Restart, pause, end, "goes on even if the experiment is killed" before every update. The limit: a real systemd moved the processes into a group of their own, but the kernel of that test has no such control, so whether it really slows down is read back and said on your computers; not yet seen there. On the real nodes, 30 December 17:29 (UTC), `node why` named who used most: on ws24 Firefox (105 % of one processor) and OpenCode (49 % and 24 %), with its monitor in standby; on Darkhouse Firefox (148 %). At 18:33 (UTC) again: Firefox 164 % and OpenCode 111 % on ws24. A program in a terminal is held without a signal: tested with a real shell and terminal, also when the experiment is killed in the middle, and on lighthouse on 30 December at 19:25 (UTC), by the tests |
 | Standby, half the size, a quicker start | new on 30 December | with a real X server that was told to be in standby, and on made-up links, see below. Not yet on the real nodes |
 | An even picture: the rule of WebRTC, VP9, short hold-ups evened out, stops counted | new on 30 December | old and new versions one after the other on a way of 2 Mbit/s and on two that behave like a Wi-Fi, see below; the page in Chromium and in Firefox 162, each picture compared with the original. Not yet on the real nodes: the next time that you look at a desktop there, `node picture` says how it was |
-| The picture in single packets; a film that suits the way and the computer; pictures packed while the next one is read | new on 30 December | on a made-up link like the real one, against the versions of 27 and 30 December, see below; in Chromium and Firefox; with a firewall at both ends, without any UDP, and with UDP that breaks in the middle: then ssh takes over after 2.5 s, and nothing is missing. Not yet on the real nodes: `node try` measures it there |
-| Packed sound; a helper that is renewed | new on 30 December | on a real network card of a container, limited by the kernel to 2 and 3.5 Mbit/s, see below; a tone of 440 Hz arrives as one, unpacked by Chromium and by Firefox. An old helper, new files under it, the same error as on the real nodes, and `renew`: then it was gone |
+| The picture in single packets; a film that suits the way and the computer; pictures packed while the next one is read | new on 30 December | on a made-up link like the real one, against the versions of 27 and 30 December, see below; in Chromium and Firefox; with a firewall at both ends, without any UDP, and with UDP that breaks in the middle: then ssh takes over after 2.5 s, and nothing is missing. On the real nodes, 31 December 14:13 (UTC), with a made-up video of 30 pictures/s: ws24 19.3 pictures/s and 1 stop, through ssh alone 13.2 and 13 stops, with 30 of 100 packets lost; Darkhouse 11.2 and none, through ssh alone 10.2 and 3, with none lost. So there the processor is the limit |
+| Half the work for a picture; sound in single packets, without holes; what a program uses the processor for | new on 31 December | on a node as slow as Darkhouse, in Chromium and Firefox, with the sound on: what comes out of the speakers was recorded, and holes were counted in that. Not yet on the real nodes: `node try` and `node picture` say how it is there |
+| Packed sound; a helper that is renewed | new on 30 December; from the 31st, 14:06 to the next update, no sound came through | on a real network card of a container, limited by the kernel to 2 and 3.5 Mbit/s, see below; a tone of 440 Hz arrives as one, unpacked by Chromium and by Firefox. An old helper, new files under it, the same error as on the real nodes, and `renew`: then it was gone |
 
 How the three real nodes reach each other, measured from lighthouse on 28 December 2026 at 16:46 (UTC). Time is that of a whole sign-in, not of a ping:
 
@@ -816,6 +834,19 @@ So each has at least two reserves that need no other node.
   | | 27 December, 23:08 (UTC) | 0.5 and 0.5 | 11 and 12 | 41.1 and 40.1 |
   | | 30 December, 22:34 (UTC) | 0.3 and 4.8 | 6 and 26 | 38.7 and 33.6 |
   | | now | 24.8 and 24.4 | 2 and 1 | 32.8 and 32.9 |
+
+  A node whose processor is the limit. Measured on 31 December, the same video, 24 s for each, twice, the versions in turn. The first node is slowed down until the version before made as many pictures as on the real Darkhouse (11.2).
+  On the second one six more busy threads want the same two processors. A stop is again more than 0.2 s after evening out:
+
+  | The node | Version | Pictures/s | Stops, the longest | PSNR |
+  | --- | --- | --- | --- | --- |
+  | as slow as Darkhouse | 30 December, 22:43 (UTC) | 10.7 and 11.0 | 5 and 3, 0.3 s | 38.3 and 38.1 |
+  | | now | 18.6 and 17.8 | none | 36.8 and 37.0 |
+  | slow, and crowded | 30 December, 22:43 (UTC) | 11.9 and 11.5 | 5 and 17, 0.4 s | 38.0 and 37.9 |
+  | | now | 18.8 and 17.3 | none | 37.1 and 36.9 |
+
+  The sound of the version before: none. Now, recorded for 12 s from the speakers behind Firefox, a tone of 440 Hz: no hole on the slow node; on a way that loses 5 of 100 packets one of 0.2 s, at the start.
+  Sharpness costs a little: the slowest nodes now get VP8 with half the size, which needs least of the processor. What stands still becomes exact as before.
 - A window from another node: 17 to 18 MB/s and 0.4 to 0.5 ms for a question and its answer, with data that cannot be packed. Through the forwarding of ssh it was 19 MB/s and 0.1 to 0.3 ms. So it is a little slower, but it does not depend on the ssh server's settings. Between containers on one computer.
 - The task manager costs little while it is open, and nothing after, unless "Record all the time" is on. Measured on the real nodes on 28 Dec at 15:00 (UTC) by `scripts/xlab.sh node cost`:
 
@@ -898,17 +929,18 @@ In order of value for the question above. None of this is built yet.
 | 4 | **Graphics card in the windows** through [VirtualGL's EGL back end][vgl], which needs no second X server | Blender and video at useful speed. May not suit every program |
 | 5 | **Windows without a frame**, as Xpra's seamless mode does | Programs sit on the desktop like any other |
 | 6 | **One systemd scope per program** ([systemd-run][scope]) | Finds and ends every process of a program, also those that start their own session |
-| 7 | **The sound, and what you type, in single packets too** | Both still wait behind every lost packet |
-| 8 | **Look less often at the open files of busy programs** in the task manager | In a test they were most of its cost, and real programs hold many |
-| 9 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
-| 10 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
-| 11 | **More unit tests for `control.py` and `node_agent.py`** | They start and end programs. Unit tests run 19 % and 20 % of them, against 52 % of all Python; the browser tests are not counted in that |
-| 12 | **Browser tests and a look for outdated packages on GitHub** | Both run only on the computer of whoever publishes |
-| 13 | **Split `control.py` and move the styles out of `App.jsx`** | 1,485 lines, and one line of 5,600 characters |
+| 7 | **What you type in single packets too** | It still waits behind every lost packet |
+| 8 | **A higher priority for the live picture**, through [rtkit][s-rtkit] | On a crowded test computer it waited 0.4 instead of 20 ms for its turns, and made 14 % more pictures. Not built yet: the kernel ends a program with such a priority that computes for 0.2 s without a pause, and a slow node may need that long for a large part |
+| 9 | **Look less often at the open files of busy programs** in the task manager | In a test they were most of its cost, and real programs hold many |
+| 10 | **Push instead of polling** for the test results in step 1, which ask every 3 s. The control desk no longer does | Faster and quieter |
+| 11 | **Split `xlab.sh`**, and run ShellCheck on every push | The tests cover its decisions, not the windows |
+| 12 | **More unit tests for `control.py` and `node_agent.py`** | They start and end programs. Unit tests run 19 % and 20 % of them, against 52 % of all Python; the browser tests are not counted in that |
+| 13 | **Browser tests and a look for outdated packages on GitHub** | Both run only on the computer of whoever publishes |
+| 14 | **Split `control.py` and move the styles out of `App.jsx`** | 1,485 lines, and one line of 5,600 characters |
 
 ## Sources
 
-What this project relies on, in the words of those who made it. Each quote was compared with the original between 2026-12-27 and 30.
+What this project relies on, in the words of those who made it. Each quote was compared with the original between 2026-12-27 and 31.
 
 | What it is about | Source | Quote |
 | --- | --- | --- |
@@ -960,6 +992,9 @@ What this project relies on, in the words of those who made it. Each quote was c
 | look at each thing that can run short | [the USE method][s-use], B. Gregg | "For every resource, check utilization, saturation, and errors." |
 | one picture a second in standby | [present_fake.c][s-fake], XLibre 25.3.0 | "in which case we want a large interval here: 1Hz" |
 | rather small than standing still | [MediaStreamTrack Content Hints][s-hint], W3C | "Degrade resolution in order to maintain framerate." |
+| each packet of sound brings the one before it again | [RFC 2198][s-red], RTP Payload for Redundant Audio Data, section 1 | "the missing information may be reconstructed at the receiver from the redundant data" |
+| what the graphics card can unpack in Fedora | [Hardware Video Acceleration][s-vaapi], Fedora | "Free video formats (e.g. VP8/VP9/AV1) should be accelerated out of the box." |
+| the X server makes the desktop small | [the X Rendering Extension][s-render], section 11, "bilinear" | "Linear interpolation in two dimensions" |
 | why Wi-Fi can stay at 54 Mbit/s | [mlme.c][s-mlme], Linux 6.18 | "WEP/TKIP use, limiting to legacy" |
 | what a message is | [journal fields][s-journal], systemd | "The human-readable message string for this entry." |
 | why reports of a crash were empty | [journalctl][s-jctl], systemd | "Fields larger than 4096 bytes are encoded as" null |
@@ -1070,6 +1105,12 @@ container images that are downloaded have licenses of their own.
 [s-mlme]: https://github.com/torvalds/linux/blob/v6.18/net/mac80211/mlme.c
 [s-cubic]: https://www.rfc-editor.org/rfc/rfc9438
 [s-quic]: https://www.rfc-editor.org/rfc/rfc9002
+[s-red]: https://www.rfc-editor.org/rfc/rfc2198
+[s-vaapi]: https://fedoraproject.org/wiki/Hardware_Video_Acceleration
+[s-ffhard]: https://fedoraproject.org/wiki/Firefox_Hardware_acceleration
+[s-fusion]: https://rpmfusion.net/Howto/Multimedia
+[s-render]: https://www.x.org/releases/current/doc/renderproto/renderproto.txt
+[s-rtkit]: https://github.com/heftig/rtkit
 [s-mosh]: https://mosh.org/
 [s-ionice]: https://man7.org/linux/man-pages/man1/ionice.1.html
 [s-bbr]: https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-07.html

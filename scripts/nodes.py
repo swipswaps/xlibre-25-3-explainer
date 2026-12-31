@@ -587,13 +587,16 @@ class Even:
     """When the page would show each picture: the same rule as in src/even.js."""
 
     def __init__(self):
-        self.trips, self.hold, self.before, self.last = [], 40.0, 0.0, 0.0
+        self.trips, self.hold, self.before, self.last, self.used, self.old, self.moves = [], 40.0, 0.0, 0.0, 0.0, -1.0, False
 
     def plan(self, at, now):
         self.trips = [t for t in self.trips if now - t[0] < 10000] + [(now, now - at)]
         least, most = min(t for _, t in self.trips), max(t for _, t in self.trips)
+        self.moves = sum(now - t < 1500 for t, _ in self.trips) >= 2 if self.moves else sum(now - t < 1000 for t, _ in self.trips) >= 4
         self.hold = min(700, max((most - least) * 1.25, self.hold - (now - self.before) / 100))
-        self.before, self.last = now, max(self.last, now, at + least + self.hold)
+        self.used = 0.0 if not self.moves else self.hold if self.used == self.old else min(self.hold, self.used + (now - self.before) / 3)
+        self.old = self.hold if self.used == self.hold else -1.0
+        self.before, self.last = now, max(self.last, now, at + least + self.used) if self.used else now
         return self.last
 
 
@@ -607,6 +610,8 @@ def trial(node, nodes, seconds=12):
             look = control.Look(node, nodes, "trial", None, None, ["vp9", "vp8"], alone)
         except (control.Refused, control.nodes.Problem) as exc:
             raise Problem(f"{node['name']}: {exc}") from None
+        if look.views and not alone:
+            print(f"[WARN] {node['name']}: somebody looks at its desktop now. Both share its processors and the way, so these numbers are lower than for one alone", flush=True)
         even, begun, shown, size, news = Even(), time.monotonic(), [], 0, {}
         ended = threading.Timer(seconds + 5, look.end)
         ended.start()
@@ -628,7 +633,7 @@ def trial(node, nodes, seconds=12):
             continue
         packets = f", {news.get('lost', 0)} of 100 packets lost and sent again" if news.get("packets") else "" if alone else f". No single packets came through{f' ({look.single})' if look.single else ''}, so this is ssh as well"
         print(f"[INFO] {node['name']}, {words}: {len(gaps) * 1000 / max(1, shown[-1] - shown[0], seconds * 900):.1f} pictures/s of 30, stood still {len(stops)} {'time' if len(stops) == 1 else 'times'} for more than 0.2 s{f', {max(stops) / 1000:.1f} s at most' if stops else ''}. "
-              f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}", flush=True)
+              f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}{f", which needs {news['pack']} ms to pack each one" if news.get('limit') == 'node' and news.get('pack') else ''}", flush=True)
 
 
 def speed(node, nodes):

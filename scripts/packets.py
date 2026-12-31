@@ -29,7 +29,7 @@ import time
 
 PIECE = 1150  # bytes of a message in one packet; with all headers below the 1280 that every IPv6 link carries
 HEAD = struct.Struct(">cII")  # in the ssh connection: a zero, so that it is no JSON; the number of the message; its bytes
-PART = struct.Struct(">cIIHH")  # D; when it went out, in units of 10 us; the number of the message; which part of how many
+PART = struct.Struct(">cIIHH")  # D, or E for sound, where the message before this one follows again; when it went out, in units of 10 us; the number of the message; which part of how many
 BACK = struct.Struct(">cIQQQiH")  # F; the next message that is missing here; the newest packet that came; which of the 128 before it came; the least that one
 # was on its way, or NONE; ms since the newest
 HELLO = struct.Struct(">cI")  # H; the next message that is missing here
@@ -191,13 +191,19 @@ class Pace:
 class Out:
     """The node's end: takes whole messages and brings each to the other end. MAIN writes to the ssh connection, WAKE says that something changed."""
 
-    def __init__(self, main, wake=lambda: None):
+    def __init__(self, main, wake=lambda: None, twice=False):
+        """TWICE, for sound: each packet brings the message before it once more, so that a single lost one is not missed at all. To ask for it again takes longer
+        than sound can wait. Ref: https://www.rfc-editor.org/rfc/rfc2198 (the same for telephones)"""
         self.main, self.wake, self.number, self.lock = main, wake, 0, threading.RLock()
+        self.twice, self.before = twice, (0, b"")
         self.pace, self.live, self.sock, self.seal, self.far = Pace(), False, None, None, None
+        if twice:
+            self.pace.LEAST = 20_000  # sound cannot do with less, and it is next to nothing
         self.new, self.again, self.open = collections.deque(), collections.deque(), collections.OrderedDict()  # parts: not sent yet, lost, on their way
         self.left = {}  # number of a message: [content, parts that are not there yet]
         self.waiting, self.flying, self.heard, self.newest, self.top, self.told = 0, 0, 0.0, 0, 0, {}  # bytes that are not there yet, those of them on their way
         self.least, self.asked, self.tries = 0, 0.0, 0
+        self.eager = True  # MAIN waits for room on the way, so it wants to hear of every answer, not only of news. Each time costs a slow computer a turn
         self.sent, self.repeated, self.over = 0, 0, False
         self.hands = os.pipe()
 
@@ -225,8 +231,9 @@ class Out:
     def send(self, blob):
         with self.lock:
             self.number += 1
+            old, self.before = self.before, (self.number, blob)
             if self.sock:  # it may have to go out once more, over the other one: what comes later waits for it
-                self.left[self.number] = [blob, set()]
+                self.left[self.number] = [blob, set(), old[1] if self.twice and len(blob) + len(old[1]) < PIECE else b""]
                 while len(self.left) > (100 if self.newest else 20):
                     del self.left[next(iter(self.left))]
             if not self.live:
@@ -250,7 +257,7 @@ class Out:
         """No answer: ssh takes over, with all that is not known to be there."""
         with self.lock:
             self.live = False
-            for number, (blob, _) in sorted(self.left.items()):
+            for number, (blob, *_) in sorted(self.left.items()):
                 self.main(HEAD.pack(b"\0", number, len(blob)) + blob)
             self.new.clear(), self.again.clear(), self.open.clear()
             self.waiting = self.flying = 0
@@ -294,7 +301,8 @@ class Out:
         some = known[0][n * PIECE:(n + 1) * PIECE]
         self.sent += 1
         self.flying += len(some)
-        self.open[self.throw(PART.pack(b"D", int(time.monotonic() * 1e5) & 0xffffffff, number, n, count) + some)] = ((number, n, count), now, len(some))
+        more = len(some).to_bytes(2, "big") + some + known[2] if known[2] else some
+        self.open[self.throw(PART.pack(b"E" if known[2] else b"D", int(time.monotonic() * 1e5) & 0xffffffff, number, n, count) + more)] = ((number, n, count), now, len(some))
         return len(some) + 80
 
     def look_for_lost(self, now):
@@ -329,13 +337,13 @@ class Out:
             if not (found := self.seal.open(blob)):
                 continue
             number, plain = found
-            now = time.monotonic()
+            now, was = time.monotonic(), (self.live, self.told)
             with self.lock:
                 if number > self.newest:  # where the newest one came from is where the other end is now
                     self.newest, self.far, self.heard, before, self.live = number, far, now, self.live, True
                     missing = HELLO.unpack(plain[:HELLO.size])[1]  # both kinds begin with it
                     for old in [n for n in self.left if n < missing]:
-                        blob, parts = self.left.pop(old)
+                        blob, parts, _ = self.left.pop(old)
                         self.waiting -= sum(min(PIECE, len(blob) - n * PIECE) for n in parts)
                     if not before:  # ssh may still be busy with what the other end waits for
                         for waits in sorted(self.left):
@@ -344,7 +352,8 @@ class Out:
                     self.answered(now, *BACK.unpack(plain[:BACK.size])[2:])
                     if number == self.newest and len(plain) > BACK.size:
                         self.told = json.loads(plain[BACK.size:])
-            self.wake()
+            if self.eager or self.live != was[0] or self.told is not was[1]:
+                self.wake()
 
     def answered(self, now, top, near, further, least, held):
         size = good = 0
@@ -449,7 +458,7 @@ class In:
                     continue
                 (number, plain), now = found, time.monotonic()
                 self.heard = now
-                if plain[:1] != b"D":
+                if plain[:1] not in b"DE":
                     continue
                 back = top - number
                 if back >= 0 and (back == 0 or back > 128 or had >> back - 1 & 1):
@@ -464,7 +473,14 @@ class In:
                 took = (took - first + 0x80000000 & 0xffffffff) - 0x80000000
                 least, since = took if least is None else min(least, took), since + 1
                 self.count["packets"] += 1
-                self.gather(message, n, count, plain[PART.size:])
+                some = plain[PART.size:]
+                if plain[:1] == b"E":  # and the message before it
+                    long = int.from_bytes(some[:2], "big") + 2
+                    if message - 1 not in self.here and message - 1 >= self.next:
+                        self.count["came twice"] += 1  # and only the second one in time
+                    self.gather(message - 1, 0, 1, some[long:])
+                    some = some[2:long]
+                self.gather(message, n, count, some)
         self.sock.close()
 
     def gather(self, message, n, count, some):

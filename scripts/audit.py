@@ -131,6 +131,7 @@ def pictures(name, called, file=None):
         db = sqlite3.connect(f"file:{file or history.FILE}?mode=ro", uri=True, timeout=5)
         try:
             seen = db.execute("SELECT last, text FROM message WHERE node = ? AND source = 'task manager' AND who = 'live picture' ORDER BY last DESC LIMIT 12", (name,)).fetchall()
+            heard = db.execute("SELECT last, text FROM message WHERE node = ? AND source = 'task manager' AND who = 'live sound' ORDER BY last DESC LIMIT 4", (name,)).fetchall()
             most = db.execute(f"SELECT {day}, max(max(up, down)) FROM link WHERE node = ? OR other = ? GROUP BY 1 ORDER BY min(at)", (name, name)).fetchall()
             ways = db.execute(f"SELECT {day}, avg(ms), 100 - 100.0 * sum(got) / sum(sent) FROM way WHERE node = ? AND used = 1 AND got > 0 GROUP BY 1 ORDER BY min(at)", (name,)).fetchall()
             cards = {}
@@ -142,6 +143,7 @@ def pictures(name, called, file=None):
         return [f"{called}: the history cannot be read ({exc})"]
     says.append(f"{called}: " + ("the last times that you looked at its desktop, the newest first" if seen else "nobody has looked at its desktop for 10 s or longer since that is recorded"))
     says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {re.sub(r', opened in [^)]*[)]', '', text.removeprefix('you looked at this desktop '))}" for at, text in seen]
+    says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {text.removeprefix('you listened to this computer for ')}" for at, text in heard]
     says += ["  The most that one connection with it carried, in Mbit/s: " + ", ".join(f"{named(d)} {n * 8 / 1e6:.1f}" for d, n in most)] if most else []
     says += ["  The way in use, on average: " + ", ".join(f"{named(d)} {ms:.0f} ms, {lost:.0f} % lost" for d, ms, lost in ways)] if ways else []
     for (node, card), days in cards.items():

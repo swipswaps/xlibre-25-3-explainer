@@ -76,12 +76,22 @@ def opened_tests():
 
 
 def sound_tests():
-    """Sound with the length ahead of each piece, and without for a page that does not know that."""
+    """Sound with the length ahead of each piece, and without for a page that does not know that. And the node has to hear what arrived: without that it stops
+    after a second. The version of 30 Dec 2026 had only been tested with the sound switched off, and no sound got through."""
     import control
-    for name, sound, sent, want in (("packed", "opus", b"\0\3abc\0\1d", [b"\0\3abc", b"\0\1d"]), ("cut off", "opus", b"\0\3abc\0\5d", [b"\0\3abc"]), ("as before", "", bytes(3840) + b"x", [bytes(3840)])):
+    import packets
+    told = []
+    for name, sound, sent, want in (("packed", "opus", [b"\0\3abc", b"\0\1d"], [b"\0\3abc", b"\0\1d"]), ("as before", "", bytes(3840) + b"x", [bytes(3840)])):
         look = control.Look.__new__(control.Look)
-        look.op, look.sound, look.count, look.proc = "listen", sound, collections.Counter(), types.SimpleNamespace(stdout=io.BytesIO(sent))
+        ssh = b"".join(packets.HEAD.pack(b"\0", n, len(p)) + p for n, p in enumerate(sent, 1)) + b"cut" if sound else sent
+        look.op, look.sound, look.count, look.proc, look.holes = "listen", sound, collections.Counter(), types.SimpleNamespace(stdout=io.BytesIO(ssh)), [0, 0]
+        look.line, look.name, look.single = packets.In(look.proc.stdout, told.append) if sound else None, "attic", ""
         same(f"sound, {name}", list(look.pieces()), want)
+        desk = types.SimpleNamespace(looks={"me": look})
+        same("no error", control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "holes": [3, 90], "events": []}), None)
+        same("the page tells how it sounds", look.holes, [3, 90])
+    same("the node hears what arrived, through ssh when no packets come", [t["seen"] for t in told], [2])
+    same("and the log says it", look.heard(10.0).endswith("It had 3 holes, 90 ms at most"), True)
 
 
 def files_tests(work):

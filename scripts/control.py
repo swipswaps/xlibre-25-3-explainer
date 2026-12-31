@@ -469,6 +469,7 @@ class Look:
     """The desktop or the sound of a node, for as long as one page has it open."""
 
     LAST: typing.ClassVar = {}  # node: bytes a second that the way carried for the last picture
+    SLOW: typing.ClassVar = {}  # node: until when it is taken for too slow for the largest film
 
     def __init__(self, node, every, op, way=None, tell=None, words=(), alone=False):
         """WORDS: what the page can play. ALONE: no single packets, only ssh, to compare."""
@@ -477,16 +478,17 @@ class Look:
         self.still = [0, 0]  # how often the page stood still for more than 0.2 s while the screen there changed, and for how many ms at most
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
-        argv, text = nodes.agent(node, every, op, *words, share=False, way=way)
+        argv, text = nodes.agent(node, every, op, *words, *["slow"] * (op == "view" and time.monotonic() < self.SLOW.get(self.name, 0)), share=False, way=way)
         with open(self.note, "wb") as err:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=nodes.quiet_env())
         self.write(text)
         ready = self.head()[0]  # what comes next must not arrive together with the program itself
         self.sound = ready.get("as", "")  # "opus", "raw", or "" for a page from before 30 Dec 2026: pieces without their length
+        self.views = ready.get("views", 0)  # for "node try": others who look at that desktop now
         self.control, began = ready.get("control"), min(float(ready.get("began") or 0), time.monotonic() - self.since)
         self.steps = {"signing in": time.monotonic() - self.since - began, "starting there": began}
-        self.news = {}  # to be sent with the next picture
-        if op != "listen":
+        self.news, self.line, self.holes = {}, None, [0, 0]  # to be sent with the next picture; the messages in order; how often the sound was missing here, and for how many ms at most
+        if op != "listen" or self.sound:
             self.line = packets.In(self.proc.stdout, lambda told: self.write(json.dumps(told).encode() + b"\n"))
             offer = ready.get("packets") or {"none": "that node runs an older version"}
             self.single = "ssh alone" if alone else offer.get("none") or self.line.meet(offer, paths.reach(node, way), self.LAST.get(self.name) or paths.took(node, way))  # why only ssh is used, or nothing
@@ -513,17 +515,13 @@ class Look:
     def pieces(self):
         """Whole pictures or pieces of sound, one after another."""
         try:
-            while self.op == "listen":
-                size = self.proc.stdout.read(2) if self.sound else b""
-                if self.sound and len(size) < 2:
-                    return
-                long = int.from_bytes(size, "big") if self.sound else 3840
-                piece = self.proc.stdout.read(long)
-                if len(piece) < long:
+            while self.op == "listen":  # each piece with its length ahead of it; for a page from before 30 Dec 2026 without
+                piece = self.line.take() if self.line else self.proc.stdout.read(3840)
+                if not piece or not self.line and len(piece) < 3840:
                     return
                 self.count["pieces"] += 1
-                self.count["bytes"] += long
-                yield size + piece
+                self.count["bytes"] += len(piece)
+                yield piece
             while True:
                 blob = self.line.take()
                 if blob is None:
@@ -553,12 +551,17 @@ class Look:
 
     def end(self):
         self.proc.terminate()
-        if self.op != "listen":
+        if self.line:
             self.line.over = True
         took, n = time.monotonic() - self.since, self.count
         if self.op == "listen" and n["pieces"]:
-            print(f"{self.name}: sound for {took:.0f} s, {'packed with Opus' if self.sound == 'opus' else 'not packed'}, {n['bytes'] / 20 / n['pieces'] / 125:.2f} Mbit/s while something played", flush=True)
+            said = self.heard(took)
+            print(f"{self.name}: {said}", flush=True)
+            if self.tell and took >= 10:
+                self.tell(self.name, time.time(), "view", "live sound", 0, f"you listened to this computer for {said}", 6)
             n.clear()
+        if self.op == "view" and self.how and self.how[-1].get("slow") and time.monotonic() >= self.SLOW.get(self.name, 0):
+            self.SLOW[self.name] = time.monotonic() + 3600  # after an hour it finds out again
         if self.op == "view" and n["pictures"]:
             print(f"{self.name}: opened in {self.opened()}. Live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
                   f"parts as film {n['vp9'] + n['vp8']}{' (VP9)' if n['vp9'] else ''}, JPEG {n['jpeg']}, PNG {n['png']}{self.smooth()}{self.held(self.how)}", flush=True)
@@ -566,15 +569,22 @@ class Look:
                 self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}", 6)
             n.clear()
 
+    def heard(self, took):
+        n, times, worst = self.count, *self.holes
+        way = "" if not self.line else f" {self.line.count['in packets']} of {n['pieces']} pieces came in single packets, {self.line.count['came twice']} only with the piece after them." if self.line.count["in packets"] else f" All of it went through ssh{f', since single packets are not possible: {self.single}' if self.single else ', since single packets did not come through'}."
+        return (f"{took:.0f} s of sound, {'packed with Opus' if self.sound == 'opus' else 'not packed'}, {n['bytes'] / 20 / n['pieces'] / 125:.2f} Mbit/s while something played.{way} "
+                + ("It had no holes" if not times else f"It had {times} hole{'s' * (times > 1)}, {worst} ms at most"))
+
     def opened(self):
         return f"{sum(self.steps.values()):.1f} s ({', '.join(f'{k} {v:.1f}' for k, v in self.steps.items())})"
 
     def smooth(self):
         """Many pictures on average can still stutter, so this counts the stops, as they were on the page."""
         times, worst = self.still
-        moved, lost = sum(h.get("changes", 0) >= 10 for h in self.how), sorted(h.get("lost", 0) for h in self.how if h.get("packets"))
+        moves = [h for h in self.how if h.get("changes", 0) >= 8]
+        moved, lost = len(moves), sorted(h.get("lost", 0) for h in self.how if h.get("packets"))
         way = f". {min(self.line.count['in packets'], self.line.next - 1)} of {self.line.next - 1} parts came in single packets, of which {lost[len(lost) // 2]} % got lost and were sent again" if lost else f". All of it went through ssh{f', since single packets are not possible: {self.single}' if self.single else ', since single packets did not come through'}"
-        return way + (f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}" if moved else "")
+        return way + (f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}. The screen there changed {sorted(h['changes'] for h in moves)[moved // 2]} times in a second then, and {sorted(h.get('made', 0) for h in moves)[moved // 2]} pictures were made of that" if moved else "")
 
     @staticmethod
     def held(how):
@@ -1027,7 +1037,9 @@ class Control:
                 look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?
                 look.write(json.dumps({"clip": bool(want["clip"])}).encode() + b"\n")
-            if want.get("seen"):
+            if isinstance(want.get("holes"), list) and len(want["holes"]) == 2:
+                look.holes = [min(100000, max(0, int(v or 0))) for v in want["holes"]]
+            if want.get("seen") and look.line:
                 ms, work = (min(5000, max(0, int(want.get(k) or 0))) for k in ("ms", "work"))
                 look.line.tell({"seen": int(want["seen"]), "ms": ms, "work": work, "waited": want.get("waited") is not False})
             if not events:

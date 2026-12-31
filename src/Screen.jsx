@@ -54,7 +54,7 @@ function copyOld(text) {
 // What the node says once in a second about its picture, in words.
 const SHORT = { cpu: 'a processor', io: 'the disk', memory: 'memory' };
 const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
-export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? ', half the size, since a whole one needs more' : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.packets ? ` ${how.lost || 'Less than 1'} of 100 packets get lost and are sent again.` : how.packets === false && how.film ? ' Single packets do not come through, so all goes through ssh, and each lost one holds up the rest.' : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? `, half the size, since a whole one needs more ${how.limit === 'node' ? 'work' : 'of the way'}` : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.packets ? ` ${how.lost || 'Less than 1'} of 100 packets get lost and are sent again.` : how.packets === false && how.film ? ' Single packets do not come through, so all goes through ssh, and each lost one holds up the rest.' : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second${how.changes >= 8 && how.made < how.changes ? `, and ${how.made} pictures are made of that` : ''}.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
 const seconds = (steps) => `Opened in ${Object.values(steps).reduce((a, b) => a + b, 0).toFixed(1)} s: ${Object.entries(steps).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', ')}.`;
 
 export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
@@ -104,7 +104,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       }
       new Set(done).forEach((picture) => picture.close());
       if (n === 1) { setState(''); setReady(true); }
-      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 10); count += 1; there += ms || 0; here += took; }
+      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 8); count += 1; there += ms || 0; here += took; }
     };
     const drawDue = () => {
       frameAsked = 0;
