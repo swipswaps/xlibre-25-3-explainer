@@ -564,7 +564,7 @@ def stall_tests(nodes, work):
     for kind, wide in ((3, 4096), (4, 4096), (7, 0)):
         struct.pack_into("=2I", said, 24 * kind, bool(wide), wide)
     same("what the card can", films.caps(bytes(said)), {"H.264": 4096, "HEVC": 4096})
-    same("what its driver can", (films.driver("", "print('[[7, 19, 17, 99], \"Mesa\"]')"), films.driver("", "import sys; sys.exit('libva says: no')")), ((["H.264", "HEVC", "VP9"], "Mesa", ""), ([], "", "libva says: no")))
+    same("what its driver can", (films.driver("", "print('libva info: 1'); print('[[7, 19, 17, 99], \"Mesa\"]'); print('libva info: 2')"), films.driver("", "import sys; sys.exit('libva says: no')")), ((["H.264", "HEVC", "VP9"], "Mesa", ""), ([], "", "libva says: no")))
     card = {"id": "1002:98e4", "in": "amdgpu", "chip": {"H.264": 4096, "HEVC": 4096}, "driver": [], "name": "Mesa", "why": ""}
     for name, more, there, words, not_words in (("driver without H.264", {}, [], ["leaves out H.264 and HEVC", "rpmfusion-free-release", "mesa-va-drivers-freeworld libavcodec-freeworld", "cannot unpack AV1 and VP9", "enhanced-h264ify"], ["Card and driver are fine"]),
                                                 ("RPM Fusion is there", {}, ["rpmfusion-free-release"], ["sudo dnf install mesa-va-drivers-freeworld"], ["rpmfusion-free-release"]),
@@ -757,7 +757,7 @@ def stall_tests(nodes, work):
         same("the kind and the size of a film follow the way and the computer, and no to and fro", seen, [half, half, half, whole, whole, whole, half, half, other, other])
         # Even half the size takes too long, or the whole one of VP8: what needs least of the processor, for a minute.
         seen = []
-        for moment, rate, cost, pieces in ((170, 800, 0.02, 90), (180, 800, 0.03, 90), (200, 1500, 0.02, 90), (230, 800, 0.02, 90), (250, 800, 0.02, 90), (260, 1500, 0.02, 90), (270, 1500, 0.04, 90), (271, 1500, 0.04, 90)):
+        for moment, rate, cost, pieces in ((170, 800, 0.02, 90), (180, 800, 0.03, 90), (200, 1500, 0.02, 90), (230, 800, 0.02, 90), (250, 800, 0.02, 90), (260, 1500, 0.02, 90), (270, 1500, 0.03, 90), (271, 1500, 0.03, 90)):
             clock[0], stream.rate, stream.cost, stream.pieces = moment, rate, cost, pieces
             seen.append(stream.form(921600))
         same("a crowded computer makes the cheapest film, and tries the better one again", seen, [half, least, other, least, half, other, other, half])

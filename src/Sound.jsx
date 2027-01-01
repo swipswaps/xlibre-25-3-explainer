@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { inTime, lag } from './even.js';
+import { fit, inTime, lag } from './even.js';
 import { follow, newName } from './stream.js';
 
 // What the speakers of another node play, heard here: pieces of 20 ms, two channels, 48000 values a second. They come packed with Opus
@@ -16,15 +16,19 @@ export default function Sound({ link, node, ask, onState }) {
     const player = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     const by = newName();
     const when = inTime();
+    const fitted = fit();
     let unpack = null;
     onState('');
     const play = (size, fill) => {
-      const piece = player.createBuffer(2, size, 48000);
-      for (const side of [0, 1]) fill(piece.getChannelData(side), side);
-      const how = when.plan(player.currentTime, size / 48000, lag.ms / 1000, !piece.getChannelData(0).some((v) => Math.abs(v) > 0.0005));
+      const came = [0, 1].map((side) => { const values = new Float32Array(size); fill(values, side); return values; });
+      const how = when.plan(player.currentTime, lag.ms / 1000, !came.some((side) => side.some((v) => Math.abs(v) > 0.0005)));
       if (!how) return;
+      const sides = fitted(came, how.turn);
+      when.took(sides[0].length);
+      const piece = player.createBuffer(2, sides[0].length, 48000);
+      sides.forEach((values, side) => piece.copyToChannel(values, side));
       const source = player.createBufferSource();
-      source.buffer = piece; source.playbackRate.value = how.rate; source.connect(player.destination); source.start(how.at);
+      source.buffer = piece; source.connect(player.destination); source.start(how.at);
     };
     (async () => {
       try {

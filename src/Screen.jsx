@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { evenly, lag, stops } from './even.js';
+import { sharper } from './sharp.js';
 import { follow, newName } from './stream.js';
 
 // The desktop of another node, live, with mouse and keyboard. scripts/screen.py on that node makes the pictures and
@@ -94,17 +95,29 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     setState(`Connecting to ${node}…`);
     setOpened(''); setAsleep(false);
     setReady(false);
-    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
-    const draw = ({ n, at, still: calm, w, h, rects, done, ms, took }) => {
+    // A film with half the size, as sharp as it can be: sharp.js. Each picture of it is made large once, however many parts of it are new.
+    let [sharp, made, large, spent] = [undefined, null, null, 0]; // SPENT: ms for each part, on average. More than 12, and it costs more than it gives
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms${large ? '. The film comes with half the size and is made sharper here' : ''}` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
+    // A clock that should tick every 50 ms. What is missing is time in which this page could do nothing, whatever had arrived.
+    let tick = performance.now();
+    let stuck = 0;
+    const missing = () => { const now = performance.now(); stuck = Math.max(stuck, now - tick - 50); return now; };
+    const beat = setInterval(() => { tick = missing(); }, 50);
+    const larger = (picture, w, h) => {
+      if (picture.displayWidth >= w || sharp === null) { large = null; return null; }
+      if (picture !== made) { sharp = sharp || sharper(); made = picture; large = sharp?.(picture, w, h) || null; if (!large) sharp = null; }
+      return large;
+    };
+    const draw = ({ n, at, still: calm, w, h, rects, done, ms, took, due }) => {
       const to = canvas.current;
       if (to) {
         if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
         const on = to.getContext('2d', { alpha: false });
-        rects.forEach(([x, y, wide, high, , kind], i) => { if (FILMS[kind]) { const s = done[i].displayWidth / w; on.drawImage(done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); } else on.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
+        rects.forEach(([x, y, wide, high, , kind], i) => { if (FILMS[kind]) { const from = performance.now(); const big = larger(done[i], w, h); const s = big ? 1 : done[i].displayWidth / w; on.drawImage(big || done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); if (big && (spent = spent * 0.95 + (performance.now() - from) * 0.05) > 12) sharp = null; } else on.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
       }
       new Set(done).forEach((picture) => picture.close());
       if (n === 1) { setState(''); setReady(true); }
-      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 8, at, calm); count += 1; there += ms || 0; here += took; }
+      if (rects.length) { const now = missing(); still.current.shown(now, how?.changes >= 8, at, calm, Math.max(stuck, now - due, took)); stuck = 0; count += 1; there += ms || 0; here += took; }
     };
     const drawDue = () => {
       frameAsked = 0;
@@ -169,7 +182,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
         if (!stop.signal.aborted) await new Promise((ok) => { setTimeout(ok, 300); });
       }
     })();
-    return () => { stop.abort(); clearInterval(clock); lag.ms = 0; };
+    return () => { stop.abort(); clearInterval(clock); clearInterval(beat); lag.ms = 0; };
   }, [link, node, round]);
 
   // Text that was copied there goes into the clipboard here. The browser allows that for some seconds after a key or a click,

@@ -874,7 +874,7 @@ class Stream:
         self.usual, self.first, self.cut = 0.0, (0, 0.0), 0  # the most that the way took lately; bytes and trip of the first picture; the last picture before it stepped back
         self.eyes, self.work, self.came = 0.0, 0.0, 0.0  # how much of its time the browser works on the pictures, 0 to 1
         self.shrink, self.is_, self.turned = shrinker(), ("", False), 0.0  # kind of the film, and whether it has a quarter of the dots; since when
-        self.slow, self.half_only, self.cheap = False, 0.0, 0.0  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
+        self.slow, self.half_only, self.cheap, self.wary = False, 0.0, 0.0, 60  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
         self.able = 3000.0  # kbit/s that this computer packs in time: more bits need more of the processor
         self.counted = 0  # changes of the screen when the page was told last
         self.quiet = {}  # when a picture was made: for how many ms nothing had changed on the screen before it
@@ -1036,8 +1036,11 @@ class Stream:
         new = "vp8" if less and now < self.cheap else new[not less], less and not self.size[0] % 4 and not self.size[1] % 4
         if new != self.is_ or not self.turned:
             self.is_, self.turned, self.cost, self.pieces = new, now, 0.0, 0
-        elif self.pieces > 30 and self.cost > 0.036 and not less:  # even that takes too long here
-            self.half_only = now + 60
+        elif self.pieces > 30 and self.cost > 0.026 and not less:
+            # Even that takes too long here. 30 pictures/s leave 33 ms for each, and reading and sending need their part of that. Until 1 Jan 2027 the limit was 36 ms.
+            # So ws24 and Darkhouse stayed at 29 to 34 ms and 19 pictures/s, and with half the size ws24 made 22 to 25 in the same minutes. Each new try costs
+            # pictures, so the next one comes later each time.
+            self.half_only, self.wary = now + self.wary, min(960, self.wary * 2)
         return self.is_
 
     def doubt(self):

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, expect, Page } from '@playwright/test';
@@ -418,7 +419,13 @@ test('local: the control desk asks its helper, and copies commands without one',
   far!.write(`${JSON.stringify({ n: 4, w: 1000, h: 500, rects: [], opened: { 'signing in': 0.4, 'the first picture': 0.2 }, how: { ...how, monitor: '' } })}\n`);
   await expect(view.getByTestId('desk-asleep')).toHaveCount(0);
   await expect(view.getByTestId('desk-rate')).toContainText('Opened in 0.6 s: signing in 0.4 s, the first picture 0.2 s.');
-  await expect(view.getByTestId('desk-rate')).toContainText('7 of 100 packets get lost and are sent again.');
+  // That line needs 3 pictures within one second. On 1 Jan 2027 a busy disk pulled the few that were sent before apart, and it never came. So they are sent at once.
+  let sentN = 4;
+  await expect(async () => {
+    const some = [1, 2, 3, 4].flatMap(() => [Buffer.from(`${JSON.stringify({ n: sentN += 1, w: 1000, h: 500, ms: 9, rects: [[128, 128, 128, 128, FILM.length, 'vp8']], how: { ...how, monitor: '' } })}\n`), FILM]);
+    far!.write(Buffer.concat(some));
+    await expect(view.getByTestId('desk-rate')).toContainText('7 of 100 packets get lost and are sent again.', { timeout: 1500 });
+  }).toPass({ timeout: 20000 });
   // Full screen is all picture, and no message moves it or changes its size, neither there nor in the page.
   const place = () => view.locator('canvas').evaluate((c) => { const r = c.getBoundingClientRect(); return [r.x, r.y + (document.fullscreenElement ? 0 : scrollY), r.width, r.height].map(Math.round); });
   const before2 = await place();
@@ -700,4 +707,31 @@ test('GitHub Pages: tour works without a backend', async ({ page }) => {
   const errors = await open(page, PAGES_URL);
   await tour(page);
   expect(errors).toEqual([]);
+});
+
+test('local: a film with half the size is drawn sharper than a canvas draws it', async ({ page }) => {
+  test.skip(!LOCAL_URL, 'LOCAL_URL is not set');
+  await page.goto(LOCAL_URL); // a browser unpacks films only for pages that came through https or from this computer
+  await page.addScriptTag({ type: 'module', content: `${readFileSync('src/sharp.js', 'utf8')}\nwindow.sharper = sharper;` });
+  const said = await page.evaluate(async () => {
+    while (!(window as any).sharper) await new Promise((ok) => { setTimeout(ok, 20); });
+    const [w, h] = [320, 192];
+    const make = (wide: number, high: number) => { const c = new OffscreenCanvas(wide, high); return [c, c.getContext('2d', { alpha: false, willReadFrequently: true })!] as const; };
+    // Waves that become finer from left to right, with a colour for each third, so that a picture upside down or with other colours would be seen.
+    const [whole, on] = make(w, h);
+    const dots = on.createImageData(w, h);
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) for (let c = 0; c < 4; c += 1) dots.data[(y * w + x) * 4 + c] = c === 3 ? 255 : 128 + (c === Math.floor((y * 3) / h) ? 40 : 0) + 60 * Math.sin((x * x) / 400 + y / 9);
+    on.putImageData(dots, 0, 0);
+    const [half, small] = make(w / 2, h / 2);
+    small.drawImage(whole, 0, 0, w / 2, h / 2);
+    const film = new VideoFrame(half, { timestamp: 0 });
+    const large = (window as any).sharper(false)?.(film, w, h);
+    if (!large) return 'this browser has no WebGL 2';
+    const values = (picture: CanvasImageSource, fw: number, fh: number) => { const [, to] = make(w, h); to.drawImage(picture, 0, 0, fw, fh, 0, 0, w, h); return to.getImageData(0, 0, w, h).data; };
+    const far = (data: Uint8ClampedArray) => { let sum = 0; for (let i = 0; i < data.length; i += 1) sum += (data[i] - dots.data[i]) ** 2; return sum / data.length; };
+    return { canvas: far(values(film, w / 2, h / 2)), sharp: far(values(large, w, h)) };
+  });
+  test.skip(typeof said === 'string', String(said));
+  console.log(`      mean square error: canvas ${(said as any).canvas.toFixed(1)}, sharp.js ${(said as any).sharp.toFixed(1)}`);
+  expect((said as any).sharp).toBeLessThan((said as any).canvas * 0.7);
 });

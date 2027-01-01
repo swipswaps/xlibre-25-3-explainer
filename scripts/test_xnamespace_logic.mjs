@@ -2,7 +2,7 @@
 // Ref: https://nodejs.org/api/test.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evenly, inTime, lag, stops } from '../src/even.js';
+import { evenly, fit, inTime, lag, stops } from '../src/even.js';
 import * as L from '../src/labs.js';
 
 test('explicit sync never flips an unfinished frame; no fence does', () => {
@@ -147,16 +147,28 @@ test('pictures are shown as evenly as they were made', () => {
   // Why it stood still: when each picture was made there, and for how long nothing had changed on that screen before.
   const why = stops();
   for (const [now, at, calm] of [[1000, 0], [1500, 500, 480], [2000, 1000], [2500, 1030], [2530, 1060], [3000, 1530, 120]]) why.shown(now, true, at, calm);
-  assert.deepEqual(why.whose, [1, 2, 1]);
+  assert.deepEqual(why.whose, [1, 2, 1, 0]);
   assert.match(why.inWords(), /4 times, for 500 ms at most: once nothing changed on the screen there either, 2 times that computer made no picture, once the pictures came late\.$/);
+  why.shown(3500, true, 1560, 0, 450); // made in time, and this browser could not show it
+  assert.deepEqual(why.whose, [1, 2, 1, 1]);
 });
 
 test('sound has no holes when the pictures begin to wait, and only real ones are counted', () => {
   // 50 pieces a second, each with up to 15 ms of delay. After 5 s the pictures are 0.4 s late, and after 30 s they are not any more.
+  // What plays: a tone of 440 Hz and one of 660, as the node would send them, 960 values for each piece.
+  const wave = (i) => 0.3 * Math.sin((i * 2 * Math.PI * 440) / 48000) + 0.2 * Math.sin((i * 2 * Math.PI * 660) / 48000);
   const play = (late, aim, silent = () => false) => {
     const when = inTime();
+    const fitted = fit();
     const heard = [];
-    for (let n = 0; n < 2500; n += 1) { const how = when.plan(n / 50 + late(n), 0.02, aim(n), silent(n)); if (how) heard.push([how.at, how.at + 0.02 / how.rate, how.rate]); }
+    for (let n = 0; n < 2500; n += 1) {
+      const how = when.plan(n / 50 + late(n), aim(n), silent(n));
+      if (!how) continue;
+      const [left, right] = fitted([0, 1].map(() => new Float32Array(960).map((_, i) => (silent(n) ? 0 : wave(n * 960 + i)))), how.turn);
+      assert.equal(left.length, right.length);
+      when.took(left.length);
+      heard.push([how.at, how.at + left.length / 48000, left]);
+    }
     return { when, heard, holes: heard.slice(1).filter(([a], i) => a - heard[i][1] > 0.001).length };
   };
   const jitter = (n) => (n * 7 % 4) * 0.005;
@@ -166,14 +178,25 @@ test('sound has no holes when the pictures begin to wait, and only real ones are
   assert.equal(calm.heard.length, 2500); // nothing is left out
   const ahead = (n) => calm.heard[n][0] - n / 50;
   assert.ok(ahead(1400) > 0.3 && ahead(2499) < 0.15, `${ahead(1400)} ${ahead(2499)}`); // it follows
-  assert.ok(calm.heard.every(([, , rate]) => Math.abs(rate - 1) < 0.031));
+  // It has the same tones all the time. Until 1 Jan 2027 they became 3 % higher and lower. So: how far is each wave, 109 values for 440 Hz and twice that for both
+  // together, from the one before it? And no value jumps, which would be a click.
+  const all = calm.heard.flatMap(([, , values]) => [...values]);
+  let [worst, jump] = [0, 0];
+  for (let i = 220; i < all.length - 220; i += 1) jump = Math.max(jump, Math.abs(all[i] - all[i - 1]));
+  for (let i = 1000; i < all.length - 2000; i += 480) {
+    let [best, shift] = [-9, 0];
+    for (let s = 205; s <= 231; s += 1) { let sum = 0; for (let k = 0; k < 436; k += 1) sum += all[i + k] * all[i + k + s]; if (sum > best) [best, shift] = [sum, s]; }
+    worst = Math.max(worst, Math.abs(shift - 218.2));
+  }
+  assert.ok(worst < 1.3, `a wave took ${worst} values more or less`);
+  assert.ok(jump < 0.036, `a click of ${jump}`); // in the tones alone it is 0.0345
   const stall = play((n) => (n >= 500 && n < 520 ? (520 - n) / 50 : 0), () => 0); // everything is held up for 0.4 s, once
   assert.equal(stall.when.holes[0], 1);
   assert.ok(stall.when.holes[1] > 300 && stall.when.holes[1] < 500, `${stall.when.holes[1]}`);
   const quiet = play(() => 0, () => 0, (n) => n > 480 && n <= 500);
   assert.equal(quiet.when.holes[0], 0);
   const pause = inTime();
-  for (let n = 0; n < 50; n += 1) pause.plan(n / 50, 0.02, 0, n > 40);
-  pause.plan(1.5, 0.02, 0, false); // the node leaves out silence, so nothing was missing here
+  for (let n = 0; n < 50; n += 1) { pause.plan(n / 50, 0, n > 40); pause.took(960); }
+  pause.plan(1.5, 0, false); // the node leaves out silence, so nothing was missing here
   assert.equal(pause.holes[0], 0);
 });

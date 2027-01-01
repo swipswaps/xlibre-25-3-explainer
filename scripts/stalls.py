@@ -224,7 +224,7 @@ def askers(name, rows, looks=12, apart=0.1, ask=None):
         for who in {whose.get(other) or "" for path, _, other, *_ in ends if f"/{stem}" in path}:
             seen[who] = seen.get(who, 0) + 1
         time.sleep(apart)
-    return sorted(((who or "a program of the system", n) for who, n in seen.items()), key=lambda s: -s[1])[:4]
+    return sorted(((who or "a program of the system", n) for who, n in seen.items()), key=lambda s: (-s[1], s[0]))[:4]  # as often: by name, or the order would change from one answer to the next
 
 
 def calls(what, seconds=40):
@@ -452,7 +452,15 @@ def paused(rows):
     for r in rows.values():
         if r["state"] == "T" and r["mine"]:
             found.setdefault(r["name"], {"name": r["name"], "pid": r["pid"], "start": r["start"], "items": []})["items"].append(f"{r['pid']}:{r['start']}")
-    return list(found.values())[:5]
+    return [{**f, **({"typed": True} if at_terminal(f["pid"]) else {})} for f in list(found.values())[:5]]
+
+
+def at_terminal(pid):
+    """Was it started in a terminal? After Ctrl+Z it is stopped and no longer in front, so this does not ask for that. This desk pauses such programs in another way."""
+    try:
+        return tasks.stat_of(pid)[0][4] != "0"
+    except (OSError, ValueError, IndexError):
+        return False
 
 
 def drive(d):
@@ -517,7 +525,7 @@ def told(found, name):
     screen, lines = found["screen"], [in_words(row) for row in found["found"]]
     lines += ["Its monitor is in standby. Until it is on, programs that wait for it draw about once a second."] if screen.get("standby") else []
     lines += [f"Another screen ({screen['front']}) is in front of your desktop there, perhaps the login window of a lock."] if screen.get("front") else ["Its screen is locked."] if screen.get("locked") else []
-    lines += [f"{row['about']}: at most {row['most']} % of one processor." for row in found["limited"]] + [f"{row['name']} is paused." for row in found["paused"]]
+    lines += [f"{row['about']}: at most {row['most']} % of one processor." for row in found["limited"]] + [f"{row['name']} is paused." + (" It runs in a terminal, so perhaps Ctrl+Z was typed there: fg, typed there, lets it go on." if row.get("typed") else "") for row in found["paused"]]
     waits = ", ".join(f"{WAITS[k]} {v} %" for k, v in found["waits"].items()) or "this kernel does not count it"
     return [f"{name}, {found['took']} s. Something waited for: {waits}", *(lines or ["Nothing held it up in these seconds."])]
 

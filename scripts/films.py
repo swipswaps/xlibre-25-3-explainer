@@ -79,12 +79,13 @@ def driver(path, program=ASK):
     try:
         done = subprocess.run([sys.executable, "-I", "-c", program, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=20, check=False)
         if done.returncode == 0:
-            can, name = json.loads(done.stdout.decode().strip().splitlines()[-1])
+            # libva may write lines of its own, before this one or after it: so on lighthouse, 1 Jan 2027
+            can, name = json.loads(next(line for line in done.stdout.decode("utf-8", "replace").splitlines() if line.startswith("[[")))
             return [k for k in KINDS if k in {DRIVER.get(n) for n in can}], name, ""
         said = done.stderr.decode("utf-8", "replace").strip().splitlines()
         return [], "", said[-1][:200] if said else f"asking the driver ended with code {done.returncode}"
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as exc:
-        return [], "", str(exc)[:200]
+    except (OSError, subprocess.SubprocessError, ValueError, StopIteration) as exc:
+        return [], "", str(exc)[:200] or "its answer could not be read"
 
 
 def installed():

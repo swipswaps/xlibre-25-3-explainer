@@ -476,7 +476,7 @@ class Look:
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
         self.how, self.tell = [], tell  # what the node said about the picture, once in a second
         self.still = [0, 0]  # how often the page stood still for more than 0.2 s while something moved there, and for how many ms at most
-        self.whose = [0, 0, 0]  # and why: nothing changed on the screen there either, that computer made no picture, or the pictures came late
+        self.whose = [0, 0, 0, 0]  # and why: nothing changed on the screen there either, that computer made no picture, the pictures came late, or the browser had no time
         self.note, self.typing, self.op = DIR / f"{op}-{node['name']}.err", threading.Lock(), op
         # Each has a connection of its own, so a large picture does not hold up the sound.
         argv, text = nodes.agent(node, every, op, *words, *["slow"] * (op == "view" and time.monotonic() < self.SLOW.get(self.name, 0)), share=False, way=way)
@@ -585,7 +585,7 @@ class Look:
         moves = [h for h in self.how if h.get("changes", 0) >= 8]
         moved, lost = len(moves), sorted(h.get("lost", 0) for h in self.how if h.get("packets"))
         way = f". {min(self.line.count['in packets'], self.line.next - 1)} of {self.line.next - 1} parts came in single packets, of which {lost[len(lost) // 2]} % got lost and were sent again" if lost else f". All of it went through ssh{f', since single packets are not possible: {self.single}' if self.single else ', since single packets did not come through'}"
-        why = ", ".join(f"{n} {'time' if n == 1 else 'times'} {words}" for n, words in zip(self.whose, ("nothing changed on the screen there either", "that computer made no picture", "the pictures came late")) if n)
+        why = ", ".join(f"{n} {'time' if n == 1 else 'times'} {words}" for n, words in zip(self.whose, ("nothing changed on the screen there either", "that computer made no picture", "the pictures came late", "the browser that showed them had no time")) if n)
         return way + (f". It moved for {moved} s, and {'never stood still' if not times else f'stood still {times} times' if times > 1 else 'stood still once'} meanwhile{f', {worst} ms at most' if times else ''}{f' ({why})' if why else ''}. The screen there changed {sorted(h['changes'] for h in moves)[moved // 2]} times in a second then, and {sorted(h.get('made', 0) for h in moves)[moved // 2]} pictures were made of that" if moved else "")
 
     @staticmethod
@@ -1035,7 +1035,7 @@ class Control:
                 look.write(json.dumps({"film": [k for k in ("vp9", "vp8") if k in can]}).encode() + b"\n")
             if isinstance(want.get("still"), list) and len(want["still"]) == 2:
                 look.still = [min(100000, max(0, int(v or 0))) for v in want["still"]]
-            if isinstance(want.get("whose"), list) and len(want["whose"]) == 3:
+            if isinstance(want.get("whose"), list) and len(want["whose"]) in (3, 4):  # 3 from a page older than 1 Jan 2027
                 look.whose = [min(100000, max(0, int(v or 0))) for v in want["whose"]]
             if want.get("wake") is True:
                 look.write(b'{"wake": true}\n')
