@@ -65,3 +65,17 @@ export function sharper(strict = true) {
     return gl.getError() ? null : to;
   };
 }
+
+// Is it worth its time? Gives a function: ms that one picture took -> 0 while it is, else how many ms each one takes on average, and that stays so. The first 10 do not
+// count: the card gets its program with them. Until 1 Jan 2027 they did, and one first picture of 240 ms or more switched this off for the whole view. In two browsers it took 263 and 286 ms, and on lighthouse this was on for less than 1 of 100 pictures.
+export function worth(most = 12, free = 10) {
+  let [seen, mean, off] = [0, 0, 0];
+  return (ms) => {
+    seen += 1;
+    if (seen > free && !off) {
+      mean = seen === free + 1 ? Math.min(ms, most) : mean * 0.95 + Math.min(ms, most * 3) * 0.05; // one that waited for something else counts for no more than 3
+      if (mean > most) off = Math.max(1, Math.round(mean));
+    }
+    return off;
+  };
+}

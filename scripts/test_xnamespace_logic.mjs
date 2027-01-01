@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evenly, fit, inTime, lag, stops } from '../src/even.js';
+import { worth } from '../src/sharp.js';
 import * as L from '../src/labs.js';
 
 test('explicit sync never flips an unfinished frame; no fence does', () => {
@@ -199,4 +200,15 @@ test('sound has no holes when the pictures begin to wait, and only real ones are
   for (let n = 0; n < 50; n += 1) { pause.plan(n / 50, 0, n > 40); pause.took(960); }
   pause.plan(1.5, 0, false); // the node leaves out silence, so nothing was missing here
   assert.equal(pause.holes[0], 0);
+});
+
+test('a slow first picture does not switch the sharpening off, slow ones do', () => {
+  const good = worth();
+  assert.deepEqual([286, 43, 45, ...Array(200).fill(4)].map(good).filter(Boolean), []); // as Firefox did in a test
+  const hiccup = worth();
+  assert.deepEqual([...Array(50).fill(4), 900, 900, ...Array(50).fill(4)].map(hiccup).filter(Boolean), []);
+  const slow = worth();
+  const said = Array(60).fill(25).map(slow);
+  assert.equal(said[9], 0);
+  assert.ok(said.at(-1) > 12 && said.findIndex(Boolean) < 20, String(said));
 });
