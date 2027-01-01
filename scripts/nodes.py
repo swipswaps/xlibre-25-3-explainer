@@ -601,10 +601,11 @@ class Even:
         return self.last
 
 
-def trial(node, nodes, seconds=9):
+def trial(node, nodes, seconds=9, anyway=False):
     """The live picture as the page would have it, but with a made-up video: as it is, and through ssh alone as before 31 Dec 2026. So nobody has to look, and what is
     compared is the same. Twice, in turn, and with what the programs there waited for meanwhile: once ws24 made 6 pictures/s in packets and 10 through ssh, and nothing
-    told whether that was the way or what else ran there. The first 5 s do not count, since the node finds out in them what the way takes."""
+    told whether that was the way or what else ran there. The first 5 s do not count, since the node finds out in them what the way takes. While somebody looks at that
+    desktop, nothing is measured unless ANYWAY: on 1 Jan 2027 this took a third of a processor of Darkhouse from its owner, who watched a film there."""
     import control
     control.DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     for words, alone in (("in single packets", False), ("through ssh alone", True)) * 2:
@@ -612,6 +613,10 @@ def trial(node, nodes, seconds=9):
             look = control.Look(node, nodes, "trial", None, None, ["vp9", "vp8"], alone)
         except (control.Refused, control.nodes.Problem) as exc:
             raise Problem(f"{node['name']}: {exc}") from None
+        if look.views and not anyway:
+            look.end()
+            print(f"[INFO] {node['name']}: somebody looks at its desktop now, so nothing is measured: that would take pictures from that view. How that one goes: scripts/xlab.sh node picture {node['name']}   To measure all the same: scripts/xlab.sh node try {node['name']}", flush=True)
+            return
         if look.views:
             print(f"[WARN] {node['name']}: somebody looks at its desktop now. Both share its processors and the way, so these numbers are lower than for one alone", flush=True)
         even, begun, shown, size, news, busy = Even(), time.monotonic(), [], 0, {}, []
@@ -636,7 +641,7 @@ def trial(node, nodes, seconds=9):
             print(f"[WARN] {node['name']}, {words}: only {len(shown)} pictures came in {seconds} s: {look.single or head.get('end', '')}")
             continue
         waits = [f"{what} {round(sum(n) / len(n))} %" for what, n in zip(("a processor", "the disk", "memory"), zip(*busy)) if sum(n) >= 5 * len(n)]
-        packets = f", {news.get('lost', 0)} of 100 packets lost and sent again" if news.get("packets") else "" if alone else f". No single packets came through{f' ({look.single})' if look.single else ''}, so this is ssh as well"
+        packets = f", {news.get('lost', 0)} of 100 packets lost and sent again{f', {news['twice']} more sent twice, since they only came late' if news.get('twice') else ''}" if news.get("packets") else "" if alone else f". No single packets came through{f' ({look.single})' if look.single else ''}, so this is ssh as well"
         print(f"[INFO] {node['name']}, {words}: {len(gaps) * 1000 / max(1, shown[-1] - shown[0], seconds * 900):.1f} pictures/s of 30, stood still {len(stops)} {'time' if len(stops) == 1 else 'times'} for more than 0.2 s{f', {max(stops) / 1000:.1f} s at most' if stops else ''}. "
               f"{size / 125000 / seconds:.1f} Mbit/s, {news.get('kind', '').upper() or 'single pictures'}{' with half the size' if news.get('half') else ''}{', there and back %s ms' % news['way'] if news.get('way') else ''}{packets}. Held back by: {dict(way='the way', node='that computer').get(news.get('limit'), 'nothing')}{f", which needs {news['pack']} ms to pack each one" if news.get('limit') == 'node' and news.get('pack') else ''}. Programs there waited for {', '.join(waits) or 'nothing'}", flush=True)
 
@@ -956,7 +961,7 @@ def main(args):
         nodes, bad = load(), 0
         for node in [find(rest[0], nodes)] if rest else [n for n in nodes if not is_here(n)]:
             try:
-                trial(node, nodes)
+                trial(node, nodes, anyway=bool(rest))
             except Problem as problem:
                 bad += 1
                 print(f"[FAILURE] {problem}", flush=True)

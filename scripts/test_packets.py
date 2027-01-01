@@ -70,7 +70,10 @@ class Air:
                 blob, self.ends[n] = self.doors[n].recvfrom(2048)
             except OSError:
                 continue
-            for _ in range(self.rule(time.monotonic() - self.begun, self.r)):
+            copies = self.rule(time.monotonic() - self.begun, self.r)
+            if copies < 0 and self.ends[1 - n]:  # it comes, but so many ms later
+                threading.Timer(-copies / 1000, self.doors[1 - n].sendto, (blob, self.ends[1 - n])).start()
+            for _ in range(copies):
                 if self.r.random() < 0.1 and not kept:
                     kept = blob  # this one comes after the next one
                 elif self.ends[1 - n]:
@@ -172,6 +175,9 @@ def way_tests():
     fine, out, come = carry(lambda at, r: (r.random() > 0.15) + (r.random() < 0.05), sizes, 0.003)
     same("one of seven lost, some doubled, some swapped: all there, in order", (fine, out.repeated > 5), (True, True))
     same("nothing is counted as still missing", (out.waiting, out.flying, len(out.open)), (0, 0, 0))
+    # Every fifth is only late, by 15 ms. Until 1 Jan 2027 each of those was sent twice.
+    fine, out, come = carry(lambda at, r: -15 if r.random() < 0.2 else 1, [6000] * 150, 0.02)
+    same("late is not lost: it learns to wait, and all is there, in order", (fine, out.strays > 0, out.slack > 0, out.repeated < out.sent * 0.1, out.pace.lost < 0.05), (True, True, True, True, True))
     fine, out, come = carry(lambda at, r: 0, sizes[:20], open_=False)
     same("no packet comes through: all through ssh", (fine, come.count["in packets"], out.live), (True, 0, False))
     real, packets.GONE = packets.GONE, 0.4

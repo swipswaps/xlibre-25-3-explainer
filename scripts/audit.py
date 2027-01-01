@@ -118,6 +118,20 @@ def radios_now():
     return {c: {k: w[k] for k in ("to", "from", "signal") if k in w} for c, w in out.items() if "to" in w or "from" in w}
 
 
+def going(name, folder=None):
+    """The view and the sound that are open now: the helper writes every 5 s how they go."""
+    import nodes
+    out = []
+    for op, what in (("view", "Now"), ("listen", "Its sound now")):
+        try:
+            now = json.loads((folder or nodes.RUN).joinpath(f"now-{op}-{name}.json").read_text())
+            if 0 <= time.time() - now["at"] < 30:  # else the helper ended before it could take it away
+                out.append((what, str(now["text"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
 def pictures(name, called, file=None):
     """What the history on this computer knows about the live picture of a node: how smooth it was the last times that somebody looked, and
     what was different on the days when it was better: how much really came over one connection, how long the pings took, and which
@@ -142,6 +156,7 @@ def pictures(name, called, file=None):
     except sqlite3.Error as exc:
         return [f"{called}: the history cannot be read ({exc})"]
     says.append(f"{called}: " + ("the last times that you looked at its desktop, the newest first" if seen else "nobody has looked at its desktop for 10 s or longer since that is recorded"))
+    says += [f"  {what}, still open: {re.sub(r', opened in [^)]*[)]', '', text)}" for what, text in going(name)]
     says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {re.sub(r', opened in [^)]*[)]', '', text.removeprefix('you looked at this desktop '))}" for at, text in seen]
     says += [f"  {time.strftime('%d %b, %H:%M', time.localtime(at))}: {text.removeprefix('you listened to this computer for ')}" for at, text in heard]
     most = [m for m in most if m[1] * 8 / 1e6 >= 0.05]  # days on which nobody looked, or on which it all went in single packets, which are not counted there

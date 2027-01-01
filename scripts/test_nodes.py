@@ -556,6 +556,10 @@ def stall_tests(nodes, work):
     lines = ("u_str ESTAB 0 0 /run/cups/cups.sock 71 * 72\nu_str ESTAB 0 0 * 72 * 71 users:((\"python3\",pid=5,fd=3))\nu_str ESTAB 0 0 /run/cups/cups.sock 73 * 74\n"
              "u_str ESTAB 0 0 * 75 * 76 users:((\"firefox\",pid=9,fd=8))\nu_str ESTAB 0 0 /run/dbus/x 76 * 75\n")
     same("who asks a service", stalls.askers("cupsd", {5: {"name": "asker.py (python3)"}}, 3, 0, lambda: lines), [("a program of the system", 3), ("asker.py (python3)", 3)])
+    lines = "u_str ESTAB 0 0 /run/dbus/x 76 * 75\ntcp ESTAB 0 0 127.0.0.1:40000 127.0.0.1:631 users:((\"atril\",pid=9,fd=8))\ntcp ESTAB 0 0 127.0.0.1:631 127.0.0.1:40000\n"
+    same("or over the network; nobody; and nobody knows", (stalls.askers("cupsd", {}, 2, 0, lambda: lines), stalls.askers("upowerd", {}, 2, 0, lambda: lines), stalls.askers("cupsd", {}, 2, 0, lambda: "")), ([("atril", 2)], [], None))
+    lonely = {"what": "cpu", "share": 60, "who": [{"name": "cupsd", "pid": 7, "n": 28.0, "asked": []}], "hurt": []}
+    same("then it keeps itself busy", ["Nobody was connected to cupsd" in stalls.in_words({**lonely, "who": [{**lonely["who"][0], "asked": a}]}) for a in ([], None)], [True, False])
     busy = {"what": "cpu", "share": 60, "who": [{"name": "cupsd", "pid": 7, "n": 28.0, "asked": [("a program", 9)], "about": stalls.IDLE["cupsd"]}], "hurt": []}
     same("and what helps", [w in stalls.in_words(busy) for w in ("Connected to cupsd", "a program (9 of 12 looks)", "systemctl restart cups")], [True] * 3)
     # What a graphics card can unpack, as the kernel of an AMD card and the driver say it, and what follows from that.
@@ -799,7 +803,7 @@ def limit_tests():
         for changes, made, way, node, cut in ((29, 11, 0.0, 0.9, 0), (29, 11, 0.8, 0.1, 0), (29, 28, 0.0, 0.5, 0), (29, 28, 0.0, 0.5, 98), (12, 11, 0.0, 0.5, 0)):
             stream = screen.Stream(types.SimpleNamespace(watch=lambda: True, size=(1280, 720), changes=changes))
             stream.size, stream.playing, stream.rate, stream.able, stream.flow, stream.told, stream.made, stream.held = (1280, 720), True, 300, 8000, 60_000, clock[0] - 1, made, {"way": way, "node": node}
-            stream.air = types.SimpleNamespace(live=True, pace=packets.Pace())
+            stream.air = types.SimpleNamespace(live=True, pace=packets.Pace(), strays=0, sent=9)
             stream.air.pace.when = cut
             told = stream.how()["how"]
             said.append((told["limit"], told["made"]))

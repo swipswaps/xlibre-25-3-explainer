@@ -471,6 +471,8 @@ class Look:
     LAST: typing.ClassVar = {}  # node: bytes a second that the way carried for the last picture
     SLOW: typing.ClassVar = {}  # node: until when it is taken for too slow for the largest film
 
+    tell, drawn = None, (0, 0)
+
     def __init__(self, node, every, op, way=None, tell=None, words=(), alone=False):
         """WORDS: what the page can play. ALONE: no single packets, only ssh, to compare."""
         self.name, self.since, self.count = node["name"], time.monotonic(), collections.Counter()
@@ -488,6 +490,7 @@ class Look:
         self.views = ready.get("views", 0)  # for "node try": others who look at that desktop now
         self.control, began = ready.get("control"), min(float(ready.get("began") or 0), time.monotonic() - self.since)
         self.steps = {"signing in": time.monotonic() - self.since - began, "starting there": began}
+        self.drawn, self.saved, self.now = [0, 0], time.monotonic(), DIR / f"now-{op}-{node['name']}.json"  # pictures that the page has drawn, and those of them that it made sharper; for "node picture": how it goes until now
         self.news, self.line, self.holes = {}, None, [0, 0]  # to be sent with the next picture; the messages in order; how often the sound was missing here, and for how many ms at most
         if op != "listen" or self.sound:
             self.line = packets.In(self.proc.stdout, lambda told: self.write(json.dumps(told).encode() + b"\n"))
@@ -522,6 +525,7 @@ class Look:
                     return
                 self.count["pieces"] += 1
                 self.count["bytes"] += len(piece)
+                self.save()
                 yield piece
             while True:
                 blob = self.line.take()
@@ -536,6 +540,7 @@ class Look:
                 self.count["pictures"] += bool(head["rects"])
                 if "how" in head:
                     self.how = [*self.how[-3599:], head["how"]]
+                    self.save()
                     if head["how"].get("film") and head["how"].get("flow"):
                         self.LAST[self.name] = head["how"]["flow"] * 125000
                 for r in head["rects"]:
@@ -550,8 +555,25 @@ class Look:
         except Refused as exc:
             yield json.dumps({"end": str(exc)}).encode() + b"\n"
 
+    def save(self):
+        """How it goes so far, for somebody who asks while it is still open. Until 1 Jan 2027 only views that were over could be listed."""
+        if not self.tell or (took := time.monotonic() - self.since) < 10 or time.monotonic() - self.saved < 5:
+            return
+        self.saved = time.monotonic()
+        with contextlib.suppress(OSError):
+            new = self.now.with_suffix(".new")
+            new.write_text(json.dumps({"at": time.time(), "text": self.heard(took) if self.op == "listen" else self.seen(took)}))
+            new.replace(self.now)
+
+    def seen(self, took):
+        n = self.count
+        sharp = f". This browser made {100 * self.drawn[1] // self.drawn[0]} % of the pictures sharper" if self.drawn[0] and self.drawn[1] else ""
+        return f"for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}{sharp}"
+
     def end(self):
         self.proc.terminate()
+        if self.tell:
+            self.now.unlink(missing_ok=True)
         if self.line:
             self.line.over = True
         took, n = time.monotonic() - self.since, self.count
@@ -567,7 +589,7 @@ class Look:
             print(f"{self.name}: opened in {self.opened()}. Live picture for {took:.0f} s, {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average; "
                   f"parts as film {n['vp9'] + n['vp8']}{' (VP9)' if n['vp9'] else ''}, JPEG {n['jpeg']}, PNG {n['png']}{self.smooth()}{self.held(self.how)}", flush=True)
             if self.tell and took >= 10:  # so that the next time that it is slow, there is something to compare it with
-                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}", 6)
+                self.tell(self.name, time.time(), "view", "live picture", 0, f"you looked at this desktop {self.seen(took)}", 6)
             n.clear()
 
     def heard(self, took):
@@ -1037,6 +1059,8 @@ class Control:
                 look.still = [min(100000, max(0, int(v or 0))) for v in want["still"]]
             if isinstance(want.get("whose"), list) and len(want["whose"]) in (3, 4):  # 3 from a page older than 1 Jan 2027
                 look.whose = [min(100000, max(0, int(v or 0))) for v in want["whose"]]
+            if want.get("seen"):
+                look.drawn = [look.drawn[0] + 1, look.drawn[1] + (want.get("sharp") is True)]
             if want.get("wake") is True:
                 look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?

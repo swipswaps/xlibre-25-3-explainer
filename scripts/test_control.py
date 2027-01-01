@@ -114,6 +114,30 @@ def sound_tests():
     same("and the log says it", look.heard(10.0).endswith("It had 3 holes, 90 ms at most"), True)
 
 
+def going_tests(work):
+    """How a view goes, while it is still open: "node picture" listed only those that were over, and a log that was made meanwhile said nothing about it."""
+    import audit
+    import control
+    look = control.Look.__new__(control.Look)
+    look.op, look.name, look.count, look.since, look.saved, look.steps = "view", "attic", collections.Counter(pictures=300, bytes=1_250_000), time.monotonic() - 20, 0.0, {"signing in": 0.2}
+    look.how, look.still, look.whose, look.single = [{"limit": "way", "flow": 4.0, "way": 20, "changes": 20, "made": 18}] * 20, [2, 300], [0, 0, 1, 1], "ssh alone"
+    look.line, look.tell, look.now = types.SimpleNamespace(count=collections.Counter(), next=2), lambda *a: None, work / "now-view-attic.json"
+    desk = types.SimpleNamespace(looks={"me": look})
+    look.line.tell = lambda told: None
+    look.control = ""
+    for sharp in (True, True, False, True):
+        control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": sharp, "events": []})
+    same("nothing yet", audit.going("attic", work), [])
+    look.save()
+    (what, text), = audit.going("attic", work)
+    same("a view that is still open", (what, [w in text for w in ("for 20 s", "15.0 pictures/s", "1 time the browser that showed them had no time", "made 75 % of the pictures sharper")]), ("Now", [True] * 4))
+    look.proc = types.SimpleNamespace(terminate=lambda: None)
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        look.end()
+    same("the log of the helper has it", "15.0 pictures/s" in said.getvalue(), True)
+    same("and when it is over, it is only in the history", audit.going("attic", work), [])
+
+
 def files_tests(work):
     """An update under a running helper: it notices, and only what it is made of counts."""
     import control
@@ -165,6 +189,7 @@ def main(folder):
     stall_tests()
     opened_tests()
     sound_tests()
+    going_tests(work)
     files_tests(work)
     (entries / "zz.desktop").write_text("[Desktop Entry]\nType=Application\nName=My setting\nExec=true --x\nCategories=Settings;\n")
     # Nothing of yours: with XDG_CONFIG_HOME left in here, this test signed in to your real nodes, and wrote among your settings.

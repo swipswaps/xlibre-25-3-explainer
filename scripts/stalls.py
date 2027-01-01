@@ -213,17 +213,24 @@ IDLE = {"cupsd": "It is there for printers and should do nothing while nothing i
                  "keep it busy, and without such printers you can do without it: sudo systemctl disable --now cups-browsed"}
 
 
+PORTS = {"cupsd": 631}  # some programs ask it over the network, on this computer as well
+
+
 def askers(name, rows, looks=12, apart=0.1, ask=None):
     """A service works because somebody asks it. Who is connected to it? [(program, in how many of the looks)]. Only an administrator sees the names of
-    programs of the system, so those come without a name. Ref: https://man7.org/linux/man-pages/man8/ss.8.html"""
-    stem, seen = name.removesuffix("d"), {}
+    programs of the system, so those come without a name. Nothing, if nobody can say. Ref: https://man7.org/linux/man-pages/man8/ss.8.html"""
+    stem, seen, answers = name.removesuffix("d"), {}, 0
     for _ in range(looks):
-        said = (ask or (lambda: run("ss", "-xpH", seconds=5)[1]))()
+        said = (ask or (lambda: run("ss", "-xtpnH", seconds=5)[1]))()
+        answers += "ESTAB" in said
         ends = [m.groups() for m in re.finditer(r"ESTAB\s+\d+\s+\d+\s+(\S+)\s+(\d+)\s+\S+\s+(\d+)[^\S\n]*(?:users:\(\(\"([^\"]+)\",pid=(\d+))?", said)]
         whose = {mine: rows.get(int(pid or 0), {}).get("name") or who for _, mine, _, who, pid in ends}
-        for who in {whose.get(other) or "" for path, _, other, *_ in ends if f"/{stem}" in path}:
+        far = [m[1] or "" for m in re.finditer(rf"ESTAB\s+\d+\s+\d+\s+\S+\s+\S+:{PORTS[name]}\b[^\S\n]*(?:users:\(\(\"([^\"]+)\")?", said)] if name in PORTS else []
+        for who in {*far, *(whose.get(other) or "" for path, _, other, *_ in ends if f"/{stem}" in path)}:
             seen[who] = seen.get(who, 0) + 1
         time.sleep(apart)
+    if not answers:
+        return None  # ss is missing or says nothing, so nobody knows
     return sorted(((who or "a program of the system", n) for who, n in seen.items()), key=lambda s: (-s[1], s[0]))[:4]  # as often: by name, or the order would change from one answer to the next
 
 
@@ -502,6 +509,7 @@ def in_words(row):
         said += [f"Used most, in % of one processor: {many(row['who'], '')}"] if row["who"] else ["No single program used much"]
         said += [spent(r) for r in row["who"] if r.get("does")]
         said += [f"Connected to {r['name']} meanwhile, so perhaps it works for them: " + ", ".join(f"{who} ({n} of 12 looks)" for who, n in r["asked"]) for r in row["who"] if r.get("asked")]
+        said += [f"Nobody was connected to {r['name']} in 12 looks, so it keeps itself busy, or is asked only for moments" for r in row["who"] if r.get("asked") == []]
         said += [f"{r['name']}: {r['about']}" for r in row["who"] if r.get("about")]
         said += [f"Ready to go on, but not their turn, all their threads together: {many(row['hurt'], ' %')}"] if row["hurt"] else []
     elif row["what"] == "io":

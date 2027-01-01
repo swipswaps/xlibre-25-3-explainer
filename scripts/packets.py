@@ -188,7 +188,7 @@ class Pace:
                 some.popleft()
         all_ = sum(g + b for _, g, b in self.sums)
         if all_ > 30:
-            self.lost = sum(b for *_, b in self.sums) / all_
+            self.lost = max(0, sum(b for *_, b in self.sums)) / all_  # fewer than none for a moment: one that was taken for lost came after all
             self.usual = self.lost if self.usual is None else min(self.lost, self.usual + 0.01 * passed)
         self.over = self.over + min(passed, 0.05) if self.queue > 0.05 else 0.0
         real = sum(size for at, size in self.came if at > now - 0.7) / 0.7  # three packets that come together prove nothing
@@ -228,6 +228,7 @@ class Out:
         self.least, self.asked, self.tries = 0, 0.0, 0
         self.eager = True  # MAIN waits for room on the way, so it wants to hear of every answer, not only of news. Each time costs a slow computer a turn
         self.sent, self.repeated, self.over = 0, 0, False
+        self.gone, self.strays, self.slack, self.strayed = collections.OrderedDict(), 0, 0.0, 0.0  # taken for lost; how many of them came after all; how much longer to wait because of that, and since when
         self.allowed, self.reckoned = 3000.0, time.monotonic()  # bytes that may go out at once, and when that was reckoned last
         self.wakes = 0.0  # when run() looks again by itself
         self.hands = os.pipe()
@@ -287,7 +288,7 @@ class Out:
             self.live = False
             for number, (blob, *_) in sorted(self.left.items()):
                 self.main(HEAD.pack(b"\0", number, len(blob)) + blob)
-            self.new.clear(), self.again.clear(), self.open.clear()
+            self.new.clear(), self.again.clear(), self.open.clear(), self.gone.clear()
             self.waiting = self.flying = 0
         self.wake()
 
@@ -351,13 +352,20 @@ class Out:
     def look_for_lost(self, now):
         """Lost is what three later ones have overtaken, or a later one by a quarter of a trip. The last ones of all have nothing behind them. So when no answer
         came for two trips, the newest one goes out once more: the answer to that says what is missing. Each time it waits twice as long, since in most cases the
-        air stands still, and more packets would not help. Ref: https://www.rfc-editor.org/rfc/rfc9002 (sections 6.1 and 6.2)"""
+        air stands still, and more packets would not help. Ref: https://www.rfc-editor.org/rfc/rfc9002 (sections 6.1 and 6.2)
+        Some ways swap packets by more than that. Then what is only late is sent twice, which takes room, and time of a computer that has none. When one that was
+        taken for lost comes after all, the order says nothing any more, and each gets a little longer: SLACK, up to 40 ms, and less again after 10 s without
+        such a one. Ref: https://www.rfc-editor.org/rfc/rfc8985 (RACK, section 6.2, which does the same for TCP)"""
         trip = self.pace.trip
+        if self.slack and now - self.strayed > 10:
+            self.slack, self.strayed = self.slack - 0.004 if self.slack > 0.005 else 0.0, now
         for number, (part, when, some) in list(self.open.items()):
             if number >= self.top:
                 break
-            if number + 3 <= self.top or self.passed - when > max(0.005, trip / 4):
-                del self.open[number]
+            if not self.slack and number + 3 <= self.top or self.passed - when > max(0.005, trip / 4) + self.slack:
+                self.gone[number] = self.open.pop(number)
+                if len(self.gone) > 128:  # the answers go no further back
+                    self.gone.popitem(last=False)
                 self.flying -= some
                 self.again.append(part)
                 self.repeated += 1
@@ -399,9 +407,16 @@ class Out:
 
     def answered(self, now, top, near, further, least, held):
         size = good = 0
+        came = lambda back: not back or (near >> back - 1 & 1 if back <= 64 else further >> back - 65 & 1 if back <= 128 else 0)  # noqa: E731
+        for number in [n for n in self.gone if n <= top and came(top - n)]:  # not lost, only late
+            part, _, some = self.gone.pop(number)
+            size, good, self.bad, self.strays = size + some, good + 1, self.bad - 1, self.strays + 1
+            self.slack, self.strayed = min(0.04, self.slack + 0.004), now
+            if (known := self.left.get(part[0])) and part[1] in known[1]:
+                known[1].discard(part[1])
+                self.waiting -= some
         for number in [n for n in self.open if n <= top]:
-            back = top - number
-            if back and not (near >> back - 1 & 1 if back <= 64 else further >> back - 65 & 1 if back <= 128 else 0):
+            if not came(top - number):
                 continue
             part, when, some = self.open.pop(number)
             size, good, self.flying, self.tries = size + some, good + 1, self.flying - some, 0

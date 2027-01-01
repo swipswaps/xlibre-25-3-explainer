@@ -76,6 +76,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
   const queue = useRef([]);
   const sending = useRef(false);
   const still = useRef(stops()); // how often the picture stood still
+  const sharpened = useRef(false); // is the film made sharper here now? For the helper, which writes down how it went
   const noFilm = useRef(false); // it said that it can, and then could not
   const [copied, setCopied] = useState(null); // what was copied there last: its text, and whether it is here already
   const mine = useRef(null); // the text from here that was pasted there last
@@ -104,8 +105,8 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     const missing = () => { const now = performance.now(); stuck = Math.max(stuck, now - tick - 50); return now; };
     const beat = setInterval(() => { tick = missing(); }, 50);
     const larger = (picture, w, h) => {
-      if (picture.displayWidth >= w || sharp === null) { large = null; return null; }
-      if (picture !== made) { sharp = sharp || sharper(); made = picture; large = sharp?.(picture, w, h) || null; if (!large) sharp = null; }
+      if (picture.displayWidth >= w || sharp === null) { large = null; sharpened.current = false; return null; }
+      if (picture !== made) { sharp = sharp || sharper(); made = picture; large = sharp?.(picture, w, h) || null; if (!large) sharp = null; sharpened.current = !!large; }
       return large;
     };
     const draw = ({ n, at, still: calm, w, h, rects, done, ms, took, due }) => {
@@ -205,7 +206,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       const seen = drawn.current;
       const { came, work, waited } = pace.current;
       drawn.current = 0; pace.current = { came, work: 0, waited: false };
-      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, still: still.current.sum, whose: still.current.whose, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
+      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, still: still.current.sum, whose: still.current.whose, sharp: sharpened.current, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
     }
     sending.current = false;
   };

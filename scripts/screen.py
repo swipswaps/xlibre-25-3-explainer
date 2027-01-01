@@ -1303,7 +1303,8 @@ class Stream:
         limit = "browser" if self.eyes > 0.7 else max(held, key=held.get) if few else "way" if full else "node" if self.mean > 0.045 or self.playing and self.able < enough else ""
         flow = self.air.pace.proven if live else self.flow
         return {"how": {"film": self.playing, "kind": self.film.kind if self.playing and self.film else "", "fine": round(self.film.rate if self.playing and self.film else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(flow / 125000, 1), "limit": limit, "half": self.playing and self.is_[1], "pack": round(self.cost * 1000) if self.playing else 0, "made": made, "slow": self.slow,
-                        "packets": bool(self.air and self.air.live), "lost": round(100 * self.air.pace.lost) if self.air and self.air.live else 0, **shown}}
+                        "packets": bool(self.air and self.air.live), "lost": round(100 * self.air.pace.lost) if self.air and self.air.live else 0,
+                        "twice": round(100 * self.air.strays / max(1, self.air.sent)) if self.air and self.air.live else 0, **shown}}
 
     def rest(self, work):
         """How long to wait after WORK seconds of processor time, those of all threads together. A film is packed by several at once, so
