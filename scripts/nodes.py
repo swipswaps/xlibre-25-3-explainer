@@ -18,6 +18,7 @@
   node picture [NAME]                         how smooth its picture was the last times, and what was different on better days
   node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
   node why [NAME]                             what holds it up now: who uses the processor, the disk and the memory, and who waits
+  node film [NAME]                            can its graphics card unpack films, and if not, what is missing?
   node prove [NAME [PID ...]]                 pause these programs, or those that use most, for 4 s, and say whether the waiting stopped. Then they go on
   node wake NAME                              switch its monitor on
   node package NAME upgrade|reinstall PACKAGE its package manager does it and asks you, in this terminal
@@ -67,7 +68,7 @@ RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".
 SPEC = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,29})=(?:(?P<user>[a-z_][a-z0-9_.-]{0,31})@)?(?P<address>[A-Za-z0-9][A-Za-z0-9.-]{0,252})"
                   r"(?::(?P<port>[1-9]\d{0,4}))?(?:,via=(?P<via>[A-Za-z0-9][A-Za-z0-9-]{0,29}))?")
 AUDITS = HERE.parent / "data/audits.jsonl"
-PARTS = ("host_probe", "close_windows", "windows", "menus", "packets", "screen", "gpu_use", "network", "messages", "radios", "relay", "links", "tasks", "units", "audit", "stalls", "node_agent")
+PARTS = ("host_probe", "close_windows", "windows", "menus", "packets", "screen", "gpu_use", "network", "messages", "radios", "relay", "links", "tasks", "units", "audit", "films", "stalls", "node_agent")
 # Reads its own source from ssh, then runs it. The rest of the input stays open, so it notices when you are gone.
 PROGRAM = "import sys;_own=sys.stdin.buffer.read(int(sys.argv[1]));exec(compile(_own,'xlab-node','exec'))"
 
@@ -876,11 +877,13 @@ def answer(nodes, name, op, *rest, seconds=60):
 
 
 def held_up(nodes, name, seconds=60):
-    """What holds this node up, with names for the addresses of nodes."""
+    """What holds this node up, with names for the addresses of nodes, and what to do when its processor unpacks a film."""
+    import films
     import paths
     import stalls
     names = {a: n["name"] for n in nodes for a in [n["address"], *(w["key"].split("%")[0].split(" ")[0] for w in paths.ways(n, nodes) if w["key"] and w["hops"] == 1)]}
-    return stalls.named(json.loads(answer(nodes, name, "stalls", "why", seconds=seconds)), {**names, **{a["address"]: "this computer" for a in paths.own_addresses(time.monotonic() // 15)}})
+    found = stalls.named(json.loads(answer(nodes, name, "stalls", "why", seconds=seconds)), {**names, **{a["address"]: "this computer" for a in paths.own_addresses(time.monotonic() // 15)}})
+    return {**found, "film": films.told(found["card"], "this computer" if is_local(name, nodes) else name)} if found.get("card") else found
 
 
 def behind(nodes, found, called):
@@ -979,6 +982,15 @@ def main(args):
                 print("\n  ".join([*stalls.told(found, called), *stalls.steps(found, name)]), flush=True)
                 for line in behind(nodes, found, called):
                     print("  " + line, flush=True)
+            except (Problem, ValueError) as problem:
+                import paths
+                print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
+    elif op == "film" and len(rest) < 2:
+        import films
+        nodes = load()
+        for name in rest or ["here", *(n["name"] for n in nodes if not is_here(n))]:
+            try:
+                print("\n".join(films.told(json.loads(answer(nodes, name, "film")), "this computer" if is_local(name, nodes) else name)), flush=True)
             except (Problem, ValueError) as problem:
                 import paths
                 print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)

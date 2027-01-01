@@ -15,6 +15,7 @@ import pty
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -284,6 +285,11 @@ def history_tests(work):
     backward = messages.together([messages.from_journal(line(n, "again", _PID=str(n))) for n in (5, 4, 3)])[0]
     same("the newest first makes no difference", (backward["at"], backward["last"], backward["pid"], messages.often({"at": 0, "last": 90, "times": 10})), (1003.0, 1005.0, 5, ", about every 10 s"))
     same("long texts are asked for whole", "--all" in messages.journal(), True)
+    # A number of lines beside a date makes journalctl read the whole journal: see messages.journal. "-n all" is no number. With --reverse it begins at the newest, and all
+    # warnings of all programs are never few.
+    wrong = [f"{file.name}: {row.strip()[:80]}" for file in sorted(pathlib.Path(__file__).parent.glob("*.*")) if file.suffix in (".py", ".sh") and not file.name.startswith("test_") for row in file.read_text().splitlines()
+             if re.search(r"journal(ctl|\()", row) and re.search(r"--since|-S\b", row) and re.search(r"[\" ]-n[\", ]+\d", row.split(" | ")[0]) and "--reverse" not in row]
+    same("no number of lines beside a date", wrong, [])
     # A search in the journal waits for everybody else, and what the kernel still has in its own memory needs no disk at all.
     asked = []
 
@@ -546,6 +552,31 @@ def stall_tests(nodes, work):
     same("the name of a node, not its address", [stalls.begun(stalls.named({"found": [asked]}, names)["found"][0]["who"][0]) for names in ({"192.0.2.7": "shed"},)],
          ["journalctl [5] was started by bash, which came from shed through ssh, as: journalctl -k. 2 of it run at the same time. It has run for 14 s"])
     same("one that is not known stays without its address", stalls.named({"found": [{"who": [{"from": "192.0.2.8"}]}]}, {})["found"][0]["who"][0]["from"], "another computer")
+    # A service of the system works because others ask it. "ss" says who is connected; a name is there only for your own programs.
+    lines = ("u_str ESTAB 0 0 /run/cups/cups.sock 71 * 72\nu_str ESTAB 0 0 * 72 * 71 users:((\"python3\",pid=5,fd=3))\nu_str ESTAB 0 0 /run/cups/cups.sock 73 * 74\n"
+             "u_str ESTAB 0 0 * 75 * 76 users:((\"firefox\",pid=9,fd=8))\nu_str ESTAB 0 0 /run/dbus/x 76 * 75\n")
+    same("who asks a service", stalls.askers("cupsd", {5: {"name": "asker.py (python3)"}}, 3, 0, lambda: lines), [("a program of the system", 3), ("asker.py (python3)", 3)])
+    busy = {"what": "cpu", "share": 60, "who": [{"name": "cupsd", "pid": 7, "n": 28.0, "asked": [("a program", 9)], "about": stalls.IDLE["cupsd"]}], "hurt": []}
+    same("and what helps", [w in stalls.in_words(busy) for w in ("Connected to cupsd", "a program (9 of 12 looks)", "systemctl restart cups")], [True] * 3)
+    # What a graphics card can unpack, as the kernel of an AMD card and the driver say it, and what follows from that.
+    import films
+    said = bytearray(8 * 24)
+    for kind, wide in ((3, 4096), (4, 4096), (7, 0)):
+        struct.pack_into("=2I", said, 24 * kind, bool(wide), wide)
+    same("what the card can", films.caps(bytes(said)), {"H.264": 4096, "HEVC": 4096})
+    same("what its driver can", (films.driver("", "print('[[7, 19, 17, 99], \"Mesa\"]')"), films.driver("", "import sys; sys.exit('libva says: no')")), ((["H.264", "HEVC", "VP9"], "Mesa", ""), ([], "", "libva says: no")))
+    card = {"id": "1002:98e4", "in": "amdgpu", "chip": {"H.264": 4096, "HEVC": 4096}, "driver": [], "name": "Mesa", "why": ""}
+    for name, more, there, words, not_words in (("driver without H.264", {}, [], ["leaves out H.264 and HEVC", "rpmfusion-free-release", "mesa-va-drivers-freeworld libavcodec-freeworld", "cannot unpack AV1 and VP9", "enhanced-h264ify"], ["Card and driver are fine"]),
+                                                ("RPM Fusion is there", {}, ["rpmfusion-free-release"], ["sudo dnf install mesa-va-drivers-freeworld"], ["rpmfusion-free-release"]),
+                                                ("all is there", {"driver": ["H.264", "HEVC", "VP9", "AV1"], "chip": None, "in": "i915"}, None, ["about:support"], ["enhanced-h264ify", "sudo"])):
+        text = "\n".join(films.told({"cards": [{**card, **more}], "packages": there}, "attic"))
+        same(name, ([w for w in words if w not in text], [w for w in not_words if w in text]), ([], []))
+    same("no card", "no graphics card" in films.told({"cards": [], "packages": None}, "attic")[0], True)
+    # How long nothing changed on a screen, by the X server's own clock, although this program read of it only later.
+    desk, now = screen.Screen.__new__(screen.Screen), time.monotonic()
+    desk.armed = now - 1.0
+    same("nothing changed for 0.4 s, and it was read 0.6 s later", abs(desk.between(round((now - 0.6) * 1000) & 0xFFFFFFFF) - 400) < 60, True)
+    same("another clock: then when it was read", abs(desk.between(5) - 1000) < 100, True)
     # What a program uses the processor for, by the names of its threads. This one is called like the thread of Firefox that unpacks videos.
     stop, ids = threading.Event(), []
 

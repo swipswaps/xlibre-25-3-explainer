@@ -205,7 +205,7 @@ test('local: the control desk asks its helper, and copies commands without one',
       if (want.do === 'why') {
         const p = { name: 'kate', pid: 7, start: 70, user: 'me', mine: true, needed: false, items: ['7:70', '8:70'], unit: '', scope: '', calls: '' };
         const cpu = (asked as { do: string }[]).filter((a) => a.do === 'why').length > 1 ? 12 : 89;
-        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2, for: [['its cache of web pages (Cache2 I/O)', 1.1]], files: [['~/<b>film</b>', 0.4]], by: 'bash', as: 'journalctl -k', from: '<b>shed</b>', runs: 2, since: 14 }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
+        await answer({ ok: true, said: { took: 6, waits: { cpu, io: 0, memory: 0 }, cores: 4, screen: { standby: true }, limited: [], paused: [], film: ['attic: the graphics card can unpack <b>H.264</b>.', '  1. The driver leaves it out.'], found: cpu < 25 ? [] : [{ what: 'cpu', share: cpu, unit: '%', who: [{ ...p, n: 117.2, for: [['its cache of web pages (Cache2 I/O)', 1.1]], files: [['~/<b>film</b>', 0.4]], by: 'bash', as: 'journalctl -k', from: '<b>shed</b>', runs: 2, since: 14, does: [['unpacking video', 96]], hand: true, asked: [['<b>asker</b>', 9]], about: 'It should do nothing' }, { ...p, pid: 3, name: 'Xorg', needed: true, n: 9 }], hurt: [{ ...p, name: 'firefox', n: 40 }] }] } });
         return;
       }
       const words: Record<string, object | string> = { prove: { proven: true, text: 'Proven: <b>kate</b> is a cause' }, wake: 'is on now', package: 'It opened in a terminal', about: { exe: '/usr/bin/kate', package: 'kate', version: '1-2', old: true, libraries: ['libQt6Core.so.6'], damaged: [], unit: '' } };
@@ -524,7 +524,8 @@ test('local: the control desk asks its helper, and copies commands without one',
   await expect(stalls.getByTestId('stall').first()).toContainText('Programs waited for a processor in 89 % of 6 s');
   await expect(stalls.getByTestId('stall-who')).toHaveCount(2);
   await expect(stalls.getByTestId('stall-who').nth(1).getByRole('button')).toHaveCount(0);
-  await expect(stalls.getByTestId('stall-who').first()).toContainText('It used the disk for its cache of web pages (Cache2 I/O) 1.1 MB/s.It was started by bash, which came from <b>shed</b> through ssh, as journalctl -k. 2 of it run at the same time. So the cure is on <b>shed</b>.It went through ~/<b>film</b> 0.4 MB/s.');
+  await expect(stalls.getByTestId('stall-who').first()).toContainText('It used the disk for its cache of web pages (Cache2 I/O) 1.1 MB/s.It was started by bash, which came from <b>shed</b> through ssh, as journalctl -k. 2 of it run at the same time. So the cure is on <b>shed</b>.Connected to it meanwhile, so perhaps it works for them: <b>asker</b> (9 of 12 looks).It should do nothing.It went through ~/<b>film</b> 0.4 MB/s.');
+  await expect(stalls.getByTestId('stall').first()).toContainText('attic: the graphics card can unpack <b>H.264</b>.1. The driver leaves it out.');
   await stalls.getByRole('button', { name: 'Prove it' }).click();
   await expect(stalls.getByTestId('stall-proof')).toHaveText('✔ Proven: <b>kate</b> is a cause.');
   await stalls.getByLabel('Limit kate').selectOption('limit50');

@@ -268,7 +268,8 @@ def card_of(mac, root="/sys/class/net"):
 
 
 def journal():
-    return run(*messages.gently("journalctl", "--since", "-1h", "--no-pager", "-o", "short-unix", "-n", "3000", "-t", "kernel", "-t", "NetworkManager", "-t", "wpa_supplicant"), seconds=15)[1]
+    said = run(*messages.gently("journalctl", "--since", "-1h", "--no-pager", "-o", "short-unix", "-t", "kernel", "-t", "NetworkManager", "-t", "wpa_supplicant"), seconds=15)[1]
+    return "\n".join(said.splitlines()[-3000:])  # why not -n: messages.journal
 
 
 def events(cards, text, now):

@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 
+import films
 import messages
 import tasks
 
@@ -204,6 +205,26 @@ def origin(one, rows):
     asked = re.search(r"(?:^|\0)SSH_CONNECTION=([^\s\0]+) ", text(f"/proc/{one['pid']}/environ", 1 << 17))
     return {"from": asked[1] if asked else "", "runs": sum(r["command"] == one["command"] != rows.get(r["parent"], {}).get("command") and r["mine"] for r in rows.values()),
             "since": round(max(0.0, float((text("/proc/uptime") or "0").split()[0]) - one["start"] / os.sysconf("SC_CLK_TCK")))}
+
+
+# Services of the system that should have nothing to do most of the time, and what helps when they do.
+# Ref: https://bugzilla.redhat.com/show_bug.cgi?id=1648697 (cups-browsed adds a printer again and again, and cupsd is busy with that)
+IDLE = {"cupsd": "It is there for printers and should do nothing while nothing is printed. To begin again, typed there: sudo systemctl restart cups. If it comes back: cups-browsed, which looks for printers in the network, is known to "
+                 "keep it busy, and without such printers you can do without it: sudo systemctl disable --now cups-browsed"}
+
+
+def askers(name, rows, looks=12, apart=0.1, ask=None):
+    """A service works because somebody asks it. Who is connected to it? [(program, in how many of the looks)]. Only an administrator sees the names of
+    programs of the system, so those come without a name. Ref: https://man7.org/linux/man-pages/man8/ss.8.html"""
+    stem, seen = name.removesuffix("d"), {}
+    for _ in range(looks):
+        said = (ask or (lambda: run("ss", "-xpH", seconds=5)[1]))()
+        ends = [m.groups() for m in re.finditer(r"ESTAB\s+\d+\s+\d+\s+(\S+)\s+(\d+)\s+\S+\s+(\d+)[^\S\n]*(?:users:\(\(\"([^\"]+)\",pid=(\d+))?", said)]
+        whose = {mine: rows.get(int(pid or 0), {}).get("name") or who for _, mine, _, who, pid in ends}
+        for who in {whose.get(other) or "" for path, _, other, *_ in ends if f"/{stem}" in path}:
+            seen[who] = seen.get(who, 0) + 1
+        time.sleep(apart)
+    return sorted(((who or "a program of the system", n) for who, n in seen.items()), key=lambda s: -s[1])[:4]
 
 
 def calls(what, seconds=40):
@@ -406,12 +427,15 @@ def why(seconds=6):
         p["as"] = one["command"][:200] if one.get("comm") in TELLS else ""
         p["by"] = rows.get(one.get("parent"), {}).get("name", "")
         p.update(origin(one, rows) if one else {})
-    for p in next((f["who"] for f in found if f["what"] == "cpu"), [])[:3]:
+    for p in next((f["who"] for f in found if f["what"] == "cpu"), []):
         pids = {int(i.split(":")[0]) for i in p["items"]}
         if p["n"] >= 15 and p["mine"] and (does := works(pids, first.rows, second.rows, took)) and does[0][0] != "other things":
             p["does"], p["card"] = does, engines(pids)
             p["hand"] = by_hand(p)
-    return {"took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": found, "screen": screen,
+        if p["n"] >= 10 and not p["mine"] and not p["needed"]:
+            p["asked"], p["about"] = askers(p["name"], rows), IDLE.get(p["name"], "")
+    card = {"card": films.look()} if any(p.get("hand") for f in found for p in f["who"]) else {}  # what would it take to have the graphics card do that?
+    return {**card, "took": round(took, 1), "waits": waits, "cores": os.cpu_count(), "found": found, "screen": screen,
             "limited": [{"name": name, **now} for name, now in groups.items() if now["most"]], "paused": paused(rows) + [holding(rows, now) for now in groups.values() if now["held"]]}
 
 
@@ -469,6 +493,8 @@ def in_words(row):
     if row["what"] == "cpu":
         said += [f"Used most, in % of one processor: {many(row['who'], '')}"] if row["who"] else ["No single program used much"]
         said += [spent(r) for r in row["who"] if r.get("does")]
+        said += [f"Connected to {r['name']} meanwhile, so perhaps it works for them: " + ", ".join(f"{who} ({n} of 12 looks)" for who, n in r["asked"]) for r in row["who"] if r.get("asked")]
+        said += [f"{r['name']}: {r['about']}" for r in row["who"] if r.get("about")]
         said += [f"Ready to go on, but not their turn, all their threads together: {many(row['hurt'], ' %')}"] if row["hurt"] else []
     elif row["what"] == "io":
         said += [f"Read and written, in MB/s: {many(row['who'], '')}"] if row["who"] else []
@@ -529,9 +555,7 @@ def suspects(found, most=2):
 def steps(found, node):
     """What can be typed next, ready to be copied."""
     out = [f"To have that proven ({' and '.join(p['name'] for p in who)}: 4 s paused, then on as before): scripts/xlab.sh node prove {node}"] if (who := suspects(found)) else []
-    if any(p.get("hand") for f in found["found"] for p in f["who"]):
-        out.append("To have the graphics card there unpack films, or to have films that need less: README, “A film makes a node slow”")
-    return out + ([f"To switch its monitor on: scripts/xlab.sh node wake {node}"] if found["screen"].get("standby") else [])
+    return [line.strip() for line in found.get("film", [])] + out + ([f"To switch its monitor on: scripts/xlab.sh node wake {node}"] if found["screen"].get("standby") else [])
 
 
 def pairs_of(targets):

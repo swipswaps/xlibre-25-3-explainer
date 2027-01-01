@@ -144,6 +144,11 @@ test('pictures are shown as evenly as they were made', () => {
   for (const [now, moves] of [[1000, true], [1030, true], [1400, true], [2400, false], [2430, true]]) still.shown(now, moves);
   assert.deepEqual(still.sum, [1, 370]);
   assert.match(still.inWords(), /stood still once, for 370 ms at most/);
+  // Why it stood still: when each picture was made there, and for how long nothing had changed on that screen before.
+  const why = stops();
+  for (const [now, at, calm] of [[1000, 0], [1500, 500, 480], [2000, 1000], [2500, 1030], [2530, 1060], [3000, 1530, 120]]) why.shown(now, true, at, calm);
+  assert.deepEqual(why.whose, [1, 2, 1]);
+  assert.match(why.inWords(), /4 times, for 500 ms at most: once nothing changed on the screen there either, 2 times that computer made no picture, once the pictures came late\.$/);
 });
 
 test('sound has no holes when the pictures begin to wait, and only real ones are counted', () => {

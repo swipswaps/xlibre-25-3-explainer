@@ -442,7 +442,7 @@ ask_service() { # program: 0 if its service answers. Otherwise WHY gets the reas
   fi
   WHY="${WHY% }. Asked directly, its service $unit says: $said"
   if command -v journalctl >/dev/null; then
-    wrote="$(journalctl -q --no-pager -o cat -u "$unit" --since "-5min" -n 12 2>&1)"
+    wrote="$(journalctl -q --no-pager -o cat -u "$unit" --since "-5min" 2>&1 | tail -n 12)"
     say "The journal of $unit, last 5 minutes: ${wrote:-nothing that your login may read}"
   fi
   return 1

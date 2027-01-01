@@ -433,6 +433,7 @@ class Screen:
             self.t = None  # looking still works
         self.held, self.pressed, self.tables, self.spare, self.size = {}, set(), {}, 0, (0, 0)
         self.power, self.changes, self.armed, self.waiting = Power(x, self.d), 0, 0.0, False
+        self.quiet, self.notice = 0, -1  # for how many ms nothing changed since the last picture was made, and the number of the X server's notices
         self.x.XPending.argtypes, self.x.XNextEvent.argtypes, self.clip = [ptr], [ptr, ptr], None
 
     def watch(self):
@@ -455,6 +456,7 @@ class Screen:
         self.region, self.fresh = (self.fx.XFixesCreateRegion(self.d, None, 0) for _ in range(2))
         self.damage = self.dm.XDamageCreate(self.d, self.root, 3)  # one message when something changed, until it is fetched
         self.x.XSync(self.d, 0)
+        self.notice = first.value
         return bool(self.damage)
 
     def told(self):
@@ -462,9 +464,19 @@ class Screen:
         event, some = (ctypes.c_long * 24)(), False
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, event)
+            if event[0] & 0x7F == self.notice and self.armed:
+                self.quiet = max(self.quiet, self.between(event[7]))
             some = some or not (self.clip and self.clip.take(event))
         self.waiting = self.waiting or some
         return some
+
+    def between(self, at):
+        """How many ms lay between arm() and a change AT this time. The time is the X server's own, so it is right even if this program had to wait for its turn
+        before it could read the notice. Both use the same clock, of which the X server gives the last 32 bits; if not, the time of reading counts.
+        Ref: https://www.x.org/releases/X11R7.7/doc/damageproto/damageproto.txt (DamageNotify, timestamp)"""
+        now = round(time.monotonic() * 1000)
+        ago = now - at & 0xFFFFFFFF
+        return max(0, now - (ago if ago < 10000 else 0) - round(self.armed * 1000))
 
     def arm(self):
         """The next notice comes only after this one was taken. Do that also while nothing may be sent: so each change is counted, and
@@ -865,6 +877,7 @@ class Stream:
         self.slow, self.half_only, self.cheap = False, 0.0, 0.0  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
         self.able = 3000.0  # kbit/s that this computer packs in time: more bits need more of the processor
         self.counted = 0  # changes of the screen when the page was told last
+        self.quiet = {}  # when a picture was made: for how many ms nothing had changed on the screen before it
         self.fine, self.enough = 3.0, 0.0  # bytes for each dot of an exact picture; since when single pictures would do again
         self.rough = {}  # parts that were sent as JPEG: (row, column) of 64 dots: when
         # While the film has half the width and height, only that much is read and compared: SMALL is the desktop so. STALE: squares of NOW from before that.
@@ -1301,7 +1314,8 @@ class Stream:
         self.sent, self.made = self.sent + 1, self.made + bool(rows)
         self.mean = self.mean * 0.9 + self.took * 0.1 if rows else self.mean
         self.times[self.sent] = time.monotonic(), sum(len(r[1]) for r in rows)
-        return {"n": self.sent, "at": round((self.at - self.begun) * 1000), "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows], **self.how()}
+        still = self.quiet.pop(self.at, 0)
+        return {"n": self.sent, "at": round((self.at - self.begun) * 1000), **({"still": still} if still >= 100 and rows else {}), "w": self.size[0], "h": self.size[1], "ms": round(self.took * 1000), "rects": [[*part, len(data), kind] for part, data, kind in rows], **self.how()}
 
 
 def small_text(path):
@@ -1382,6 +1396,7 @@ class Trial:
         self.x = types.SimpleNamespace(XConnectionNumber=lambda _: read, XPending=nothing, XSync=nothing, XResetScreenSaver=nothing)
         self.clip = types.SimpleNamespace(on=False)
         self.watch = self.told = self.arm = self.end = nothing
+        self.quiet = 0
         self.power, self.rate = types.SimpleNamespace(wake=nothing, state=lambda: ""), 30
         some = random.Random(4)
         # Soft hills and valleys of colour, 90 squares high and scrolled by some rows with each picture.
@@ -1416,6 +1431,7 @@ def serve(films=(), screen=None):
     ears = [0, screen.x.XConnectionNumber(ctypes.c_void_p(screen.d))]
     used = time.process_time()
     dirty, due, full, pause, spoke, awake = True, 0.0, 0.0, 0.05, time.monotonic(), 0.0
+    new = same = time.monotonic()  # when something new was seen last, and when a look found nothing new
     bell = os.pipe()
     os.set_blocking(bell[1], False)
 
@@ -1524,10 +1540,15 @@ def serve(films=(), screen=None):
             if not parts and stream.rough and not hand.at:
                 parts, exact = stream.renew(stream.still()), True
             if parts:
+                # For how long did nothing change there before this one? The page needs that to say whose fault a stop is. A picture that only repeats a part in full
+                # quality comes because nothing has changed since the last one.
+                stream.quiet[now] = max(screen.quiet, round(1000 * ((now if exact else same) - new)))
+                screen.quiet, new = 0, now
                 hand.give(parts, exact, small, now, time.monotonic() - now)
                 pause = 1 / 60
-            elif not stream.damage:
-                pause = min(0.4, pause * 1.2)
+            else:
+                same = now
+                pause = pause if stream.damage else min(0.4, pause * 1.2)
             # At most 60 for each second. Time in which others work does not count.
             work, used = time.process_time() - used, time.process_time()
             due = now + max(pause if parts or not stream.damage else 1 / 60, stream.rest(work))

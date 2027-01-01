@@ -64,6 +64,8 @@ export default function Stalls({ link, ask, node, called, waits, stall, sudden }
       {seen && <p className={seen.proven ? 'ok' : 'warn'} data-testid="stall-proof">{seen.proven ? '✔' : '·'} {seen.text}.</p>}
       {p.for?.length > 0 && <p className="dim" data-testid="stall-for">It used the disk for {p.for.map(([what, n]) => `${what} ${n} MB/s`).join(', ')}.</p>}
       {p.by && <p className="dim" data-testid="stall-by">It was started by {p.by}{p.from && `, which came from ${p.from} through ssh`}{p.as && <>, as <code>{p.as}</code></>}.{p.runs > 1 && ` ${p.runs} of it run at the same time.`}{p.from && p.from !== 'another computer' && ` So the cure is on ${p.from}.`}</p>}
+      {p.asked?.length > 0 && <p className="dim" data-testid="stall-asked">Connected to it meanwhile, so perhaps it works for them: {p.asked.map(([who, n]) => `${who} (${n} of 12 looks)`).join(', ')}.</p>}
+      {p.about && <p>{p.about}.</p>}
       {p.files?.length > 0 && <p className="dim">It went through {p.files.map(([file, n], i) => <React.Fragment key={file}>{i > 0 && ', '}<code>{file}</code> {n} MB/s</React.Fragment>)}.</p>}</li>;
   };
 
@@ -81,7 +83,7 @@ export default function Stalls({ link, ask, node, called, waits, stall, sudden }
         {f.who.length > 0 && <><p className="dim">{{ cpu: `Who used it most (100 % is one of ${got.cores} processors)`, io: 'Who read and wrote most', memory: 'Who holds most' }[f.what]}. That makes a suspect, not a proof.</p>
           <ul className="said-list">{f.who.map((p) => row(p, f.what === 'cpu' ? '%' : f.unit))}</ul></>}
         {f.services?.length > 0 && <p>By service: {f.services.map((s) => `${s.name} ${s.read} MB/s read, ${s.wrote} MB/s written`).join('; ')}.</p>}
-        {f.who.filter((p) => p.does).map((p) => <p key={p.pid}>{p.name} used it for: {p.does.map(([what, n]) => `${what} ${n} %`).join(', ')}.{p.hand && <> <span className="warn">It unpacks the film with the processor, and the graphics card there does not help.</span> What to do is in the README: “A film makes a node slow”.</>}</p>)}
+        {f.who.filter((p) => p.does).map((p) => <p key={p.pid}>{p.name} used it for: {p.does.map(([what, n]) => `${what} ${n} %`).join(', ')}.{p.hand && <> <span className="warn">It unpacks the film with the processor, and the graphics card there does not help.</span> {got.film ? got.film.map((line) => <React.Fragment key={line}><br />{line.trim()}</React.Fragment>) : 'What to do is in the README: “A film makes a node slow”.'}</>}</p>)}
         {f.words?.map((line) => <p key={line} className={/long:|failed/.test(line) ? 'warn' : ''}>{line}.</p>)}
         {f.what === 'io' && !f.who.length && !f.services?.length && <p>No program of yours read or wrote much. What others do is hidden from you; as an administrator, <code>sudo iotop -oPa</code> shows it.</p>}
         {f.kernel?.length > 0 && <p>Parts of the kernel that stood still for it: {f.kernel.map((k) => `${k.name} ${k.n} % of the time`).join(', ')}.</p>}

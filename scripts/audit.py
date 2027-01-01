@@ -292,11 +292,11 @@ def flood(seconds):
 
 def talkers(seconds):
     """Who fills the journal: every line is written to the disk. Only names and numbers, never what was said."""
-    said = run(*messages.gently("journalctl", "-q", "--no-pager", "-n", "4000", "--since", f"-{seconds}s", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,_COMM"), seconds=8)
+    said = run(*messages.gently("journalctl", "-q", "--no-pager", "--since", f"-{seconds}s", "-o", "json", "--output-fields=SYSLOG_IDENTIFIER,_COMM"), seconds=8)
     if not said:
         return None  # not allowed, too slow, or really nothing: that is not the same as a quiet journal
     count = {}
-    for line in said.splitlines():
+    for line in said.splitlines()[-4000:]:
         try:
             row = json.loads(line)
         except ValueError:

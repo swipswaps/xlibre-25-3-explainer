@@ -101,6 +101,9 @@ def kernel(run, pattern):
     return "\n".join(line for line in said.splitlines() if re.search(pattern, line))
 
 
+# Never "-n N --since DATE": journalctl then goes back until it has N lines, however old they are, and only after that leaves out those from before the date. With
+# few that match, it reads the whole journal. On 31 Dec 2026 that kept the disk of Darkhouse busy. Measured with systemd 258 and 600000 lines of which none
+# matched: 240373 looks into the journal, and 776 with the date alone. So give only the date, and cut here.
 def journal(*more):
     # Without --all a text over 4096 bytes comes as null, and that is every report of a crash.
     return ["journalctl", "-o", "json", "--all", "--no-pager", "--output-fields=" + FIELDS, *more]
@@ -306,8 +309,8 @@ def show(count=6, patience=20):
         tell(r)
     if said.there:
         try:
-            done = subprocess.run(journal("--since", "-5min", "-n", "3000", "-p", "info"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=patience / 2, check=False)
-            loud = sorted(grouped(together(said.read(done.stdout.splitlines()))), key=lambda r: -r["times"])[:3]
+            done = subprocess.run(gently(*journal("--since", "-5min", "-p", "info")), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=patience / 2, check=False)
+            loud = sorted(grouped(together(said.read(done.stdout.splitlines()[-3000:]))), key=lambda r: -r["times"])[:3]
             print("-- who speaks most, all levels, last 5 minutes")
             for r in loud:
                 tell(r, 2)

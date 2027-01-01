@@ -95,7 +95,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     setOpened(''); setAsleep(false);
     setReady(false);
     const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
-    const draw = ({ n, w, h, rects, done, ms, took }) => {
+    const draw = ({ n, at, still: calm, w, h, rects, done, ms, took }) => {
       const to = canvas.current;
       if (to) {
         if (to.width !== w || to.height !== h) { to.width = w; to.height = h; }
@@ -104,7 +104,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       }
       new Set(done).forEach((picture) => picture.close());
       if (n === 1) { setState(''); setReady(true); }
-      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 8); count += 1; there += ms || 0; here += took; }
+      if (rects.length) { still.current.shown(performance.now(), how?.changes >= 8, at, calm); count += 1; there += ms || 0; here += took; }
     };
     const drawDue = () => {
       frameAsked = 0;
@@ -123,7 +123,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       if (films) ask(link, '/do', { do: 'input', by: by.current, film: can, events: [] }).catch(() => {});
       for (;;) {
         const free = performance.now();
-        const { n, at, w, h, rects, end, ms, clip, why: not, how: said, opened: steps } = await stream.line();
+        const { n, at, still: calm, w, h, rects, end, ms, clip, why: not, how: said, opened: steps } = await stream.line();
         if (end) throw new Error(end);
         if (clip !== undefined) { arrived(clip, not); continue; }
         if (steps) setOpened(seconds(steps));
@@ -144,7 +144,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
         if (one.aborted) { new Set(done).forEach((picture) => picture.close()); return; }
         const now = performance.now();
         const due = rects.length && at !== undefined ? even.plan(at, now, live.current) : now;
-        ready.push({ n, w, h, rects, done, ms, due, took: now - (since ?? now) });
+        ready.push({ n, at, still: calm, w, h, rects, done, ms, due, took: now - (since ?? now) });
         if (!frameAsked) drawDue();
         pace.current = { came: all, work: pace.current.work + performance.now() - all, waited: pace.current.waited || all - free > 2 };
         drawn.current = n;
@@ -192,7 +192,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
       const seen = drawn.current;
       const { came, work, waited } = pace.current;
       drawn.current = 0; pace.current = { came, work: 0, waited: false };
-      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, still: still.current.sum, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
+      try { await ask(link, '/do', { do: 'input', by: by.current, seen, ms: Math.round(performance.now() - came), work: Math.round(work), waited, still: still.current.sum, whose: still.current.whose, events: queue.current.splice(0, 100) }); } catch (e) { queue.current = []; if (!seen) { setUsing(false); setState(e.message); } }
     }
     sending.current = false;
   };

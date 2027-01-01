@@ -70,19 +70,30 @@ export function inTime() {
   };
 }
 
-// Counts how often the picture stood still although the screen there went on changing.
+// Counts how often the picture stood still while something moved there, and why. A picture says when it was made (AT, the clock there), and for how many ms
+// nothing had changed on that screen before (STILL). Then nobody could have shown more: a film that has no time to be unpacked stands still there as well.
+// Else that computer made no picture for so long, or the picture was made in time and came late.
+const WHY = ['nothing changed on the screen there either', 'that computer made no picture', 'the pictures came late'];
+export const because = (whose) => { const some = WHY.map((words, i) => [whose[i], words]).filter(([n]) => n); return some.length === 1 ? `, because ${some[0][1]}` : some.length ? `: ${some.map(([n, words]) => `${n === 1 ? 'once' : `${n} times`} ${words}`).join(', ')}` : ''; };
 export function stops(limit = 200) {
   let before = 0;
+  let made = 0;
   let all = [];
   const sum = [0, 0]; // since the view was opened: how often, and the longest
+  const whose = [0, 0, 0]; // how often for each reason
   return {
     sum,
-    shown(now, moves) {
+    whose,
+    shown(now, moves, at, still = 0) {
       const ms = Math.round(now - before);
-      if (before && moves && ms > limit) { all.push([now, ms]); sum[0] += 1; sum[1] = Math.max(sum[1], ms); }
+      if (before && moves && ms > limit) {
+        const why = still > ms * 0.6 ? 0 : at - made > ms * 0.6 ? 1 : 2;
+        all.push([now, ms, why]); sum[0] += 1; sum[1] = Math.max(sum[1], ms); whose[why] += 1;
+      }
       before = now;
+      made = at;
       all = all.filter(([when]) => now - when < 60000);
     },
-    inWords: () => (all.length ? ` In the last minute it stood still ${all.length === 1 ? 'once' : `${all.length} times`}, for ${Math.max(...all.map(([, ms]) => ms))} ms at most.` : ''),
+    inWords: () => (all.length ? ` In the last minute it stood still ${all.length === 1 ? 'once' : `${all.length} times`}, for ${Math.max(...all.map(([, ms]) => ms))} ms at most${because([0, 1, 2].map((n) => all.filter(([, , why]) => why === n).length))}.` : ''),
   };
 }
