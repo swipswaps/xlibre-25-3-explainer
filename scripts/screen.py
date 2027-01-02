@@ -262,12 +262,18 @@ class Film:
     def make(self, data, wide, parts, shrink=None, small=False):
         """DATA: the desktop, WIDE dots in a row, of which PARTS are new. SMALL: it has half the width and height already, as the film has."""
         half = small or self.size[0] * 2 == wide
-        places = [[v // 2 for v in p] for p in parts] if half else parts
+        places = [[v // 2 for v in p] for p in parts] if half else [[v * self.size[0] // wide for v in p] for p in parts]
         before = self.glance(places) if self.last >= 0 else b""
         if small:
             parts = places
             for part in parts:
                 self.take(data, wide, part)
+        elif self.size[0] * 4 == wide * 3:  # three quarters, only with libyuv: filmed() sees to that
+            for part, (x, y, w, h) in zip(parts, places):
+                small = bytearray(w * h * 4)
+                shrink(ctypes.addressof(ctypes.c_char.from_buffer(data)) + (part[1] * wide + part[0]) * 4, wide * 4, part[2], part[3], ctypes.addressof(ctypes.c_char.from_buffer(small)), w * 4, w, h, 2)
+                self.take(small, w, [0, 0, w, h], (x, y))
+            parts = places
         elif half:
             for n, part in enumerate(parts):
                 small, w, h = smaller(data, wide, part, shrink)
@@ -875,6 +881,7 @@ class Stream:
         self.eyes, self.work, self.came = 0.0, 0.0, 0.0  # how much of its time the browser works on the pictures, 0 to 1
         self.shrink, self.is_, self.turned = shrinker(), ("", False), 0.0  # kind of the film, and whether it has a quarter of the dots; since when
         self.slow, self.half_only, self.cheap, self.wary = False, 0.0, 0.0, 60  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
+        self.mid, self.mid_off = False, 0.0  # has it three quarters of the width and height; until when that takes too long as well
         self.able = 3000.0  # kbit/s that this computer packs in time: more bits need more of the processor
         self.counted = 0  # changes of the screen when the page was told last
         self.quiet = {}  # when a picture was made: for how many ms nothing had changed on the screen before it
@@ -1032,15 +1039,23 @@ class Stream:
             new, border = ("vp9", "vp8"), 1100
         else:
             new, border = ("vp9", "vp9"), 380
-        less = rate < border * (1.25 if half else 0.8 if self.is_[0] == new[1] and self.turned else 1) or now < self.half_only
+        # Where only the processor is too slow for the whole size, three quarters of it: 0.56 of the dots, and small letters can still be read. With half the size they
+        # cannot, and on Darkhouse that was so for most of the time. The way is no reason for that: with few bits, fewer dots look better.
+        less, crowded = rate < border * (1.25 if half else 0.8 if self.is_[0] == new[1] and self.turned else 1), now < self.half_only
+        mid = crowded and not less and now >= self.mid_off and "vp8" in self.kinds and bool(self.shrink) and not self.size[0] % 8 and not self.size[1] % 8
+        less = less or crowded and not mid
         new = "vp8" if less and now < self.cheap else new[not less], less and not self.size[0] % 4 and not self.size[1] % 4
-        if new != self.is_ or not self.turned:
-            self.is_, self.turned, self.cost, self.pieces = new, now, 0.0, 0
+        if new != self.is_ or mid != self.mid or not self.turned:
+            self.mid, self.is_, self.turned, self.cost, self.pieces = mid, new, now, 0.0, 0
+        elif mid:
+            if self.pieces > 30 and self.cost > 0.034:  # VP9 with half the size, which is next, takes hardly less where this takes 25 ms
+                self.mid_off = self.half_only
         elif self.pieces > 30 and self.cost > 0.026 and not less:
             # Even that takes too long here. 30 pictures/s leave 33 ms for each, and reading and sending need their part of that. Until 1 Jan 2027 the limit was 36 ms.
             # So ws24 and Darkhouse stayed at 29 to 34 ms and 19 pictures/s, and with half the size ws24 made 22 to 25 in the same minutes. Each new try costs
             # pictures, so the next one comes later each time.
             self.half_only, self.wary = now + self.wary, min(960, self.wary * 2)
+            self.mid_off = 0.0
         return self.is_
 
     def doubt(self):
@@ -1205,19 +1220,19 @@ class Stream:
         if large and self.better() or small:
             try:
                 kind, half = self.form(self.size[0] * self.size[1]) if large else self.is_
-                size = tuple(v // 2 for v in self.size) if half else self.size
+                size = tuple(v // 2 for v in self.size) if half else tuple(v * 3 // 4 for v in self.size) if self.mid else self.size
                 if (half or not small) and (not self.film or self.film.size != size or self.film.kind != kind):
                     self.film = self.filmed(size, kind)
                 # With half the size, more than this cannot be seen: 2.5 instead of 1.2 Mbit/s came 0.6 dB nearer, and took a third more of the processor.
-                self.film.aim(min(self.rate, self.most(), self.able, 0.0016 * self.size[0] * self.size[1] if self.film.size[0] < self.size[0] else 9999) * self.ease())
+                self.film.aim(min(self.rate, self.most(), self.able, (0.0028 if self.mid and not half else 0.0016) * self.size[0] * self.size[1] if self.film.size[0] < self.size[0] else 9999) * self.ease())
                 since = time.monotonic()
-                piece = self.film.make(small or self.now, self.size[0] // (2 if small else 1), moving, self.shrink if half else None, bool(small))
+                piece = self.film.make(small or self.now, self.size[0] // (2 if small else 1), moving, self.shrink if half or self.mid else None, bool(small))
                 if not piece:
                     raise OSError("no piece came")
                 self.pieces += 1
                 self.cost = self.cost * 0.9 + (time.monotonic() - since) * 0.1 if self.cost else time.monotonic() - since
                 if self.pieces % 10 == 9:
-                    self.able = max(1000, min(self.able, self.film.rate) * 0.85) if self.cost > 0.028 else min(8000, self.able * 1.05) if self.cost < 0.022 else self.able
+                    self.able = max(1000, min(self.able, self.film.rate) * 0.85) if self.cost > (0.034 if self.mid else 0.028) else min(8000, self.able * 1.05) if self.cost < (0.028 if self.mid else 0.022) else self.able
                 rows = [(part, b"" if n else piece, self.film.kind) for n, part in enumerate(moving)]
                 parts = [p for p in parts if p not in moving]
                 for part in moving:
@@ -1302,7 +1317,7 @@ class Stream:
         full = self.late() > 0.1 or self.flow and (aim < min(enough, self.able) if self.playing else self.quality < 65) and (not live or now - self.air.pace.when < 15)
         limit = "browser" if self.eyes > 0.7 else max(held, key=held.get) if few else "way" if full else "node" if self.mean > 0.045 or self.playing and self.able < enough else ""
         flow = self.air.pace.proven if live else self.flow
-        return {"how": {"film": self.playing, "kind": self.film.kind if self.playing and self.film else "", "fine": round(self.film.rate if self.playing and self.film else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(flow / 125000, 1), "limit": limit, "half": self.playing and self.is_[1], "pack": round(self.cost * 1000) if self.playing else 0, "made": made, "slow": self.slow,
+        return {"how": {"film": self.playing, "kind": self.film.kind if self.playing and self.film else "", "fine": round(self.film.rate if self.playing and self.film else self.quality), "way": round(self.best * 1000), "now": round(self.delay * 1000), "flow": round(flow / 125000, 1), "limit": limit, "half": self.playing and self.is_[1], "mid": bool(self.playing and self.mid), "pack": round(self.cost * 1000) if self.playing else 0, "made": made, "slow": self.slow,
                         "packets": bool(self.air and self.air.live), "lost": round(100 * self.air.pace.lost) if self.air and self.air.live else 0,
                         "twice": round(100 * self.air.strays / max(1, self.air.sent)) if self.air and self.air.live else 0, **shown}}
 

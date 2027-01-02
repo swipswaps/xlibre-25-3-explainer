@@ -1,4 +1,4 @@
-// A film with half the width and height, drawn with the whole ones. The simplest way to do that, which a canvas takes, shows the average of the nearest dots,
+// A film with half or three quarters of the width and height, drawn with the whole ones. The simplest way to do that, which a canvas takes, shows the average of the nearest dots,
 // and that is fuzzy. This takes 16 dots for each one: a cubic filter that gives back a part of the contrast that the smaller size has lost. No dot
 // becomes much brighter or darker than those around it, or every edge would get a bright seam.
 // Measured with photographs in motion, 1280x720, sent with half the size as VP8 and 800 to 2500 kbit/s: 0.8 to 1.4 dB nearer to the original than with the

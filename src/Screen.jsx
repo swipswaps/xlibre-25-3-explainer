@@ -55,7 +55,7 @@ function copyOld(text) {
 // What the node says once in a second about its picture, in words.
 const SHORT = { cpu: 'a processor', io: 'the disk', memory: 'memory' };
 const LIMIT = { way: 'the way there', node: 'that computer', browser: 'this browser' };
-export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half ? `, half the size, since a whole one needs more ${how.limit === 'node' ? 'work' : 'of the way'}` : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.packets ? ` ${how.lost || 'Less than 1'} of 100 packets get lost and are sent again.` : how.packets === false && how.film ? ' Single packets do not come through, so all goes through ssh, and each lost one holds up the rest.' : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second${how.changes >= 8 && how.made < how.changes ? `, and ${how.made} pictures are made of that` : ''}.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
+export const inWords = (how, node) => (how ? ` ${how.film ? `Film${how.kind ? ` (${how.kind.toUpperCase()})` : ''} with ${(how.fine / 1000).toFixed(1)} Mbit/s${how.half || how.mid ? `, ${how.mid ? 'three quarters of' : 'half'} the size, since a whole one needs more ${how.limit === 'node' ? 'work' : 'of the way'}` : ''}` : `Single pictures, quality ${how.fine} of 80`}.${how.flow ? ` The way to ${node} takes about ${how.flow} Mbit/s and ${how.way} ms${how.now > how.way + 100 ? `, but pictures wait ${how.now - how.way} ms more` : ''}.` : ''}${how.packets ? ` ${how.lost || 'Less than 1'} of 100 packets get lost and are sent again.` : how.packets === false && how.film ? ' Single packets do not come through, so all goes through ssh, and each lost one holds up the rest.' : ''}${how.changes === undefined ? '' : ` The screen there changes ${how.changes} times a second${how.changes >= 8 && how.made < how.changes ? `, and ${how.made} pictures are made of that` : ''}.`} Held back by: ${LIMIT[how.limit] || 'nothing'}.${Object.keys(SHORT).filter((k) => how[k] >= 20).map((k) => ` Programs there wait for ${SHORT[k]} in ${how[k]} % of the time.`).join('')}` : '');
 const seconds = (steps) => `Opened in ${Object.values(steps).reduce((a, b) => a + b, 0).toFixed(1)} s: ${Object.entries(steps).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', ')}.`;
 
 export default function Screen({ link, node, ask, onClose, heard, onHear, why, onWhy }) {
@@ -97,10 +97,10 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     setState(`Connecting to ${node}…`);
     setOpened(''); setAsleep(false);
     setReady(false);
-    // A film with half the size, as sharp as it can be: sharp.js. Each picture of it is made large once, however many parts of it are new.
+    // A film with half or three quarters of the size, as sharp as it can be: sharp.js. Each picture of it is made large once, however many parts of it are new.
     let [sharp, made, large] = [undefined, null, null];
     const costs = worth();
-    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms${large ? '. The film comes with half the size and is made sharper here' : ''}` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
+    const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms${large ? '. The film is made sharper here' : ''}` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
     // A clock that should tick every 50 ms. What is missing is time in which this page could do nothing, whatever had arrived.
     let tick = performance.now();
     let stuck = 0;

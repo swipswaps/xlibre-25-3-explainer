@@ -620,7 +620,9 @@ class Look:
         part = collections.Counter(h["limit"] for h in how)
         flow, way = sorted(h["flow"] for h in how)[len(how) // 2], sorted(h["way"] for h in how)[len(how) // 2]
         film = [h for h in how if h.get("film")]
-        kinds = "" if not film else f". A film in {100 * len(film) // len(how)} % of the time" + "".join(f", {word} in {100 * n // len(how)} %" for word, n in (("as VP8", sum(h.get("kind") == "vp8" for h in film)), ("with half the size", sum(bool(h.get("half")) for h in film))) if n)
+        kinds = "" if not film else f". A film in {100 * len(film) // len(how)} % of the time" + "".join(f", {word} in {100 * n // len(how)} %" for word, n in (("as VP8", sum(h.get("kind") == "vp8" for h in film)), ("with three quarters of the size", sum(bool(h.get("mid")) for h in film)), ("with half the size", sum(bool(h.get("half")) for h in film))) if n)
+        sizes = (("the whole size", [h["pack"] for h in film if h.get("pack") and not h.get("half") and not h.get("mid")]), ("three quarters", [h["pack"] for h in film if h.get("pack") and h.get("mid")]), ("half", [h["pack"] for h in film if h.get("pack") and h.get("half")]))
+        kinds += "".join(f"{'. To pack one picture took there, in ms:' if not n else ','} {word} {sorted(took)[len(took) // 2]}" for n, (word, took) in enumerate([s for s in sizes if s[1]]))
         said = ", ".join(f"{word} {100 * part[k] // len(how)} %" for k, word in (("way", "the way"), ("node", "that computer"), ("browser", "the browser here")) if part[k])
         asleep = 100 * sum(h.get("monitor") == "standby" for h in how) // len(how)
         waits = {k: sorted(h.get(k, 0) for h in how)[len(how) // 2] for k in ("cpu", "io", "memory")}

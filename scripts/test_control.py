@@ -127,6 +127,8 @@ def going_tests(work):
     look.control = ""
     for sharp in (True, True, False, True):
         control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": sharp, "took": 6.5, "events": []})
+    sizes = [{"limit": "", "flow": 4.0, "way": 20, "film": True, "kind": "vp8", "pack": ms, **more} for ms, more in ((33, {}), (21, {"mid": True}), (23, {"mid": True}), (22, {"mid": True}), (12, {"half": True}))]
+    same("what each size of the film took", [w in control.Look.held(sizes) for w in ("with three quarters of the size in 60 %", "with half the size in 20 %", ". To pack one picture took there, in ms: the whole size 33, three quarters 22, half 12.")], [True] * 3)
     same("nothing yet", audit.going("attic", work), [])
     look.save()
     (what, text), = audit.going("attic", work)
