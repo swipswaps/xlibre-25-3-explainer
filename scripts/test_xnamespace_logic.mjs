@@ -204,14 +204,17 @@ test('sound has no holes when the pictures begin to wait, and only real ones are
 
 test('a slow first picture does not switch the sharpening off, slow ones do', () => {
   const good = worth();
-  assert.deepEqual([286, 43, 45, ...Array(200).fill(4)].map(good).filter(Boolean), []); // as Firefox did in a test
+  assert.deepEqual([286, 43, 45, ...Array(200).fill(4)].map((ms) => good(ms)).filter(Boolean), []); // as Firefox did in a test
   const hiccup = worth();
-  assert.deepEqual([...Array(50).fill(4), 900, 900, ...Array(50).fill(4)].map(hiccup).filter(Boolean), []);
+  assert.deepEqual([...Array(50).fill(4), 900, 900, ...Array(50).fill(4)].map((ms) => hiccup(ms)).filter(Boolean), []);
   const slow = worth();
-  const said = Array(60).fill(90).map(slow);
-  assert.equal(said.findIndex(Boolean), 39); // after 10 that do not count and 30 that do
+  const said = Array(60).fill(90).map((ms) => slow(ms));
+  assert.equal(said.findIndex(Boolean), 14); // after 10 that do not count and 5 that are far too slow
+  const slower = worth();
+  assert.equal(Array(60).fill(25).map((ms) => slower(ms, [20, 1])).findIndex(Boolean), 39); // and after 30 that are a little too slow
+  assert.deepEqual([slower.took, slower.parts], [25, [20, 1]]);
   assert.equal(said.at(-1), 90); // as long as it took, and not 12 or 13 whatever it was
   const near = worth();
-  assert.deepEqual(Array(200).fill(13).map(near).filter(Boolean), []); // lighthouse, perhaps
+  assert.deepEqual(Array(200).fill(13).map((ms) => near(ms)).filter(Boolean), []); // lighthouse, perhaps
   assert.equal(near.took, 13);
 });

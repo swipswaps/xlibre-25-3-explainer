@@ -882,6 +882,7 @@ class Stream:
         self.shrink, self.is_, self.turned = shrinker(), ("", False), 0.0  # kind of the film, and whether it has a quarter of the dots; since when
         self.slow, self.half_only, self.cheap, self.wary = False, 0.0, 0.0, 60  # VP9 with the whole size takes too long here; until when any film with it does, and VP9 with half the size
         self.mid, self.mid_off = False, 0.0  # has it three quarters of the width and height; until when that takes too long as well
+        self.steady, self.mid_wait = 0.0, 15  # what a picture took over two seconds, not over half of one; for how many seconds three quarters are off the next time
         self.able = 3000.0  # kbit/s that this computer packs in time: more bits need more of the processor
         self.counted = 0  # changes of the screen when the page was told last
         self.quiet = {}  # when a picture was made: for how many ms nothing had changed on the screen before it
@@ -1046,10 +1047,14 @@ class Stream:
         less = less or crowded and not mid
         new = "vp8" if less and now < self.cheap else new[not less], less and not self.size[0] % 4 and not self.size[1] % 4
         if new != self.is_ or mid != self.mid or not self.turned:
-            self.mid, self.is_, self.turned, self.cost, self.pieces = mid, new, now, 0.0, 0
+            self.mid, self.is_, self.turned, self.cost, self.steady, self.pieces = mid, new, now, 0.0, 0.0, 0
         elif mid:
-            if self.pieces > 30 and self.cost > 0.034:  # VP9 with half the size, which is next, takes hardly less where this takes 25 ms
-                self.mid_off = self.half_only
+            # VP9 with half the size, which is next, takes hardly less where this takes 25 ms. Until 2 Jan 2027 half a second above 34 ms was enough, and then it was off for as
+            # long as the whole size, 1 to 16 minutes. So Darkhouse had half the size for 48 % of a view in which three quarters took 25 ms.
+            if self.pieces > 60 and self.steady > 0.034:
+                self.mid_off, self.mid_wait = now + self.mid_wait, min(120, self.mid_wait * 2)
+            elif now - self.turned > 60:
+                self.mid_wait = 15
         elif self.pieces > 30 and self.cost > 0.026 and not less:
             # Even that takes too long here. 30 pictures/s leave 33 ms for each, and reading and sending need their part of that. Until 1 Jan 2027 the limit was 36 ms.
             # So ws24 and Darkhouse stayed at 29 to 34 ms and 19 pictures/s, and with half the size ws24 made 22 to 25 in the same minutes. Each new try costs
@@ -1231,6 +1236,7 @@ class Stream:
                     raise OSError("no piece came")
                 self.pieces += 1
                 self.cost = self.cost * 0.9 + (time.monotonic() - since) * 0.1 if self.cost else time.monotonic() - since
+                self.steady = self.steady * 0.98 + self.cost * 0.02 if self.steady else self.cost
                 if self.pieces % 10 == 9:
                     self.able = max(1000, min(self.able, self.film.rate) * 0.85) if self.cost > (0.034 if self.mid else 0.028) else min(8000, self.able * 1.05) if self.cost < (0.028 if self.mid else 0.022) else self.able
                 rows = [(part, b"" if n else piece, self.film.kind) for n, part in enumerate(moving)]

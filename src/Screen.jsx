@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { evenly, lag, stops } from './even.js';
-import { sharper, worth } from './sharp.js';
+import { sharper, slowHere, worth } from './sharp.js';
 import { follow, newName } from './stream.js';
 
 // The desktop of another node, live, with mouse and keyboard. scripts/screen.py on that node makes the pictures and
@@ -77,7 +77,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
   const sending = useRef(false);
   const still = useRef(stops()); // how often the picture stood still
   const sharpened = useRef(false); // is the film made sharper here now? A number: no, since each picture took so many ms; -1: this browser cannot. For the helper, which writes down how it went
-  const sharpTook = useRef(0); // and how many ms that takes for each picture
+  const sharpTook = useRef([0]); // and how many ms that takes for each picture: all of it, to hand it to the card, to have it drawn
   const noFilm = useRef(false); // it said that it can, and then could not
   const [copied, setCopied] = useState(null); // what was copied there last: its text, and whether it is here already
   const mine = useRef(null); // the text from here that was pasted there last
@@ -98,7 +98,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     setOpened(''); setAsleep(false);
     setReady(false);
     // A film with half or three quarters of the size, as sharp as it can be: sharp.js. Each picture of it is made large once, however many parts of it are new.
-    let [sharp, made, large] = [undefined, null, null];
+    let [sharp, made, large] = [slowHere() ? null : undefined, null, null];
     const costs = worth();
     const clock = setInterval(() => { setRate(count > 2 ? `${count} pictures/s, ${(size / 125000).toFixed(1)} Mbit/s.${inWords(how, node)}${still.current.inWords()} For each: node ${Math.round(there / count)} ms, this browser ${Math.round(here / count)} ms${large ? '. The film is made sharper here' : ''}` : ''); count = 0; size = 0; there = 0; here = 0; }, 1000);
     // A clock that should tick every 50 ms. What is missing is time in which this page could do nothing, whatever had arrived.
@@ -107,7 +107,7 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
     const missing = () => { const now = performance.now(); stuck = Math.max(stuck, now - tick - 50); return now; };
     const beat = setInterval(() => { tick = missing(); }, 50);
     const larger = (picture, w, h) => {
-      if (sharp === null) return null;
+      if (sharp === null) { if (!sharpened.current) sharpened.current = slowHere() || -1; return null; }
       if (picture.displayWidth >= w) { large = null; sharpened.current = false; return null; }
       if (picture !== made) { sharp = sharp || sharper(); made = picture; large = sharp?.(picture, w, h) || null; if (!large) sharp = null; sharpened.current = large ? true : -1; }
       return large;
@@ -119,9 +119,9 @@ export default function Screen({ link, node, ask, onClose, heard, onHear, why, o
         const on = to.getContext('2d', { alpha: false });
         const from = performance.now();
         rects.forEach(([x, y, wide, high, , kind], i) => { if (FILMS[kind]) { const big = larger(done[i], w, h); const s = big ? 1 : done[i].displayWidth / w; on.drawImage(big || done[i], x * s, y * s, wide * s, high * s, x, y, wide, high); } else on.drawImage(done[i], x, y, wide, high); }); // either can come with half the size
-        const much = large && done.includes(made) ? costs(performance.now() - from) : 0;
-        if (large) sharpTook.current = Math.round(costs.took * 10) / 10;
-        if (much) { sharp = null; large = null; sharpened.current = much; }
+        const much = large && done.includes(made) ? costs(performance.now() - from, sharp?.parts) : 0;
+        if (large) sharpTook.current = [costs.took, ...costs.parts].map((v) => Math.round(v * 10) / 10);
+        if (much) { sharp = null; large = null; sharpened.current = slowHere(much); }
       }
       new Set(done).forEach((picture) => picture.close());
       if (n === 1) { setState(''); setReady(true); }

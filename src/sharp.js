@@ -47,7 +47,8 @@ export function sharper(strict = true) {
   for (const what of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, what, gl.CLAMP_TO_EDGE);
   const [part, high] = ['part', 'high'].map((name) => gl.getUniformLocation(both, name));
   let small = null; // a canvas on the way, for a browser that does not hand a film to the card directly
-  return (picture, w, h) => {
+  const draw = (picture, w, h) => {
+    const from = performance.now();
     const [fw, fh] = [picture.displayWidth, picture.displayHeight];
     if (gl.isContextLost()) return null;
     if (to.width !== w || to.height !== h) { to.width = w; to.height = h; gl.viewport(0, 0, w, h); }
@@ -60,28 +61,45 @@ export function sharper(strict = true) {
       small.getContext('2d', { alpha: false }).drawImage(picture, 0, 0);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, small);
     }
+    const given = performance.now();
     gl.uniform2f(part, fw / w, fh / h); gl.uniform1f(high, h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    return gl.getError() ? null : to;
+    const bad = gl.getError();
+    draw.parts = [given - from, performance.now() - given];
+    return bad ? null : to;
   };
+  draw.parts = [0, 0]; // ms to hand the picture to the card, and to order the drawing. What is left is the way back to the page, and the card's own work if it was not done by then
+  return draw;
+}
+
+// That it is too slow in this browser is remembered for a day. On lighthouse one picture took 60 to 96 ms, and each new view began sharp, stuttered for some seconds and then
+// became blurry.
+const PLACE = 'sharp-too-slow';
+export function slowHere(ms) {
+  try {
+    if (ms) localStorage.setItem(PLACE, JSON.stringify({ ms, at: Date.now() }));
+    const last = JSON.parse(localStorage.getItem(PLACE) || '{}');
+    return Date.now() - last.at < 86400000 ? last.ms : 0;
+  } catch { return ms || 0; } // no storage here
 }
 
 // Is it worth its time? Gives a function: ms that one picture took -> 0 while it is, else how many ms each one takes, and that stays so. The first 10 do not count: the
 // card gets its program with them, which took 263 and 286 ms in two browsers. Of each 30 after that the middle one counts, so that one that waited for something else
 // changes nothing. Until 2 Jan 2027 this was an average with a lid on it, which said 12 or 13 ms however slow it really was: so it did on lighthouse.
-// 20 ms is half of the time that a picture has when 25 come in a second.
+// When the first 5 that count take more than twice as long as they may, that is enough. 20 ms is half of the time that a picture has when 25 come in a second.
 export function worth(most = 20, free = 10, enough = 30) {
   let [seen, off, last] = [0, 0, []];
-  const one = (ms) => {
+  const one = (ms, parts = []) => {
     seen += 1;
-    if (seen > free && !off) last.push(ms);
-    if (last.length === enough) {
-      one.took = last.sort((a, b) => a - b)[enough >> 1];
+    if (seen > free && !off) last.push([ms, ...parts]);
+    const middle = () => [...last].sort((a, b) => a[0] - b[0])[last.length >> 1];
+    if (last.length === enough || seen === free + 5 && !off && middle()[0] > most * 2) {
+      [one.took, ...one.parts] = middle();
       last = [];
       if (one.took > most) off = Math.round(one.took);
     }
     return off;
   };
-  one.took = 0; // ms, as measured last
+  [one.took, one.parts] = [0, []]; // ms, as measured last
   return one;
 }

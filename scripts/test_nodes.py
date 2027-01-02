@@ -799,10 +799,10 @@ def stall_tests(nodes, work):
         # Only the processor is too slow for the whole size: three quarters, until that takes too long as well. Where the way is too narrow, half.
         if stream.shrink:
             sizes = [stream.mid]
-            for moment, rate, cost, pieces in ((280, 1500, 0.025, 90), (290, 1500, 0.036, 90), (291, 1500, 0.036, 90), (340, 1500, 0.02, 90), (346, 1500, 0.03, 90), (347, 1500, 0.03, 90), (353, 500, 0.02, 90)):
-                clock[0], stream.rate, stream.cost, stream.pieces = moment, rate, cost, pieces
+            for moment, rate, cost, pieces in ((280, 1500, 0.025, 90), (290, 1500, 0.036, 90), (291, 1500, 0.036, 90), (304, 1500, 0.02, 90), (306, 1500, 0.02, 90), (315, 1500, 0.02, 90), (340, 1500, 0.02, 90), (346, 1500, 0.03, 90), (347, 1500, 0.03, 90), (353, 500, 0.02, 90)):
+                clock[0], stream.rate, stream.cost, stream.pieces, stream.steady = moment, rate, cost, pieces, cost
                 sizes.append("three quarters" if (form := stream.form(921600)) == other and stream.mid else {True: "half", False: "whole"}[form[1]])
-            same("three quarters of the size where only the processor is slow", sizes, [True, "three quarters", "three quarters", "half", "whole", "whole", "three quarters", "half"])
+            same("three quarters of the size where only the processor is slow", sizes, [True, "three quarters", "three quarters", "half", "half", "three quarters", "three quarters", "whole", "whole", "three quarters", "half"])
             film = screen.Film(48, 36, "vp8")
             film.make(bytearray(bytes([10, 20, 200, 255]) * (64 * 48)), 64, [[0, 0, 64, 48]], stream.shrink)
             same("and it fills the whole film", len({film.dots[n] for n in (0, 47, 48 * 35, 48 * 36 - 1)}), 1)

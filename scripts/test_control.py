@@ -133,9 +133,12 @@ def going_tests(work):
     look.save()
     (what, text), = audit.going("attic", work)
     same("a view that is still open", (what, [w in text for w in ("for 20 s", "15.0 pictures/s", "1 time the browser that showed them had no time", "made 75 % of the pictures sharper, in 6.5 ms each")]), ("Now", [True] * 4))
-    for why, words in ((31, "switched off, since each took 31 ms"), (-1, "no WebGL 2"), (False, "")):
-        control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": why, "events": []})
+    for why, words in ((31, "switched off, since each took 31 ms here (20 to hand it to the graphics card, 3 to have it drawn, 8 until it was back)"), (-1, "no WebGL 2"), (False, "")):
+        control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": why, "took": [31, 20, 3], "events": []})
         same("why a film is not made sharper", words in look.seen(20.0) and ("switched" in look.seen(20.0) or "WebGL" in look.seen(20.0)) == bool(words), True)
+    kept, look.drawn, look.blunt = look.drawn, [9, 0], 60
+    same("too slow the last time", "since each took 60 ms the last time" in look.seen(20.0) and "switched" not in look.seen(20.0), True)
+    look.drawn, look.blunt = kept, 0
     look.proc = types.SimpleNamespace(terminate=lambda: None)
     with contextlib.redirect_stdout(io.StringIO()) as said:
         look.end()

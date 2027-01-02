@@ -471,7 +471,7 @@ class Look:
     LAST: typing.ClassVar = {}  # node: bytes a second that the way carried for the last picture
     SLOW: typing.ClassVar = {}  # node: until when it is taken for too slow for the largest film
 
-    tell, drawn, blunt, took = None, (0, 0), 0, 0
+    tell, drawn, blunt, took = None, (0, 0), 0, ()
 
     def __init__(self, node, every, op, way=None, tell=None, words=(), alone=False):
         """WORDS: what the page can play. ALONE: no single packets, only ssh, to compare."""
@@ -567,9 +567,11 @@ class Look:
 
     def seen(self, took):
         n = self.count
-        sharp = f". This browser made {100 * self.drawn[1] // self.drawn[0]} % of the pictures sharper{f', in {self.took:g} ms each' if self.took and not self.blunt else ''}" if self.drawn[0] and self.drawn[1] else ""
-        if self.blunt:
-            sharp += f". Then that was switched off, since each took {self.blunt} ms here, the middle one of 30" if self.blunt > 0 else ". It cannot make them sharper: it has no WebGL 2 with a graphics card"
+        sharp = f". This browser made {100 * self.drawn[1] // self.drawn[0]} % of the pictures sharper{f', in {self.took[0]:g} ms each' if self.took and self.took[0] and not self.blunt else ''}" if self.drawn[0] and self.drawn[1] else ""
+        if self.blunt > 0 and not self.drawn[1]:
+            sharp = f". Pictures are not made sharper in this browser, since each took {self.blunt} ms the last time. It tries again a day after that"
+        elif self.blunt:
+            sharp += f". Then that was switched off, since each took {self.blunt} ms here{self.split()}" if self.blunt > 0 else ". It cannot make them sharper: it has no WebGL 2 with a graphics card"
         return f"for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}{sharp}"
 
     def end(self):
@@ -599,6 +601,10 @@ class Look:
         way = "" if not self.line else f" {self.line.count['in packets']} of {n['pieces']} pieces came in single packets, {self.line.count['came twice']} only with the piece after them." if self.line.count["in packets"] else f" All of it went through ssh{f', since single packets are not possible: {self.single}' if self.single else ', since single packets did not come through'}."
         return (f"{took:.0f} s of sound, {'packed with Opus' if self.sound == 'opus' else 'not packed'}, {n['bytes'] / 20 / n['pieces'] / 125:.2f} Mbit/s while something played.{way} "
                 + ("It had no holes" if not times else f"It had {times} hole{'s' * (times > 1)}, {worst} ms at most"))
+
+    def split(self):
+        """Which part of the sharpening takes how long: that says what could be done about it."""
+        return f" ({self.took[1]:g} to hand it to the graphics card, {self.took[2]:g} to have it drawn, {max(0, self.took[0] - self.took[1] - self.took[2]):.0f} until it was back)" if len(self.took) == 3 else ""
 
     def opened(self):
         return f"{sum(self.steps.values()):.1f} s ({', '.join(f'{k} {v:.1f}' for k, v in self.steps.items())})"
@@ -1066,7 +1072,8 @@ class Control:
             if want.get("seen"):
                 look.drawn = [look.drawn[0] + 1, look.drawn[1] + (want.get("sharp") is True)]
                 look.blunt = min(9999, max(-1, want["sharp"])) if type(want.get("sharp")) is int else 0  # why not
-                look.took = min(9999, max(0, want["took"])) if type(want.get("took")) in (int, float) else 0
+                took = want["took"] if isinstance(want.get("took"), list) else [want.get("took")]  # one number from a page of 2 Jan 2027
+                look.took = [min(9999, max(0, v)) for v in took[:3]] if all(type(v) in (int, float) for v in took) else look.took
             if want.get("wake") is True:
                 look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?
