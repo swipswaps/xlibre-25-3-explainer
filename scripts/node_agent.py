@@ -14,7 +14,7 @@ Operations, chosen by nodes.py:
   listen                 send what its speakers play: screen.py
   tasks WORDS            what runs there, and ending, pausing or slowing it: tasks.py
   unit WHAT SCOPE NAME   what systemd knows of a service there, or stop, start, restart or switch it off: units.py
-  film                   which films its graphics card can unpack, and what is missing for that: films.py
+  film                   which films its graphics card can unpack, and what is missing for that; "h264", "off": what Firefox asks for: films.py
   messages COUNT         the newest errors and warnings there, word for word: messages.py
   setup URL NODES TEXT   put the project there and start its page, with the text of install.sh
   window ACTION ID       front, back, hide, zoom or close a window of that desktop
@@ -301,8 +301,8 @@ def main(op, rest):
             raise SystemExit("nobody is logged in at that node's screen as you")
         os.environ.update(env)
         print("its monitor is on now" if screens.Screen().power.wake() else "its monitor was not in standby")
-    elif op == "film" and not rest:
-        films.main()
+    elif op == "film" and rest in ([], ["h264"], ["off"]):
+        films.main(*rest)
     elif op == "stalls" and rest:
         stalls.main(rest)
     elif op == "unit" and len(rest) == 3:

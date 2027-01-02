@@ -471,7 +471,7 @@ class Look:
     LAST: typing.ClassVar = {}  # node: bytes a second that the way carried for the last picture
     SLOW: typing.ClassVar = {}  # node: until when it is taken for too slow for the largest film
 
-    tell, drawn, blunt = None, (0, 0), 0
+    tell, drawn, blunt, took = None, (0, 0), 0, 0
 
     def __init__(self, node, every, op, way=None, tell=None, words=(), alone=False):
         """WORDS: what the page can play. ALONE: no single packets, only ssh, to compare."""
@@ -567,9 +567,9 @@ class Look:
 
     def seen(self, took):
         n = self.count
-        sharp = f". This browser made {100 * self.drawn[1] // self.drawn[0]} % of the pictures sharper" if self.drawn[0] and self.drawn[1] else ""
+        sharp = f". This browser made {100 * self.drawn[1] // self.drawn[0]} % of the pictures sharper{f', in {self.took:g} ms each' if self.took and not self.blunt else ''}" if self.drawn[0] and self.drawn[1] else ""
         if self.blunt:
-            sharp += f". Then that was switched off, since each took {self.blunt} ms here" if self.blunt > 0 else ". It cannot make them sharper: it has no WebGL 2 with a graphics card"
+            sharp += f". Then that was switched off, since each took {self.blunt} ms here, the middle one of 30" if self.blunt > 0 else ". It cannot make them sharper: it has no WebGL 2 with a graphics card"
         return f"for {took:.0f} s, opened in {self.opened()}: {n['pictures'] / took:.1f} pictures/s, {n['bytes'] / 125000 / took:.1f} Mbit/s on average{self.smooth()}{self.held(self.how)}{sharp}"
 
     def end(self):
@@ -1064,6 +1064,7 @@ class Control:
             if want.get("seen"):
                 look.drawn = [look.drawn[0] + 1, look.drawn[1] + (want.get("sharp") is True)]
                 look.blunt = min(9999, max(-1, want["sharp"])) if type(want.get("sharp")) is int else 0  # why not
+                look.took = min(9999, max(0, want["took"])) if type(want.get("took")) in (int, float) else 0
             if want.get("wake") is True:
                 look.write(b'{"wake": true}\n')
             if "clip" in want:  # may the page know what is copied there?

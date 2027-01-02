@@ -19,6 +19,7 @@
   node audit [NAME]                           why its picture is slow: who is short of what there and here, and what each way carries
   node why [NAME]                             what holds it up now: who uses the processor, the disk and the memory, and who waits
   node film [NAME]                            can its graphics card unpack films, and if not, what is missing?
+  node film NAME h264|off                     Firefox there asks for films that the card can unpack, or for every kind again
   node prove [NAME [PID ...]]                 pause these programs, or those that use most, for 4 s, and say whether the waiting stopped. Then they go on
   node wake NAME                              switch its monitor on
   node package NAME upgrade|reinstall PACKAGE its package manager does it and asks you, in this terminal
@@ -990,6 +991,8 @@ def main(args):
             except (Problem, ValueError) as problem:
                 import paths
                 print(f"[FAILURE] {paths.PLACES.sub('(address)', str(problem))}", flush=True)
+    elif op == "film" and len(rest) == 2 and rest[1] in ("h264", "off"):
+        print(f"[SUCCESS] {json.loads(answer(load(), rest[0], 'film', rest[1]))['text']}, from its next start on. An open one was left alone")
     elif op == "film" and len(rest) < 2:
         import films
         nodes = load()

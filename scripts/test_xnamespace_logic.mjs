@@ -208,7 +208,10 @@ test('a slow first picture does not switch the sharpening off, slow ones do', ()
   const hiccup = worth();
   assert.deepEqual([...Array(50).fill(4), 900, 900, ...Array(50).fill(4)].map(hiccup).filter(Boolean), []);
   const slow = worth();
-  const said = Array(60).fill(25).map(slow);
-  assert.equal(said[9], 0);
-  assert.ok(said.at(-1) > 12 && said.findIndex(Boolean) < 20, String(said));
+  const said = Array(60).fill(90).map(slow);
+  assert.equal(said.findIndex(Boolean), 39); // after 10 that do not count and 30 that do
+  assert.equal(said.at(-1), 90); // as long as it took, and not 12 or 13 whatever it was
+  const near = worth();
+  assert.deepEqual(Array(200).fill(13).map(near).filter(Boolean), []); // lighthouse, perhaps
+  assert.equal(near.took, 13);
 });

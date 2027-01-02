@@ -66,16 +66,22 @@ export function sharper(strict = true) {
   };
 }
 
-// Is it worth its time? Gives a function: ms that one picture took -> 0 while it is, else how many ms each one takes on average, and that stays so. The first 10 do not
-// count: the card gets its program with them. Until 1 Jan 2027 they did, and one first picture of 240 ms or more switched this off for the whole view. In two browsers it took 263 and 286 ms, and on lighthouse this was on for less than 1 of 100 pictures.
-export function worth(most = 12, free = 10) {
-  let [seen, mean, off] = [0, 0, 0];
-  return (ms) => {
+// Is it worth its time? Gives a function: ms that one picture took -> 0 while it is, else how many ms each one takes, and that stays so. The first 10 do not count: the
+// card gets its program with them, which took 263 and 286 ms in two browsers. Of each 30 after that the middle one counts, so that one that waited for something else
+// changes nothing. Until 2 Jan 2027 this was an average with a lid on it, which said 12 or 13 ms however slow it really was: so it did on lighthouse.
+// 20 ms is half of the time that a picture has when 25 come in a second.
+export function worth(most = 20, free = 10, enough = 30) {
+  let [seen, off, last] = [0, 0, []];
+  const one = (ms) => {
     seen += 1;
-    if (seen > free && !off) {
-      mean = seen === free + 1 ? Math.min(ms, most) : mean * 0.95 + Math.min(ms, most * 3) * 0.05; // one that waited for something else counts for no more than 3
-      if (mean > most) off = Math.max(1, Math.round(mean));
+    if (seen > free && !off) last.push(ms);
+    if (last.length === enough) {
+      one.took = last.sort((a, b) => a - b)[enough >> 1];
+      last = [];
+      if (one.took > most) off = Math.round(one.took);
     }
     return off;
   };
+  one.took = 0; // ms, as measured last
+  return one;
 }

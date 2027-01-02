@@ -126,11 +126,11 @@ def going_tests(work):
     look.line.tell = lambda told: None
     look.control = ""
     for sharp in (True, True, False, True):
-        control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": sharp, "events": []})
+        control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": sharp, "took": 6.5, "events": []})
     same("nothing yet", audit.going("attic", work), [])
     look.save()
     (what, text), = audit.going("attic", work)
-    same("a view that is still open", (what, [w in text for w in ("for 20 s", "15.0 pictures/s", "1 time the browser that showed them had no time", "made 75 % of the pictures sharper")]), ("Now", [True] * 4))
+    same("a view that is still open", (what, [w in text for w in ("for 20 s", "15.0 pictures/s", "1 time the browser that showed them had no time", "made 75 % of the pictures sharper, in 6.5 ms each")]), ("Now", [True] * 4))
     for why, words in ((31, "switched off, since each took 31 ms"), (-1, "no WebGL 2"), (False, "")):
         control.Control.do(desk, {"do": "input", "by": "me", "seen": 2, "sharp": why, "events": []})
         same("why a film is not made sharper", words in look.seen(20.0) and ("switched" in look.seen(20.0) or "WebGL" in look.seen(20.0)) == bool(words), True)

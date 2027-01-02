@@ -570,11 +570,42 @@ def stall_tests(nodes, work):
     same("what the card can", films.caps(bytes(said)), {"H.264": 4096, "HEVC": 4096})
     same("what its driver can", (films.driver("", "print('libva info: 1'); print('[[7, 19, 17, 99], \"Mesa\"]'); print('libva info: 2')"), films.driver("", "import sys; sys.exit('libva says: no')")), ((["H.264", "HEVC", "VP9"], "Mesa", ""), ([], "", "libva says: no")))
     card = {"id": "1002:98e4", "in": "amdgpu", "chip": {"H.264": 4096, "HEVC": 4096}, "driver": [], "name": "Mesa", "why": ""}
-    for name, more, there, words, not_words in (("driver without H.264", {}, [], ["leaves out H.264 and HEVC", "rpmfusion-free-release", "mesa-va-drivers-freeworld libavcodec-freeworld", "cannot unpack AV1 and VP9", "enhanced-h264ify"], ["Card and driver are fine"]),
+    for name, more, there, words, not_words in (("driver without H.264", {}, [], ["leaves out H.264 and HEVC", "rpmfusion-free-release", "mesa-va-drivers-freeworld libavcodec-freeworld", "cannot unpack AV1 and VP9", "node film attic h264"], ["Card and driver are fine"]),
                                                 ("RPM Fusion is there", {}, ["rpmfusion-free-release"], ["sudo dnf install mesa-va-drivers-freeworld"], ["rpmfusion-free-release"]),
-                                                ("all is there", {"driver": ["H.264", "HEVC", "VP9", "AV1"], "chip": None, "in": "i915"}, None, ["about:support"], ["enhanced-h264ify", "sudo"])):
+                                                ("all is there", {"driver": ["H.264", "HEVC", "VP9", "AV1"], "chip": None, "in": "i915"}, None, ["about:support"], ["h264", "sudo"]),
+                                                ("it was too busy to answer", {"why": films.LATE}, list(films.WANTED), ["is not known", "node why attic"], ["restart", "sudo", "h264"])):
         text = "\n".join(films.told({"cards": [{**card, **more}], "packages": there}, "attic"))
         same(name, ([w for w in words if w not in text], [w for w in not_words if w in text]), ([], []))
+    same("a driver that does not answer in time", films.driver("", "import time; time.sleep(9)", 0.5), ([], "", films.LATE))
+    fine = {"cards": [{**card, "driver": ["H.264", "HEVC"]}], "packages": list(films.WANTED)}
+    for name, fox, words in (("the card does it", {"cpu": 48, "card": 28, "asks": True, "next": True}, ["told to ask for H.264 instead\n", "48 % of one processor", "So it is used"]),
+                             ("the film came in VP9", {"cpu": 130, "card": 0, "asks": False, "next": True}, ["from its next start on", "a kind that the card cannot unpack"]),
+                             ("no film", {"cpu": 2, "card": 0, "asks": False, "next": False}, ["node film attic h264", "no film seems to play"])):
+        text = "\n".join(films.told({**fine, "firefox": {"runs": True, "tells": True, **fox}}, "attic"))
+        same(name, [w for w in words if w not in text], [])
+    # Firefox is told by a file in its profile, and what somebody else wrote there stays.
+    home, there = work / "foxhome", work / "foxhome/.config/mozilla/firefox/one"
+    there.mkdir(parents=True)
+    (work / "foxhome/.mozilla/firefox/old").mkdir(parents=True)
+    for folder, age in ((there, 5), (work / "foxhome/.mozilla/firefox/old", 500)):
+        (folder / "prefs.js").write_text("")
+        os.utime(folder / "prefs.js", (time.time() - age,) * 2)
+    same("the profile that was used last", films.profile([], home), there)
+    (there / "user.js").write_text('user_pref("yours", 1);')
+    can = [(["H.264"], "Mesa", "")]
+    films.switch(True, there, can)
+    films.switch(True, there, can)
+    same("told once, and yours is still there", ((there / "user.js").read_text().count("\n"), (there / "user.js").read_text().startswith('user_pref("yours", 1);\n'), films.told_so(there, "user.js"), len(list(there.glob("user.js.bak.*")))), (3, True, True, 1))
+    films.switch(False, there)
+    same("taken back", (films.told_so(there, "user.js"), (there / "user.js").read_text().count(", true);")), (False, 2))
+    before = (there / "user.js").read_text()
+    for name, can, words in (("no card for it", [([], "", "")], "would not help"), ("not known", [([], "", films.LATE)], films.LATE)):
+        try:
+            films.switch(True, there, can)
+            said = "it was changed"
+        except SystemExit as no:
+            said = str(no)
+        same(name, (words in said, (there / "user.js").read_text() == before), (True, True))
     same("no card", "no graphics card" in films.told({"cards": [], "packages": None}, "attic")[0], True)
     # How long nothing changed on a screen, by the X server's own clock, although this program read of it only later.
     desk, now = screen.Screen.__new__(screen.Screen), time.monotonic()
@@ -994,9 +1025,10 @@ def way_tests(nodes, work):
         mine["known"] = [{"address": "192.0.2.77", "kind": "tunnel", "card": "wg0", "at": int(time.time())}, {"address": "198.51.100.7", "kind": "Wi-Fi", "card": "wlp1s0", "at": int(time.time())}]
     same("a tunnel that the node in between is not in is no fault", [paths.prove(far, every, w + " via gate").get("away") for w in ("192.0.2.77", "198.51.100.7")], [True, None])
     speak = "import sys,time\nfor w in ('debug1: Connection established.','debug1: Remote protocol version 2','debug1: SSH2_MSG_NEWKEYS received','Authenticated to x'): print(w,file=sys.stderr,flush=True)\ntime.sleep(%s)\nprint('debug1: Exit status 0',file=sys.stderr)"
-    code, words, steps, _ = paths.listen([sys.executable, "-c", speak % 0.3], 20)
-    same("the time of each step", (code, words, len(steps), max(steps, key=steps.get), steps["opening the session"] >= 290), (0, "", 5, "opening the session", True))
-    code, _, _, step = paths.listen([sys.executable, "-c", speak % 30], 1)
+    # Only the step that was made slow is judged. How long the program needs to start belongs to the first step, and with a busy hard disk that was more than the 0.3 s here: lighthouse, 2 Jan 2027.
+    code, words, steps, _ = paths.listen([sys.executable, "-c", speak % 1], 60)
+    same("the time of each step", (code, words, list(steps), steps["opening the session"] >= 500), (0, "", [name for _, name in paths.STEPS], True))
+    code, _, _, step = paths.listen([sys.executable, "-c", speak % 60], 8)
     same("where it stopped when time ran out", (code, step), (None, "opening the session"))
     slow = {"ok": True, "ms": 4000, "hops": 1, "steps": {"reaching it over the network": 9, "opening the session": 3900}}
     same("the slow step", (paths.slowest(slow), paths.slowest({**slow, "ms": 500}), paths.slowest({**slow, "ok": False})), (("opening the session", 3900), None, None))
