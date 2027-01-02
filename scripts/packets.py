@@ -225,13 +225,15 @@ class Out:
         self.new, self.again, self.open = collections.deque(), collections.deque(), collections.OrderedDict()  # parts: not sent yet, lost, on their way
         self.left = {}  # number of a message: [content, parts that are not there yet]
         self.waiting, self.flying, self.heard, self.newest, self.top, self.told = 0, 0, 0.0, 0, 0, {}  # bytes that are not there yet, those of them on their way
-        self.least, self.asked, self.tries = 0, 0.0, 0
+        self.least, self.asked, self.tries, self.probe = 0, 0.0, 0, False  # PROBE: one packet goes out now, however many are on their way
         self.eager = True  # MAIN waits for room on the way, so it wants to hear of every answer, not only of news. Each time costs a slow computer a turn
         self.sent, self.repeated, self.over = 0, 0, False
         self.gone, self.strays, self.slack, self.strayed = collections.OrderedDict(), 0, 0.0, 0.0  # taken for lost; how many of them came after all; how much longer to wait because of that, and since when
         self.allowed, self.reckoned = 3000.0, time.monotonic()  # bytes that may go out at once, and when that was reckoned last
         self.wakes = 0.0  # when run() looks again by itself
         self.hands = os.pipe()
+
+    MOST = 1000  # messages that are not there yet. Pictures wait at 40 and sound at 50, so it is only a limit for the memory: then ssh brings them
 
     def offer(self):
         """A socket and a key, for the line that says that the desktop is ready. Nothing where that does not work."""
@@ -262,7 +264,12 @@ class Out:
             if self.sock:  # it may have to go out once more, over the other one: what comes later waits for it
                 self.left[self.number] = [blob, set(), old[1] if self.twice and len(blob) + len(old[1]) < PIECE else b""]
                 while len(self.left) > (100 if self.newest else 20):
-                    del self.left[next(iter(self.left))]
+                    first = next(iter(self.left))
+                    if self.live and self.left[first][1]:  # not all of it is there yet, and the other end waits for it. Until 2 Jan 2027 it was forgotten, and nothing came any more
+                        if len(self.left) <= self.MOST:
+                            break
+                        self.give_up()
+                    del self.left[first]
             if not self.live:
                 self.main(HEAD.pack(b"\0", self.number, len(blob)) + blob)
                 return
@@ -301,15 +308,21 @@ class Out:
         speed = self.pace.rate * 2  # each picture is spread over about half the time until the next one
         self.allowed, self.reckoned = min(3000 + speed * 0.025, self.allowed + (now - self.reckoned) * speed), now
         free = self.live and now - self.heard < self.pace.near + 0.4 and self.flying < self.pace.sure() * (self.pace.near + 0.4) + 3000  # more would only wait on the way
+        # When all that was on its way got lost, no answer comes, and it counts as on its way for ever. Until 2 Jan 2027 the question had to wait for that as well, and was
+        # asked five times at most: then the picture stood still for good. Ref: https://www.rfc-editor.org/rfc/rfc9002 (section 7.5: such a probe is never held back)
+        while self.probe and self.live and (self.again or self.new):
+            sent = self.part(now)
+            self.allowed, self.probe = self.allowed - sent, not sent
         while free and (self.again or self.new) and self.allowed > 0:
             self.allowed -= self.part(now)
         if free and (self.again or self.new):
             return max(0.006, -self.allowed / speed)
-        return max(0.005, self.unheard() - now) if self.live and self.open and self.tries < 5 else 1.0
+        return max(0.005, self.unheard() - now) if self.live and self.open else 1.0
 
     def unheard(self):
         """Until when an answer to the newest packet should be there."""
-        return max(next(reversed(self.open.values()))[1], self.asked) + (self.pace.trip * 2 + 0.05) * 2 ** self.tries
+        once = self.pace.trip * 2 + 0.05
+        return max(next(reversed(self.open.values()))[1], self.asked) + max(once, min(1.0, once * 2 ** self.tries))
 
     def run(self):
         hello, begun = 0.0, time.monotonic()
@@ -351,7 +364,7 @@ class Out:
 
     def look_for_lost(self, now):
         """Lost is what three later ones have overtaken, or a later one by a quarter of a trip. The last ones of all have nothing behind them. So when no answer
-        came for two trips, the newest one goes out once more: the answer to that says what is missing. Each time it waits twice as long, since in most cases the
+        came for two trips, the newest one goes out once more: the answer to that says what is missing. Each time it waits twice as long, up to a second, since in most cases the
         air stands still, and more packets would not help. Ref: https://www.rfc-editor.org/rfc/rfc9002 (sections 6.1 and 6.2)
         Some ways swap packets by more than that. Then what is only late is sent twice, which takes room, and time of a computer that has none. When one that was
         taken for lost comes after all, the order says nothing any more, and each gets a little longer: SLACK, up to 40 ms, and less again after 10 s without
@@ -371,9 +384,9 @@ class Out:
                 self.repeated += 1
                 self.bad += 1
         if self.live and self.open:
-            if self.tries < 5 and now >= self.unheard():
+            if now >= self.unheard():
                 self.again.appendleft(next(reversed(self.open.values()))[0])
-                self.asked, self.tries = now, self.tries + 1
+                self.asked, self.tries, self.probe = now, min(5, self.tries + 1), True
                 self.repeated += 1
 
     passed, bad = 0.0, 0  # when the newest packet that came had gone out; lost ones since the last answer

@@ -174,6 +174,14 @@ def way_tests():
     same("most of it in packets", come.count["in packets"] > len(sizes) * 0.8, True)
     fine, out, come = carry(lambda at, r: (r.random() > 0.15) + (r.random() < 0.05), sizes, 0.003)
     same("one of seven lost, some doubled, some swapped: all there, in order", (fine, out.repeated > 5), (True, True))
+    # Nothing comes through for half a second, and more than 100 messages wait. On lighthouse it was a busy moment on 2 Jan 2027, and the oldest was thrown away.
+    fine, out, come = carry(lambda at, r: not 0.05 < at < 1.2, [700] * 250, 0.003)
+    same("more wait than it kept before: all there, in order", fine, True)
+    packets.Out.MOST, most = 120, packets.Out.MOST
+    fine, out, come = carry(lambda at, r: not 0.05 < at < 1.2, [700] * 250, 0.003)
+    packets.Out.MOST = most
+    same("even more: ssh brings them", (fine, come.count["through ssh"] > 100), (True, True))
+    fine, out, come = carry(lambda at, r: (r.random() > 0.15) + (r.random() < 0.05), sizes, 0.003)
     same("nothing is counted as still missing", (out.waiting, out.flying, len(out.open)), (0, 0, 0))
     # Every fifth is only late, by 15 ms. Until 1 Jan 2027 each of those was sent twice.
     fine, out, come = carry(lambda at, r: -15 if r.random() < 0.2 else 1, [6000] * 150, 0.02)

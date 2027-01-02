@@ -8,6 +8,9 @@ work="$(mktemp -d)"; trap 'rm -rf -- "${work:?}"' EXIT
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_DATA_HOME="$work/data" XDG_DATA_DIRS="$work/none" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
 . "$(dirname "$0")/xlab.sh"
 MASKS=("$work/none" "$work/units")
+# Nor may a test speak to whoever sits there. Until 2 Jan 2027 the invented failures of a package service below were shown on the real desktop, four with each update,
+# and its owner removed dnfdragora because of them. A function comes before a program of the same name.
+notify-send() { printf '%s: %s\n' "$@" >> "$work/popups"; }
 n=0 bad=0
 is() { # what, got, want
   n=$((n + 1))
@@ -102,6 +105,7 @@ mkdir "$work/units"; ln -s /dev/null "$work/units/dnf5daemon-server.service"; to
 no "still no second try" ask_service dnfdragora 2>> "$work/said"
 is "and since when" "$WHY" "its service dnf5daemon-server is switched off on this computer since 2026-03-02. To allow it again: sudo systemctl unmask dnf5daemon-server"
 no "other programs have no such service" ask_service kate
+is "a failure without a terminal is shown on the desktop, but not that of a test" "$(tail -n 1 "$work/popups")" "XLibre 25.3.0 window: dnf5daemon-server, after 0 s: Call failed: activation request failed: unit is masked"
 is "and only what matters is said" "$(grep -c "a line of its journal" "$work/said")" 1
 start_program() { tries=$((tries + 1)); ADMIN=""; WHY=""; [ "$tries" -eq 2 ]; }
 SERVICE=well; tries=0; yes "a second try, and it opens" run try dnfdragora 2>> "$work/said"
